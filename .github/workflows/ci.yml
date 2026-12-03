@@ -1,0 +1,145 @@
+name: CI
+
+# Every push to main and every pull request: format and MISRA, the suite under GCC 14 and Clang (with ASan and UBSan),
+# CMake's build, install and find_package smoke on Linux x86-64, Windows/MSVC and Linux arm64, the compile-time solves
+# and the coverage gate under Clang 21, the Python binding on Linux and Windows, the sdist, the cp311 wheels as the
+# release builds them, and a short comparative fuzzing against the oracles. Doc-only pushes are skipped.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Format (Uncrustify) and MISRA (clang-tidy) through SciForge's reusable lint spine, against its shared lint/.
+  # LogicAL is a leaf: no dependency siblings.
+  lint:
+    uses: RECHE23/sciforge/.github/workflows/lint-cpp.yml@v2026.10.7
+    with:
+      deps: '[]'
+      sciforge-ref: v2026.10.7
+      runner-mode: hosted
+
+  # The Makefile under g++-14 and clang++ with the sanitizers, and CMake's configure, build, test, install and
+  # find_package smoke (cmake/smoke) on Linux x86-64, Windows/MSVC and native arm64.
+  build:
+    uses: RECHE23/sciforge/.github/workflows/build-cpp.yml@v2026.10.7
+    with:
+      deps: '[]'
+      sciforge-ref: v2026.10.7
+      runner-mode: hosted
+      enable-windows-msvc: true
+      enable-arm: true
+
+  # The abi3 binding and its unittest suite on {Linux, Windows} x {3.11, 3.14, 3.14t, 3.15}; 3.14t is free-threaded.
+  python:
+    uses: RECHE23/sciforge/.github/workflows/python-cpp.yml@v2026.10.7
+    with:
+      python-versions: '["3.11","3.14","3.14t","3.15"]'
+      sciforge-ref: v2026.10.7
+      deps: '[]'
+      runner-mode: hosted
+      enable-windows: true
+
+  # Clang 21, the compiler the code is written for, beside GCC 14: the static_asserts of every test file under both at
+  # -O0 (the compile-time solves within each compiler's default limits), each header alone, the suite, and LLVM's
+  # coverage at 100 % on every dimension (SciForge's coverage-gate).
+  clang-21:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: LogicAL
+      - uses: actions/checkout@v6
+        with:
+          repository: RECHE23/sciforge
+          ref: v2026.10.7
+          path: sciforge
+      - name: Install Clang 21 (apt.llvm.org) and GCC 14
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q g++-14 lsb-release wget software-properties-common gnupg
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 21
+      - name: The compile-time solves under Clang 21 and GCC 14
+        run: make -C LogicAL constexpr-check CONSTEXPR_CXX="clang++-21 g++-14"
+      - name: Each header alone
+        run: make -C LogicAL headers-alone HEADERS_ALONE_CXX="clang++-21 g++-14"
+      - name: The suite
+        run: make -C LogicAL test CXX=clang++-21
+      - name: Coverage at 100 % on every dimension
+        run: make -C LogicAL coverage-gate COV_CXX=clang++-21 PROFDATA=llvm-profdata-21 LLVM_COV=llvm-cov-21
+
+  # Each layer's driver (sanitized) against its oracle, a fixed seed's few hundred instances per layer; the weekly
+  # long campaign is fuzz-long.yml.
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install the oracles
+        run: python -m pip install python-sat networkx ortools z3-solver python-constraint hypothesis numpy
+      - name: The comparative fuzzing
+        run: make fuzz PYTHON=python CXX=g++-14
+
+  # A platform without a wheel builds the sdist: it must hold everything the build reads. Built, installed from
+  # source in a clean venv outside the checkout, then tested.
+  sdist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Build the sdist
+        run: |
+          python -m pip install build
+          python -m build --sdist --outdir dist
+      - name: Install it from source in a clean venv and test it
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-binary logic-al dist/logic_al-*.tar.gz
+          mkdir "$RUNNER_TEMP/unpacked" && tar -xzf dist/logic_al-*.tar.gz -C "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s "$RUNNER_TEMP"/unpacked/logic_al-*/python/tests
+
+  # The cp311 wheels as the release builds and tests them (cibuildwheel, the same command), on the platforms the
+  # Python job above does not reach: both Linux libcs on both architectures, 32-bit Windows and Intel macOS.
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            build: cp311-manylinux_x86_64
+          - os: ubuntu-24.04-arm
+            build: cp311-manylinux_aarch64
+          - os: ubuntu-latest
+            build: cp311-musllinux_x86_64
+          - os: ubuntu-24.04-arm
+            build: cp311-musllinux_aarch64
+          - os: windows-latest
+            build: cp311-win32
+          - os: macos-latest
+            build: cp311-macosx_x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: "Build and test the ${{ matrix.build }} wheel (cibuildwheel)"
+        run: pipx run cibuildwheel==4.3.1 --output-dir wheelhouse
+        env:
+          CIBW_BUILD: ${{ matrix.build }}
+          CIBW_ARCHS_WINDOWS: x86
+          CIBW_ARCHS_MACOS: x86_64

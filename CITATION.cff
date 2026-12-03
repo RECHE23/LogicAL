@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use LogicAL, please cite it using this metadata."
+title: "LogicAL — a Logic Algorithmic Library"
+abstract: "A header-only C++20 library for discrete and logical problems (satisfiability, graphs, finite sets and relations, first-order terms and resolution, finite-domain constraints) whose every algorithm also runs during compilation, with an abi3 Python binding."
+authors:
+  - given-names: René
+    family-names: Chenard
+    email: rene.chenard.1@ulaval.ca
+repository-code: "https://github.com/RECHE23/LogicAL"
+url: "https://reche23.github.io/LogicAL/"
+license: MIT

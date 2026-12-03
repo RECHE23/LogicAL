@@ -1,0 +1,11 @@
+# clangd reads the compile commands CMake writes in build/ (make build); a header takes those of a source that
+# includes it. The tests' warnings are added for every file, so that the editor flags what the build refuses.
+CompileFlags:
+  CompilationDatabase: build
+  Add:
+    - -Wall
+    - -Wextra
+    - -Wpedantic
+    - -Wshadow
+    - -Wconversion
+    - -Wsign-conversion

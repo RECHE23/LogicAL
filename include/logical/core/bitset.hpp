@@ -10,6 +10,7 @@
 #ifndef LOGICAL_CORE_BITSET_HPP
 #define LOGICAL_CORE_BITSET_HPP
 
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +33,7 @@ namespace logical {
     //! \brief What `find_first` and `find_next` return when there is no further set bit.
     static constexpr std::size_t        npos        = static_cast<std::size_t>(-1);
 
+    //! \brief An empty bitset, of size zero.
     constexpr dynamic_bitset() = default;
 
     //! \brief `size` bits, all set to `value`.
@@ -109,12 +111,7 @@ namespace logical {
     //! \brief Whether no bit is set.
     [[nodiscard]] constexpr bool none() const noexcept
     {
-      for (const word w : words_) {
-        if (w != 0) {
-          return false;
-        }
-      }
-      return true;
+      return std::all_of(words_.begin(), words_.end(), [](word w) { return w == 0; });
     }
 
     //! \brief Whether some bit is set.
@@ -153,6 +150,7 @@ namespace logical {
       return false;
     }
 
+    //! \brief Keeps here only the bits also set in `other` (the intersection). \throws std::invalid_argument on a size mismatch.
     constexpr dynamic_bitset& operator&=(const dynamic_bitset& other)
     {
       check_same_size(other);
@@ -162,6 +160,7 @@ namespace logical {
       return *this;
     }
 
+    //! \brief Sets here every bit set in `other` (the union). \throws std::invalid_argument on a size mismatch.
     constexpr dynamic_bitset& operator|=(const dynamic_bitset& other)
     {
       check_same_size(other);
@@ -171,6 +170,7 @@ namespace logical {
       return *this;
     }
 
+    //! \brief Flips here every bit set in `other` (the symmetric difference). \throws std::invalid_argument on a size mismatch.
     constexpr dynamic_bitset& operator^=(const dynamic_bitset& other)
     {
       check_same_size(other);
@@ -190,11 +190,13 @@ namespace logical {
       return *this;
     }
 
+    //! \brief The intersection, the union, the symmetric difference and the complement, as new bitsets.
     [[nodiscard]] friend constexpr dynamic_bitset operator&(dynamic_bitset a, const dynamic_bitset& b) { return a &= b; }
     [[nodiscard]] friend constexpr dynamic_bitset operator|(dynamic_bitset a, const dynamic_bitset& b) { return a |= b; }
     [[nodiscard]] friend constexpr dynamic_bitset operator^(dynamic_bitset a, const dynamic_bitset& b) { return a ^= b; }
     [[nodiscard]] friend constexpr dynamic_bitset operator~(dynamic_bitset a) noexcept { return a.flip_all(); }
 
+    //! \brief Whether both have the same size and the same bits.
     [[nodiscard]] friend constexpr bool operator==(const dynamic_bitset& a, const dynamic_bitset& b) noexcept
     {
       return a.size_ == b.size_ && a.words_ == b.words_;
@@ -207,7 +209,7 @@ namespace logical {
     constexpr void clear_tail() noexcept
     {
       const std::size_t used {size_ % word_bits};
-      if (used != 0 && !words_.empty()) {
+      if (used != 0) { // a nonzero remainder means at least one word
         words_.back() &= (word {1} << used) - 1;
       }
     }

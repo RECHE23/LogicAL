@@ -1,0 +1,60 @@
+# Python distribution for LogicAL. Built from the repository root so that the sdist is self-contained: it carries the
+# C++ headers in include/ beside the binding in python/. The C++ library itself is header-only and needs none of
+# this: see the Makefile and CMakeLists.txt for the C++ workflows.
+[build-system]
+requires = ["setuptools>=77", "sciforge-build>=2026.10.7"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "logic-al"
+version = "2026.12.0"
+description = "LogicAL — a header-only, constexpr C++20 library for discrete and logical problems: satisfiability, graphs, finite sets and relations, terms and resolution, finite-domain constraints"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "René Chenard", email = "rene.chenard.1@ulaval.ca" }]
+keywords = ["sat", "cdcl", "graph", "constraint-programming", "csp", "datalog", "unification", "logic", "constexpr"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Free Threading :: 2 - Beta",
+    "Programming Language :: C++",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Software Development :: Libraries",
+    "Operating System :: OS Independent",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Documentation = "https://reche23.github.io/LogicAL/"
+"Release notes" = "https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md"
+Repository = "https://github.com/RECHE23/LogicAL"
+Issues = "https://github.com/RECHE23/LogicAL/issues"
+
+# The `logical` package lives under python/; the C++ binding source under python/src; the headers it compiles
+# against under include/ (root).
+[tool.setuptools]
+package-dir = { "" = "python" }
+packages = ["logical"]
+
+[tool.setuptools.package-data]
+logical = ["*.so", "*.pyd", "py.typed", "*.pyi"]
+
+# One abi3 wheel per platform (cp311: CPython 3.11 and later), and one per free-threaded CPython (3.14t, 3.15t),
+# which has no stable ABI.
+[tool.cibuildwheel]
+build = "cp311-* cp314t-* cp315t-*"
+build-frontend = "build"
+test-command = "python -m unittest discover -s {project}/python/tests"
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }

@@ -1,0 +1,122 @@
+name: Release
+
+# Builds the wheels and the sdist and publishes them to PyPI when a version tag is pushed.
+# Publishing uses PyPI Trusted Publishing (OIDC) — no API token is stored.
+# PyPI needs a Trusted Publisher configured once for the repository and this workflow (environment `pypi`).
+# Every week, and by hand, the same wheels are built and tested without publishing (publish and github-release take a
+# tag only). Every push builds and tests the cp311 wheels of Linux (both libcs, both architectures), 32-bit Windows
+# and Intel macOS (ci.yml's wheels job); the free-threaded cp314t and cp315t wheels meet their tests here only.
+on:
+  push:
+    tags: ["v*"]
+  schedule:
+    - cron: '53 4 * * 0' # weekly, Sunday 04:53 UTC
+  workflow_dispatch: {}
+
+jobs:
+  # Guard: the tag must match the version declared in pyproject.toml.
+  check-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Tag matches pyproject version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          proj=$(grep -E '^version *=' pyproject.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "tag=$tag pyproject=$proj"
+          test "$tag" = "$proj" || { echo "::error::tag v$tag != pyproject version $proj"; exit 1; }
+
+  wheels:
+    needs: check-version
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux builds glibc (manylinux) and musl (musllinux) wheels in jobs of their own, so that each job builds three
+        # wheels, not six, well inside the ceiling below.
+        include:
+          - os: ubuntu-latest      # x86_64
+            libc: manylinux
+          - os: ubuntu-latest
+            libc: musllinux
+          - os: ubuntu-24.04-arm   # aarch64 (native)
+            libc: manylinux
+          - os: ubuntu-24.04-arm
+            libc: musllinux
+          - os: macos-latest       # universal: x86_64 + arm64
+          - os: windows-latest     # amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - name: "Build wheels (cibuildwheel: abi3 cp311, and free-threaded cp314t and cp315t)"
+        run: pipx run cibuildwheel==4.3.1 --output-dir wheelhouse
+        env:
+          CIBW_ARCHS_MACOS: "x86_64 arm64"
+          # The other libc's wheels skipped; empty elsewhere (an empty CIBW_BUILD would select every Python)
+          CIBW_SKIP: ${{ matrix.libc == 'manylinux' && '*musllinux*' || matrix.libc == 'musllinux' && '*manylinux*' || '' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.os }}${{ matrix.libc && format('-{0}', matrix.libc) || '' }}
+          path: wheelhouse/*.whl
+
+  sdist:
+    needs: check-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build sdist
+        run: pipx run build==1.6.1 --sdist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  publish:
+    needs: [wheels, sdist]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only publish on an actual tag push, not manual dry-runs.
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: pypi
+    permissions:
+      id-token: write   # required for Trusted Publishing (OIDC)
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+
+  # The GitHub /releases page for the tag: its notes are the annotated tag's message, which make release
+  # writes from the CHANGELOG's section (a lightweight tag falls back to GitHub's generated notes), and
+  # the wheels and sdist are attached. Runs after publish, so a Release only appears for a version that
+  # shipped to PyPI.
+  github-release:
+    needs: [publish]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 15
+    permissions:
+      contents: write   # create the Release for the tag
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0   # fetch the annotated-tag object so its message can be read below
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the GitHub Release (annotated-tag notes + wheels, sdist)
+        run: |
+          notes="$(git for-each-ref "refs/tags/${GITHUB_REF_NAME}" --format='%(contents)')"
+          if [ -n "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
+            printf '%s\n' "$notes" > "${RUNNER_TEMP}/notes.md"
+            gh release create "${GITHUB_REF_NAME}" --notes-file "${RUNNER_TEMP}/notes.md" --verify-tag dist/*
+          else
+            gh release create "${GITHUB_REF_NAME}" --generate-notes --verify-tag dist/*
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}

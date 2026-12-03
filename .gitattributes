@@ -1,0 +1,12 @@
+# Text files with LF endings in the repository, whatever the platform's checkout.
+* text=auto eol=lf
+
+*.png  binary
+*.svg  text
+*.json text
+
+# Kept out of the sdist and archives made by `git archive`: development-only paths.
+.github/       export-ignore
+.clang-tidy    export-ignore
+.clangd        export-ignore
+.gitattributes export-ignore

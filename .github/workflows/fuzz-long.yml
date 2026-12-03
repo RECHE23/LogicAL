@@ -1,0 +1,49 @@
+name: Fuzz (long)
+
+# The per-push campaign in ci.yml runs a few hundred instances per layer from one seed: a smoke. This workflow gives
+# every layer's campaign (fuzz/<layer>.py against its sanitized driver and its oracle) a long run every week, from a
+# fresh seed each time. A finding turns the job red and prints the seed and the shrunk instance, which
+# `python fuzz/<layer>.py --seed S --driver PATH` replays.
+on:
+  schedule:
+    - cron: '41 5 * * 0' # weekly, Sunday 05:41 UTC
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: 'Instances per layer (1000-1000000)'
+        required: false
+        default: '20000'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-long
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      # The dispatch input reaches the shell through the environment, never spliced into the script, and is refused
+      # unless it is a whole number inside the job's budget.
+      - name: Instances per layer
+        env:
+          ITERATIONS_INPUT: ${{ inputs.iterations || '20000' }}
+        run: |
+          case "$ITERATIONS_INPUT" in
+            ''|*[!0-9]*) echo "::error::iterations must be a whole number, got '$ITERATIONS_INPUT'"; exit 1 ;;
+          esac
+          if [ "$ITERATIONS_INPUT" -lt 1000 ] || [ "$ITERATIONS_INPUT" -gt 1000000 ]; then
+            echo "::error::iterations must be within 1000-1000000, got $ITERATIONS_INPUT"; exit 1
+          fi
+          echo "ITERATIONS=$ITERATIONS_INPUT" >> "$GITHUB_ENV"
+      - name: Install the oracles
+        run: python -m pip install python-sat networkx ortools z3-solver python-constraint hypothesis numpy
+      - name: The long comparative fuzzing, a fresh seed
+        run: make fuzz-long PYTHON=python CXX=g++-14 ITERATIONS="$ITERATIONS" SEED="$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')"

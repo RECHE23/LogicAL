@@ -1,0 +1,15 @@
+# The CPython C API forces patterns the library configuration forbids (function-pointer casts, reserved identifiers
+# from <Python.h>, the module macros). Relax only those, only here.
+InheritParentConfig: true
+Checks: >
+  -cppcoreguidelines-pro-type-const-cast,
+  -cppcoreguidelines-pro-type-cstyle-cast,
+  -cppcoreguidelines-owning-memory,
+  -cppcoreguidelines-macro-usage,
+  -bugprone-casting-through-void,
+  -bugprone-reserved-identifier,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -readability-named-parameter,
+  -readability-redundant-casting,
+  -modernize-use-designated-initializers,

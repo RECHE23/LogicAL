@@ -1,0 +1,55 @@
+name: Docs
+
+# The Doxygen API reference, built and published to GitHub Pages on every push to the default branch that touches
+# what it reads. Ubuntu 24.04's Doxygen (1.9.8) with every warning fatal (the Doxyfile's WARN_AS_ERROR), the version
+# `make doc-check` reproduces locally: the runner is named, not `ubuntu-latest`.
+on:
+  push:
+    branches: [main]
+    paths: ['include/**', 'README.md', 'docs/**', 'Doxyfile', 'Makefile', '.github/workflows/docs.yml']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer push supersedes an unfinished one.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: LogicAL
+      - uses: actions/checkout@v6
+        with:
+          repository: RECHE23/sciforge
+          ref: v2026.10.7
+          path: sciforge
+      - name: Install Doxygen and Graphviz
+        run: |
+          sudo apt-get update && sudo apt-get install -y doxygen graphviz
+          test "$(doxygen --version | cut -d' ' -f1)" = 1.9.8 || { echo "::error::Doxygen $(doxygen --version), not 1.9.8"; exit 1; }
+      - name: The API reference (every warning fatal)
+        run: make -C LogicAL doc
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: LogicAL/build/doc/html
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

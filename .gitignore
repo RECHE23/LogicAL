@@ -5,3 +5,8 @@ __pycache__/
 *.pyd
 *.egg-info/
 dist/
+*.profraw
+*.profdata
+.DS_Store
+.idea/
+.cache/

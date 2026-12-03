@@ -1,0 +1,55 @@
+# Doxygen configuration for LogicAL: the API reference (`make doc`). Banner comments whose first sentence is the
+# brief only where `\brief` says so (no autobrief), exhaustive extraction, every warning fatal.
+
+PROJECT_NAME           = "LogicAL"
+PROJECT_BRIEF          = "A header-only, constexpr C++20 library for discrete and logical problems"
+OUTPUT_DIRECTORY       = build/doc
+OUTPUT_LANGUAGE        = English
+
+# --- what to document ------------------------------------------------------
+INPUT                  = include/logical README.md docs/
+FILE_PATTERNS          = *.hpp *.md *.dox
+RECURSIVE              = YES
+USE_MDFILE_AS_MAINPAGE = README.md
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = YES
+EXTRACT_STATIC         = YES
+EXTRACT_ANON_NSPACES   = YES
+INTERNAL_DOCS          = YES
+STRIP_FROM_PATH        = include
+
+# --- comment interpretation ------------------------------------------------
+JAVADOC_AUTOBRIEF      = NO
+QT_AUTOBRIEF           = NO
+MULTILINE_CPP_IS_BRIEF = NO
+
+# --- diagnostics: keep the documentation honest ----------------------------
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = YES
+# Fail on any warning, after listing them all.
+WARN_AS_ERROR          = FAIL_ON_WARNINGS
+
+# --- output ----------------------------------------------------------------
+USE_MATHJAX            = YES
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HTML_OUTPUT            = html
+SOURCE_BROWSER         = YES
+ALPHABETICAL_INDEX     = YES
+
+# --- graphs (Graphviz `dot`) -----------------------------------------------
+HAVE_DOT               = YES
+DOT_IMAGE_FORMAT       = svg
+INTERACTIVE_SVG        = YES
+INCLUDE_GRAPH          = YES
+INCLUDED_BY_GRAPH      = NO
+CALL_GRAPH             = NO
+CALLER_GRAPH           = NO
+
+# --- preprocessing ---------------------------------------------------------
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = NO

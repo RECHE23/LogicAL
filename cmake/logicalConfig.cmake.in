@@ -1,0 +1,6 @@
+@PACKAGE_INIT@
+
+# LogicAL is header-only and depends on nothing but the C++ standard library: no dependency to find first.
+include("${CMAKE_CURRENT_LIST_DIR}/logicalTargets.cmake")
+
+check_required_components(logical)

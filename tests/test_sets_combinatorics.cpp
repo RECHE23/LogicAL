@@ -97,6 +97,11 @@ TEST(sets_stirling2)
   EXPECT_EQ(stirling2(10, 5), 42525U);
   EXPECT_EQ(stirling2(10, 8), 750U);
   EXPECT_EQ(stirling2(1000, 1), 1U);
+  EXPECT_EQ(stirling2(~std::uint64_t {0}, 1), 1U); // no walk over the rows for one block
+  EXPECT_EQ(stirling2(64, 2), (std::uint64_t {1} << 63U) - 1U); // 2^(n-1) - 1, at the 64-bit edge of n - k
+  EXPECT_THROWS(stirling2(~std::uint64_t {0}, ~std::uint64_t {0} / 2), std::overflow_error); // said before sizing
+  EXPECT_THROWS(stirling2(std::uint64_t {1} << 40U, (std::uint64_t {1} << 40U) - 1U), std::overflow_error);
+  EXPECT_THROWS(stirling2(70, 3), std::overflow_error);
   EXPECT_EQ(stirling2(100'000, 99'999), binomial(100'000, 2));
   for (std::uint64_t n {0}; n <= 25; ++n) {
     std::uint64_t total {0};

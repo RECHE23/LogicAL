@@ -98,6 +98,8 @@ namespace {
 
 TEST(core_bitset_construction)
 {
+  // A size within a word of the largest is refused by the allocation, never wrapped into an empty bitset.
+  EXPECT_THROWS(logical::dynamic_bitset(~std::size_t {0}), std::length_error);
   const dynamic_bitset empty;
   EXPECT_EQ(empty.size(), 0U);
   EXPECT(empty.none());

@@ -134,6 +134,14 @@ namespace logical::sets {
     if (k == 0) {
       return 0;
     }
+    if (k == 1) {
+      return 1;
+    }
+    // From here 2 <= k < n. S(n, k) >= k^(n-k) >= 2^(n-k), and S(n, k) >= C(n, 2) for k < n: past either bound the
+    // result cannot fit, which is said before the tables below are sized or the rows walked.
+    if (n - k >= 64 || n > (std::uint64_t {1} << 33U)) {
+      throw std::overflow_error(overflow);
+    }
     if (k <= n - k) {
       // s[j] holds S(m, j) for j in [max(1, k + m - n), min(m, k)]; s[0] holds S(m, 0) while it is still read.
       std::vector<std::uint64_t> s(static_cast<std::size_t>(k) + 1, 0);

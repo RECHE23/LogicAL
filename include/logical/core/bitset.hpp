@@ -37,8 +37,9 @@ namespace logical {
     constexpr dynamic_bitset() = default;
 
     //! \brief `size` bits, all set to `value`.
+    //! \throws std::length_error If `size` is within 64 of `npos`.
     constexpr explicit dynamic_bitset(std::size_t size, bool value = false)
-      : words_((size + word_bits - 1) / word_bits, value ? ~word {0} : word {0}), size_ {size}
+      : words_(word_count(size), value ? ~word {0} : word {0}), size_ {size}
     {
       clear_tail();
     }
@@ -206,6 +207,16 @@ namespace logical {
     [[nodiscard]] constexpr const std::vector<word>& words() const noexcept { return words_; }
 
   private:
+    // The words `size` bits take. A size within a word of `npos`, the sentinel for no bit, is refused: no index of
+    // such a bitset could be told from it, and the rounding up would wrap.
+    [[nodiscard]] static constexpr std::size_t word_count(std::size_t size)
+    {
+      if (size > npos - word_bits) {
+        throw std::length_error("logical::dynamic_bitset: size too large");
+      }
+      return (size + word_bits - 1) / word_bits;
+    }
+
     constexpr void clear_tail() noexcept
     {
       const std::size_t used {size_ % word_bits};

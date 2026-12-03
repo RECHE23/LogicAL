@@ -1,0 +1,80 @@
+# LogicAL — design
+
+LogicAL (*Logic Algorithmic Library*) is the SciForge ecosystem's library for **discrete and logical problems**:
+satisfiability, finite-domain constraints, first-order terms and resolution, finite sets and relations, and graphs. It
+is a leaf, like NumericAL: a header-only C++20 library depending on nothing but the C++ standard library, with an
+abi3 Python binding (`logic-al` on PyPI, module `logical`) built on SciForge's binding substrate.
+
+Where NumericAL computes with numbers, LogicAL decides, searches and enumerates. SciLang reaches both through narrow
+seams; LogicAL knows nothing of expressions or of any surface language.
+
+## Layers
+
+```
+            csp  ──────────┐        finite-domain variables, propagators, search, optimisation
+             │             │
+   logic ── sat           graph     terms, unification, propositional → CNF, Datalog, SLD resolution
+     │       │             │        CDCL satisfiability; graphs: traversal, paths, flows, matching…
+     └───────┴──── sets ───┘        finite sets over a universe, binary relations and their closures
+                    │
+                   core             dynamic_bitset, splitmix64, freeze
+```
+
+| Layer | Namespace | Inspired by | Oracle (fuzz) |
+| --- | --- | --- | --- |
+| `core` | `logical` | — | exhaustive tests |
+| `sets` | `logical::sets` | set theory, relational algebra | Python `set`/`frozenset`, brute force |
+| `graph` | `logical::graph` | Boost.Graph, networkx | networkx |
+| `sat` | `logical::sat` | MiniSat, CaDiCaL | PySAT (MiniSat, CaDiCaL), brute force for ≤ 20 variables |
+| `logic` | `logical::logic` | Prolog, Datalog | SWI-Prolog, a naive Datalog fixpoint, truth tables |
+| `csp` | `logical::csp` | MiniZinc, Gecode | OR-Tools CP-SAT, python-constraint, MiniZinc |
+
+A layer includes only layers below it (`csp` may use `graph` for matchings and `sat` for clause learning later; `logic`
+uses `sat` for propositional reasoning). Each layer has one umbrella header, `include/logical/<layer>/<layer>.hpp`;
+`<logical/logical.hpp>` includes them all.
+
+## The constexpr contract
+
+Every algorithm is meant to run **during compilation** as well as at run time, from the same code:
+
+- Every function and member function is `constexpr` (or a `constexpr` template). `consteval` only for helpers that
+  exist only at compile time (`freeze`).
+- Storage is `std::vector`, `std::array`, `std::string`/`std::string_view`, `std::optional`, `std::span`, `std::pair`,
+  and `logical::dynamic_bitset`. **Not** `std::map`, `std::set`, `std::unordered_*`, `std::deque`, `std::list`,
+  `std::function`, `std::shared_ptr`, `std::unique_ptr`, iostreams, `<random>`, `<chrono>` or threads in the
+  algorithms: none of them is usable in a C++20 constant expression. Associative lookups use sorted vectors, open
+  addressing over a vector, or dense indices.
+- No `static` or `thread_local` variables, no `reinterpret_cast`, no `goto`, no virtual dispatch in the algorithms, no
+  uninitialised locals (C++20 constant evaluation refuses them).
+- Randomness comes from `logical::splitmix64` with an explicit seed: every result is a pure function of the input and
+  the seed, on every platform.
+- Errors are exceptions (`std::invalid_argument`, `std::out_of_range`, `std::length_error`) thrown from `constexpr`
+  code: reached during compilation, they are a compile error carrying the message.
+- Limits are explicit: a search takes a budget (conflicts, nodes, depth, inferences) and reports `unknown` when it
+  runs out, never loops forever.
+- Results that must survive into the program are frozen with `logical::freeze<[] { … }>()` into a `std::array`.
+- Each layer's tests hold `static_assert`s that solve a non-trivial instance at compile time (a pigeonhole formula,
+  the strongly connected components of a graph, a small N-queens, an ancestor query), beside its run-time tests.
+
+## Conventions
+
+SciForge's `CONVENTIONS.md` applies: include guards named from the path (`LOGICAL_SAT_SOLVER_HPP`), `lower_snake_case`
+everywhere, `CamelCase` template parameters, macros rare and `LOGICAL_`-prefixed, Doxygen on every public entity
+(`\brief`, `\param`, `\return`, `\throws`; a `\file` paragraph per header), comments that state constraints rather
+than history, and no process codes in delivered files.
+
+Indices are `std::uint32_t` (variables, vertices, terms, elements); sizes are `std::size_t`.
+
+## Quality bar
+
+- **Tests:** SciForge's harness (`<sciforge/test/framework.hpp>`), one `tests/test_<layer>_<topic>.cpp` per topic,
+  100 % coverage on every dimension (lines, functions, regions, branches), under Clang and GCC, ASan and UBSan.
+- **Comparative fuzzing:** each layer has a driver, `fuzz/<layer>_driver.cpp`, reading problems on standard input
+  in a plain text format and writing answers on standard output, and a Python campaign, `fuzz/<layer>.py`, that
+  generates random and adversarial instances, runs the driver and the oracle, and compares. A disagreement prints the
+  seed and the minimal instance. The campaign skips (with a message, never a false green) when its oracle is absent.
+  Answers that have certificates are checked against them (a model satisfies every clause, a matching is a matching,
+  a colouring is proper), not only compared.
+- **Benchmarks:** `benchmarks/bench_<layer>.cpp` through `<sciforge/bench.hpp>` (the C++ collector), reported by
+  `sciforge.bench`; comparative timings against the oracles (PySAT's CaDiCaL, networkx, OR-Tools) run in Python once
+  the binding exposes the layer. Benchmarks inform; they never gate.

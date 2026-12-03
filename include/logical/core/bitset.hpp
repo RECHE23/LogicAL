@@ -111,7 +111,7 @@ namespace logical {
     //! \brief Whether no bit is set.
     [[nodiscard]] constexpr bool none() const noexcept
     {
-      return std::all_of(words_.begin(), words_.end(), [](word w) { return w == 0; });
+      return std::ranges::all_of(words_, [](word w) { return w == 0; });
     }
 
     //! \brief Whether some bit is set.

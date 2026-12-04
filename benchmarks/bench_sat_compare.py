@@ -66,6 +66,32 @@ def oracle_times(solver_class, instances):
     return times, answers
 
 
+def driver_incremental(driver, n, base, commands):
+    text = ["o time", f"p cnf {n} {len(base)}"]
+    text += [" ".join(map(str, c + [0])) for c in base]
+    for kind, lits in commands:
+        text.append(" ".join([kind] + [str(x) for x in lits] + ["0"]))
+    text.append("e")
+    out = subprocess.run([driver], input="\n".join(text) + "\n", capture_output=True, text=True, check=True)
+    total = sum(float(line[2:]) for line in out.stdout.splitlines() if line.startswith("t "))
+    answers = [line[2:] == "SATISFIABLE" for line in out.stdout.splitlines() if line.startswith("s ")]
+    return total, answers
+
+
+def oracle_incremental(solver_class, base, commands):
+    answers = []
+    total = 0.0
+    with solver_class(bootstrap_with=base) as s:
+        for kind, lits in commands:
+            if kind == "+":
+                s.add_clause(lits)
+            else:
+                start = time.perf_counter()
+                answers.append(s.solve(assumptions=lits))
+                total += time.perf_counter() - start
+    return total, answers
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--driver", required=True)
@@ -84,6 +110,34 @@ def main():
         sat = sum(cadical_answers)
         print(f"{name:<26}{1e3 * statistics.median(ours):>14.2f}{1e3 * statistics.median(cadical):>14.2f}"
               f"{1e3 * statistics.median(minisat):>14.2f}   {agree} ({sat}/{len(instances)} SAT)")
+
+    inc_rng = random.Random(3)
+    base_200 = [
+        [v if inc_rng.random() < 0.5 else -v for v in inc_rng.sample(range(1, 201), 3)]
+        for _ in range(round(3.9 * 200))
+    ]
+    cmds_200 = [("s", [v if inc_rng.random() < 0.5 else -v for v in inc_rng.sample(range(1, 201), 6)])
+                for _ in range(200)]
+    base_180 = [
+        [v if inc_rng.random() < 0.5 else -v for v in inc_rng.sample(range(1, 181), 3)]
+        for _ in range(round(3.4 * 180))
+    ]
+    cmds_180 = []
+    for k in range(200):
+        if k % 2 == 0:
+            cmds_180.append(("+", [v if inc_rng.random() < 0.5 else -v for v in inc_rng.sample(range(1, 181), 3)]))
+        cmds_180.append(("s", [v if inc_rng.random() < 0.5 else -v for v in inc_rng.sample(range(1, 181), 5)]))
+
+    for name, n, base, cmds in (
+        ("200 assumptions n=200", 200, base_200, cmds_200),
+        ("200 incremental n=180", 180, base_180, cmds_180),
+    ):
+        t_ours, a_ours = driver_incremental(args.driver, n, base, cmds)
+        t_cad, a_cad = oracle_incremental(Cadical153, base, cmds)
+        t_mini, a_mini = oracle_incremental(Minisat22, base, cmds)
+        agree = "agree" if a_ours == a_cad == a_mini else "DISAGREE"
+        print(f"{name:<26}{1e3 * t_ours:>14.2f}{1e3 * t_cad:>14.2f}{1e3 * t_mini:>14.2f}"
+              f"   {agree} ({sum(a_cad)}/{len(a_cad)} SAT)")
     return 0
 
 

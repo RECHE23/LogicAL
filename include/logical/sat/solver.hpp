@@ -5,11 +5,12 @@
  *
  *        Its one key idea: every structure a modern CDCL solver needs — two watched literals per clause, a clause
  *        arena, an activity heap, the trail — is built on `std::vector` alone, so the same solver decides a formula in
- *        a `static_assert` and in a program. The search is the classical one: unit propagation with blocking literals,
- *        1-UIP conflict analysis with recursive clause minimisation, EVSIDS branching with phase saving, Glucose-style
- *        (LBD moving-average) or Luby restarts, and periodic reduction of the learnt clauses by literal block distance.
- *        Assumptions, incremental clause addition, a conflict budget, the failed-assumption core and a DRAT proof make
- *        it a building block for the layers above.
+ *        a `static_assert` and in a program. The search is the classical one: unit propagation with dedicated binary
+ *        watch lists and blocking literals, 1-UIP conflict analysis with recursive clause minimisation, EVSIDS
+ *        branching with phase saving, Glucose-style (LBD moving-average) or Luby restarts, and periodic reduction of
+ *        the learnt clauses by literal block distance with glue-clause aging. Assumptions, incremental clause
+ *        addition, a conflict budget, the failed-assumption core and a DRAT proof make it a building block for the
+ *        layers above.
  */
 #ifndef LOGICAL_SAT_SOLVER_HPP
 #define LOGICAL_SAT_SOLVER_HPP
@@ -38,7 +39,7 @@ namespace logical::sat {
     unknown,       //!< The conflict budget ran out before an answer.
   };
 
-  //! \brief When the search abandons its current decisions to start again from the root.
+  //! \brief When the search abandons its current decisions to start again from the root (or the assumptions).
   enum class restart_policy : std::uint8_t
   {
     glucose, //!< When recent learnt clauses' LBD runs above its long-run average (with Glucose's restart blocking).
@@ -52,8 +53,8 @@ namespace logical::sat {
     std::uint32_t  luby_unit        {100};                     //!< Conflicts per Luby unit (Luby restarts only).
     double         variable_decay   {0.95};                    //!< EVSIDS decay of variable activities, in `[0.5, 1)`.
     double         clause_decay     {0.999};                   //!< Decay of learnt-clause activities, in `[0.5, 1)`.
-    std::uint32_t  first_reduce     {2000};                    //!< Conflicts before the first reduction of learnt clauses.
-    std::uint32_t  reduce_increment {300};                     //!< Growth of the interval between two reductions.
+    std::uint32_t  first_reduce     {2000};                    //!< Learnt clauses before the first database reduction.
+    std::uint32_t  reduce_increment {300};                     //!< Growth of the learnt-clause cap per reduction.
     std::uint64_t  blocking_after   {10000};                   //!< Conflicts before Glucose's restart blocking engages.
     bool           record_proof     {false};                   //!< Whether to record a DRAT proof (`solver::proof()`).
   };
@@ -145,7 +146,7 @@ namespace logical::sat {
       if (options.luby_unit == 0) {
         throw std::invalid_argument("logical::sat::solver: luby_unit must be positive");
       }
-      next_reduce_ = options.first_reduce;
+      max_learnts_ = options.first_reduce;
     }
 
     /*!
@@ -219,39 +220,40 @@ namespace logical::sat {
      */
     constexpr bool add_clause(std::span<const literal> literals)
     {
+      continued_ = false;
       for (const literal l : literals) {
         reserve_var(l.var());
       }
       if (!ok_) {
         return false;
       }
-      clause c              {literals.begin(), literals.end()};
-      std::ranges::sort(c);
-      const auto duplicates {std::ranges::unique(c)};
-      c.erase(duplicates.begin(), duplicates.end());
+      scratch_.assign(literals.begin(), literals.end());
+      std::ranges::sort(scratch_);
+      const auto duplicates {std::ranges::unique(scratch_)};
+      scratch_.erase(duplicates.begin(), duplicates.end());
       std::size_t kept      {0};
-      for (std::size_t k {0}; k < c.size(); ++k) {
-        const literal l {c[k]};
-        if (values_[l.code] > 0 || (k + 1 < c.size() && c[k + 1] == ~l)) {
+      for (std::size_t k {0}; k < scratch_.size(); ++k) {
+        const literal l {scratch_[k]};
+        if (values_[l.code] > 0 || (k + 1 < scratch_.size() && scratch_[k + 1] == ~l)) {
           return true; // satisfied at the root, or a tautology
         }
         if (values_[l.code] == 0) {
-          c[kept] = l;
+          scratch_[kept] = l;
           ++kept;
         }
       }
-      const bool shortened {kept < c.size()};
-      c.resize(kept);
-      if (c.empty()) {
+      const bool shortened {kept < scratch_.size()};
+      scratch_.resize(kept);
+      if (scratch_.empty()) {
         ok_ = false;
-        log_addition(c);
+        log_addition(scratch_);
         return false;
       }
       if (shortened) {
-        log_addition(c); // follows from the clause given and the root literals
+        log_addition(scratch_); // follows from the clause given and the root literals
       }
-      if (c.size() == 1) {
-        assign(c[0], no_clause);
+      if (scratch_.size() == 1) {
+        assign(scratch_[0], no_clause);
         if (propagate() != no_clause) {
           ok_ = false;
           log_addition({});
@@ -259,7 +261,7 @@ namespace logical::sat {
         }
         return true;
       }
-      const std::uint32_t ref {allocate(c, false, 0)};
+      const std::uint32_t ref {allocate(scratch_, false, 0)};
       clauses_.push_back(ref);
       attach(ref);
       return true;
@@ -314,16 +316,26 @@ namespace logical::sat {
         reserve_var(l.var());
       }
       assumptions_.assign(assumptions.begin(), assumptions.end());
+      // A budget slice that returned `unknown` resumes with its per-query limits intact; a fresh query resets its
+      // restart counters and sizes the learnt-clause cap to the formula so repeated solves stay cache-resident.
+      if (!continued_) {
+        ++queries_;
+        solve_conflicts_         = 0;
+        conflicts_since_restart_ = 0;
+        luby_index_              = 0;
+        const std::size_t cap    {queries_ == 1
+                                  ? std::size_t {options_.first_reduce}
+                                  : std::min<std::size_t>(options_.first_reduce, std::max<std::size_t>(clauses_.size() / 2U, 256U))};
+        max_learnts_             = cap;
+      }
       budget_end_ = (max_conflicts == unlimited || unlimited - stats_.conflicts <= max_conflicts)
                     ? unlimited
                     : stats_.conflicts + max_conflicts;
       status answer {status::unsatisfiable};
       if (ok_) {
         answer = search();
-        while (answer == status::unknown && stats_.conflicts < budget_end_) {
-          answer = search();
-        }
       }
+      continued_ = (answer == status::unknown);
       if (answer == status::satisfiable) {
         model_.resize(num_vars());
         for (std::uint32_t v {0}; v < num_vars(); ++v) {
@@ -398,10 +410,10 @@ namespace logical::sat {
     // ------------------------------------------------------------------------------------------------------------
     // Clause arena. A clause at offset `c` is: arena_[c] its size, arena_[c + 1] its flags and LBD,
     // arena_[c + 2] its activity (a float's bits) or, once relocated, its new offset, then its literal codes.
-    // Literals 0 and 1 are the watched ones; in a clause that is a reason, the implied literal is one of them.
+    // Literals 0 and 1 are the watched ones; in a non-binary reason clause, literal 0 is the implied literal.
+    // Binary clauses live in dedicated watch lists so propagation never visits the arena or rewrites watchers for them.
     // ------------------------------------------------------------------------------------------------------------
 
-    //! \brief Whether `x` lies in the open interval (0, 1) (a NaN does not).
     //! \brief Whether `x` is a usable decay: in [1/2, 1) (a NaN is not). Below one half, the increments would outgrow
     //!        what one rescaling brings back within a float clause activity.
     [[nodiscard]] static constexpr bool valid_decay(double x) noexcept
@@ -415,14 +427,21 @@ namespace logical::sat {
     static constexpr std::uint32_t learnt_flag    {1U};
     static constexpr std::uint32_t deleted_flag   {2U};
     static constexpr std::uint32_t relocated_flag {4U};
-    static constexpr std::uint32_t lbd_shift      {3U};
+    static constexpr std::uint32_t used_flag      {8U};
+    static constexpr std::uint32_t lbd_shift      {4U};
 
-    //! \brief A clause watching a literal; `blocker` is another literal of it (the other one, for a binary clause).
+    //! \brief A binary clause watching a literal: when the watched literal is false, `implied` must hold.
+    struct bin_watcher
+    {
+      literal       implied {};
+      std::uint32_t ref     {0};
+    };
+
+    //! \brief A clause of length >= 3 watching a literal; `blocker` is another literal of it, checked before the arena.
     struct watcher
     {
       std::uint32_t ref     {0};
       literal       blocker {};
-      bool          binary  {false};
     };
 
     [[nodiscard]] constexpr std::uint32_t size_of(std::uint32_t c) const
@@ -430,12 +449,12 @@ namespace logical::sat {
       return arena_[c];
     }
 
-    [[nodiscard]] constexpr bool          is_learnt(std::uint32_t c) const
+    [[nodiscard]] constexpr bool is_learnt(std::uint32_t c) const
     {
       return (arena_[c + 1] & learnt_flag) != 0;
     }
 
-    [[nodiscard]] constexpr bool          is_deleted(std::uint32_t c) const
+    [[nodiscard]] constexpr bool is_deleted(std::uint32_t c) const
     {
       return (arena_[c + 1] & deleted_flag) != 0;
     }
@@ -448,7 +467,7 @@ namespace logical::sat {
     constexpr void set_lbd(std::uint32_t c,
                            std::uint32_t lbd)
     {
-      arena_[c + 1] = (arena_[c + 1] & 7U) | (lbd << lbd_shift);
+      arena_[c + 1] = (arena_[c + 1] & 15U) | (lbd << lbd_shift);
     }
 
     [[nodiscard]] constexpr float activity_of(std::uint32_t c) const
@@ -468,13 +487,6 @@ namespace logical::sat {
       return literal {arena_[c + header_words + k]};
     }
 
-    constexpr void set_lit(std::uint32_t c,
-                           std::uint32_t k,
-                           literal       l)
-    {
-      arena_[c + header_words + k] = l.code;
-    }
-
     //! \brief The literals of clause `c`, as a new vector.
     [[nodiscard]] constexpr clause literals_of(std::uint32_t c) const
     {
@@ -491,7 +503,7 @@ namespace logical::sat {
     {
       const std::uint32_t ref {detail::arena_offset(arena_.size(), header_words + c.size())};
       arena_.push_back(static_cast<std::uint32_t>(c.size()));
-      arena_.push_back((learnt ? learnt_flag : 0U) | (lbd << lbd_shift));
+      arena_.push_back((learnt ? (learnt_flag | used_flag) : 0U) | (lbd << lbd_shift));
       arena_.push_back(std::bit_cast<std::uint32_t>(0.0F));
       for (const literal l : c) {
         arena_.push_back(l.code);
@@ -501,12 +513,16 @@ namespace logical::sat {
 
     constexpr void attach(std::uint32_t c)
     {
-      const bool binary {size_of(c) == 2};
-      watches_[lit(c, 0).code].push_back(watcher {.ref = c, .blocker = lit(c, 1), .binary = binary});
-      watches_[lit(c, 1).code].push_back(watcher {.ref = c, .blocker = lit(c, 0), .binary = binary});
+      if (size_of(c) == 2) {
+        bin_watches_[lit(c, 0).code].push_back(bin_watcher {.implied = lit(c, 1), .ref = c});
+        bin_watches_[lit(c, 1).code].push_back(bin_watcher {.implied = lit(c, 0), .ref = c});
+        return;
+      }
+      watches_[lit(c, 0).code].push_back(watcher {.ref = c, .blocker = lit(c, 1)});
+      watches_[lit(c, 1).code].push_back(watcher {.ref = c, .blocker = lit(c, 0)});
     }
 
-    //! \brief Marks `c` deleted (its watchers go at the next `sweep_watches`) and logs the deletion.
+    //! \brief Marks `c` deleted (its watchers go at the next watch sweep) and logs the deletion.
     constexpr void remove_clause(std::uint32_t c)
     {
       if (options_.record_proof) {
@@ -516,22 +532,25 @@ namespace logical::sat {
       wasted_       += header_words + size_of(c);
     }
 
-    //! \brief Whether `c` is the reason of one of its (true) watched literals.
+    //! \brief Whether non-binary clause `c` is the reason of its implied literal `lit(c, 0)`.
     [[nodiscard]] constexpr bool locked(std::uint32_t c) const
     {
-      for (std::uint32_t k {0}; k < 2; ++k) {
-        const literal l {lit(c, k)};
-        if (values_[l.code] > 0 && reason_[l.var()] == c) {
-          return true;
-        }
-      }
-      return false;
+      const literal l {lit(c, 0)};
+      return values_[l.code] > 0 && reason_[l.var()] == c;
     }
 
-    constexpr void sweep_watches()
+    constexpr void sweep_long_watches()
     {
       for (std::vector<watcher>& list : watches_) {
         std::erase_if(list, [this](const watcher& w) { return is_deleted(w.ref); });
+      }
+    }
+
+    constexpr void sweep_all_watches()
+    {
+      sweep_long_watches();
+      for (std::vector<bin_watcher>& list : bin_watches_) {
+        std::erase_if(list, [this](const bin_watcher& w) { return is_deleted(w.ref); });
       }
     }
 
@@ -556,6 +575,11 @@ namespace logical::sat {
                              arena_[c + 2]  = target;
                              c              = target;
                            }};
+      for (std::vector<bin_watcher>& list : bin_watches_) {
+        for (bin_watcher& w : list) {
+          relocate(w.ref);
+        }
+      }
       for (std::vector<watcher>& list : watches_) {
         for (watcher& w : list) {
           relocate(w.ref);
@@ -586,7 +610,7 @@ namespace logical::sat {
       return static_cast<std::uint32_t>(trail_limits_.size());
     }
 
-    //! \brief Creates the variables up to `v`.
+    //! \brief Creates the variables up to `v` and reserves `trail_` so propagation never reallocates it.
     constexpr void reserve_var(std::uint32_t v)
     {
       if (v >= max_variables) {
@@ -601,11 +625,14 @@ namespace logical::sat {
         seen_.push_back(0);
         values_.push_back(0);
         values_.push_back(0);
+        bin_watches_.emplace_back();
+        bin_watches_.emplace_back();
         watches_.emplace_back();
         watches_.emplace_back();
         heap_position_.push_back(not_in_heap);
         heap_insert(fresh);
       }
+      trail_.reserve(num_vars());
     }
 
     constexpr void assign(literal       l,
@@ -623,14 +650,17 @@ namespace logical::sat {
       if (decision_level() <= level) {
         return;
       }
-      const std::uint32_t start {trail_limits_[level]};
+      const std::uint32_t  start   {trail_limits_[level]};
+      std::int8_t* const   values  {values_.data()};
+      std::uint32_t* const reasons {reason_.data()};
+      const literal* const trail   {trail_.data()};
       for (std::size_t k {trail_.size()}; k > start; --k) {
-        const literal       l {trail_[k - 1]};
+        const literal       l {trail[k - 1]};
         const std::uint32_t v {l.var()};
-        values_[l.code]    = 0;
-        values_[(~l).code] = 0;
-        reason_[v]         = no_clause;
-        phase_[v]          = !l.sign();
+        values[l.code]    = 0;
+        values[(~l).code] = 0;
+        reasons[v]        = no_clause;
+        phase_[v]         = !l.sign();
         if (heap_position_[v] == not_in_heap) {
           heap_insert(v);
         }
@@ -640,49 +670,53 @@ namespace logical::sat {
       propagated_ = start;
     }
 
-    [[nodiscard]] constexpr bool heap_before(std::uint32_t a,
-                                             std::uint32_t b) const
-    {
-      return activity_[a] > activity_[b];
-    }
-
     constexpr void heap_up(std::uint32_t i)
     {
-      const std::uint32_t v {heap_[i]};
+      const std::uint32_t  v    {heap_[i]};
+      const double         act  {activity_[v]};
+      std::uint32_t* const heap {heap_.data()};
+      std::uint32_t* const pos  {heap_position_.data()};
+      const double* const  acts {activity_.data()};
       while (i > 0) {
         const std::uint32_t parent {(i - 1) >> 1U};
-        if (!heap_before(v, heap_[parent])) {
+        const std::uint32_t pv     {heap[parent]};
+        if (!(act > acts[pv])) {
           break;
         }
-        heap_[i]                 = heap_[parent];
-        heap_position_[heap_[i]] = i;
-        i                        = parent;
+        heap[i] = pv;
+        pos[pv] = i;
+        i       = parent;
       }
-      heap_[i]          = v;
-      heap_position_[v] = i;
+      heap[i] = v;
+      pos[v]  = i;
     }
 
     constexpr void heap_down(std::uint32_t i)
     {
-      const std::uint32_t v    {heap_[i]};
-      const auto          size {static_cast<std::uint32_t>(heap_.size())};
+      const std::uint32_t  v    {heap_[i]};
+      const double         act  {activity_[v]};
+      const auto           size {static_cast<std::uint32_t>(heap_.size())};
+      std::uint32_t* const heap {heap_.data()};
+      std::uint32_t* const pos  {heap_position_.data()};
+      const double* const  acts {activity_.data()};
       while (true) {
         std::uint32_t child {(2 * i) + 1};
         if (child >= size) {
           break;
         }
-        if (child + 1 < size && heap_before(heap_[child + 1], heap_[child])) {
+        if (child + 1 < size && acts[heap[child + 1]] > acts[heap[child]]) {
           ++child;
         }
-        if (!heap_before(heap_[child], v)) {
+        const std::uint32_t cv {heap[child]};
+        if (!(acts[cv] > act)) {
           break;
         }
-        heap_[i]                 = heap_[child];
-        heap_position_[heap_[i]] = i;
-        i                        = child;
+        heap[i] = cv;
+        pos[cv] = i;
+        i       = child;
       }
-      heap_[i]          = v;
-      heap_position_[v] = i;
+      heap[i] = v;
+      pos[v]  = i;
     }
 
     constexpr void heap_insert(std::uint32_t v)
@@ -714,6 +748,7 @@ namespace logical::sat {
 
     constexpr void bump_clause(std::uint32_t c)
     {
+      arena_[c + 1] |= used_flag;
       set_activity(c, activity_of(c) + static_cast<float>(clause_increment_));
     }
 
@@ -746,73 +781,91 @@ namespace logical::sat {
     //! \brief Propagates the trail to a fixpoint. \return The conflicting clause, or `no_clause`.
     constexpr std::uint32_t propagate()
     {
-      std::uint32_t conflict {no_clause};
-      while (propagated_ < trail_.size() && conflict == no_clause) {
+      // `arena_`, `values_`, `bin_watches_` and `watches_` never reallocate here, and a moved watcher always lands on
+      // `cand_code != false_lit.code` (`values[cand_code] >= 0` vs `values[false_lit.code] == -1`), so `wdata` stays
+      // valid across `watches[cand_code].push_back`. Hoisting the data pointers keeps them in registers.
+      std::uint32_t* const                  arena       {arena_.data()};
+      const std::int8_t* const              values      {values_.data()};
+      const std::vector<bin_watcher>* const bin_watches {bin_watches_.data()};
+      std::vector<watcher>* const           watches     {watches_.data()};
+
+      while (propagated_ < trail_.size()) {
         const literal false_lit {~trail_[propagated_]};
         ++propagated_;
         ++stats_.propagations;
-        std::vector<watcher>& list {watches_[false_lit.code]};
-        std::size_t           i    {0};
-        std::size_t           j    {0};
-        const std::size_t     end  {list.size()};
+        const std::vector<bin_watcher>& blist {bin_watches[false_lit.code]};
+        const bin_watcher* const        bdata {blist.data()};
+        const std::size_t               bend  {blist.size()};
+        for (std::size_t bi {0}; bi < bend; ++bi) {
+          const bin_watcher bw  {bdata[bi]};
+          const std::int8_t val {values[bw.implied.code]};
+          if (val < 0) {
+            propagated_ = trail_.size();
+            return bw.ref;
+          }
+          if (val == 0) {
+            assign(bw.implied, bw.ref);
+          }
+        }
+
+        std::vector<watcher>& list     {watches[false_lit.code]};
+        watcher* const        wdata    {list.data()};
+        std::size_t           i        {0};
+        std::size_t           j        {0};
+        const std::size_t     end      {list.size()};
+        std::uint32_t         conflict {no_clause};
         while (i < end) {
-          const watcher w {list[i]};
-          if (values_[w.blocker.code] > 0) {
-            list[j++] = list[i++];
+          const watcher w {wdata[i]};
+          if (values[w.blocker.code] > 0) {
+            wdata[j++] = w;
+            ++i;
             continue;
           }
-          if (w.binary) {
-            list[j++] = list[i++];
-            if (values_[w.blocker.code] < 0) {
-              conflict = w.ref;
-              break;
-            }
-            assign(w.blocker, w.ref);
-            continue;
-          }
-          const std::uint32_t c {w.ref};
-          if (lit(c, 0) == false_lit) {
-            set_lit(c, 0, lit(c, 1));
-            set_lit(c, 1, false_lit);
+          const std::uint32_t c    {w.ref};
+          std::uint32_t*      lits {arena + c + header_words};
+          if (lits[0] == false_lit.code) {
+            lits[0] = lits[1];
+            lits[1] = false_lit.code;
           }
           ++i;
-          const literal first {lit(c, 0)};
-          const watcher kept {.ref = c, .blocker = first, .binary = false};
-          if (first != w.blocker && values_[first.code] > 0) {
-            list[j++] = kept;
+          const literal first {lits[0]};
+          const watcher kept  {.ref = c, .blocker = first};
+          if (first != w.blocker && values[first.code] > 0) {
+            wdata[j++] = kept;
             continue;
           }
           bool                moved {false};
-          const std::uint32_t size  {size_of(c)};
+          const std::uint32_t size  {arena[c]};
           for (std::uint32_t k {2}; k < size; ++k) {
-            const literal candidate {lit(c, k)};
-            if (values_[candidate.code] >= 0) {
-              set_lit(c, 1, candidate);
-              set_lit(c, k, false_lit);
-              watches_[candidate.code].push_back(watcher {.ref = c, .blocker = first, .binary = false});
-              moved                                            = true;
+            const std::uint32_t cand_code {lits[k]};
+            if (values[cand_code] >= 0) {
+              lits[1] = cand_code;
+              lits[k] = false_lit.code;
+              watches[cand_code].push_back(kept);
+              moved = true;
               break;
             }
           }
           if (moved) {
             continue;
           }
-          list[j++] = kept;
-          if (values_[first.code] < 0) {
+          wdata[j++] = kept;
+          if (values[first.code] < 0) {
             conflict = c;
             break;
           }
           assign(first, c);
         }
         while (i < end) {
-          list[j++] = list[i++];
+          wdata[j++] = wdata[i++];
         }
         list.resize(j);
+        if (conflict != no_clause) {
+          propagated_ = trail_.size();
+          return conflict;
+        }
       }
-      if (conflict != no_clause) {
-        propagated_ = trail_.size();
-      }
-      return conflict;
+      return no_clause;
     }
 
     //! \brief The number of distinct decision levels among `lits` (the literal block distance).
@@ -820,61 +873,78 @@ namespace logical::sat {
     [[nodiscard]] constexpr std::uint32_t block_distance(const Range& lits)
     {
       ++stamp_;
-      std::uint32_t distance {0};
+      std::uint32_t        distance {0};
+      const std::uint32_t* levels   {level_.data()};
+      std::uint64_t*       stamps   {level_stamps_.data()};
       for (const literal l : lits) {
-        const std::uint32_t level {level_[l.var()]};
-        if (level_stamps_[level] != stamp_) {
-          level_stamps_[level] = stamp_;
+        const std::uint32_t level {levels[l.var()]};
+        if (stamps[level] != stamp_) {
+          stamps[level] = stamp_;
           ++distance;
         }
       }
       return distance;
     }
 
-    [[nodiscard]] constexpr std::uint32_t clause_block_distance(std::uint32_t c)
+    //! \brief The literal block distance of `c`, stopping as soon as it reaches `limit`.
+    [[nodiscard]] constexpr std::uint32_t clause_block_distance(std::uint32_t c,
+                                                                std::uint32_t limit)
     {
       ++stamp_;
-      std::uint32_t distance {0};
-      for (std::uint32_t k {0}; k < size_of(c); ++k) {
-        const std::uint32_t level {level_[lit(c, k).var()]};
-        if (level_stamps_[level] != stamp_) {
-          level_stamps_[level] = stamp_;
+      std::uint32_t        distance {0};
+      const std::uint32_t* lits     {arena_.data() + c + header_words};
+      const std::uint32_t  size     {arena_[c]};
+      const std::uint32_t* levels   {level_.data()};
+      std::uint64_t*       stamps   {level_stamps_.data()};
+      for (std::uint32_t k {0}; k < size; ++k) {
+        const std::uint32_t level {levels[literal {lits[k]}.var()]};
+        if (stamps[level] != stamp_) {
+          stamps[level] = stamp_;
           ++distance;
+          if (distance >= limit) {
+            break;
+          }
         }
       }
       return distance;
     }
 
-    [[nodiscard]] constexpr std::uint32_t abstract_level(std::uint32_t v) const
+    [[nodiscard]] static constexpr std::uint32_t abstract_level(std::uint32_t level) noexcept
     {
-      return std::uint32_t {1} << (level_[v] & 31U);
+      return std::uint32_t {1} << (level & 31U);
     }
 
-    //! \brief Whether `p` (false, with a reason) is implied by the other literals of the learnt clause.
+    //! \brief Whether `p` (false, with a reason, already marked `seen`) is implied by the other literals of `learnt_`.
     [[nodiscard]] constexpr bool redundant(literal       p,
                                            std::uint32_t levels)
     {
       stack_.clear();
       stack_.push_back(p);
-      const std::size_t top {to_clear_.size()};
+      const std::size_t    top     {to_clear_.size()};
+      const std::uint32_t* arena   {arena_.data()};
+      const std::uint32_t* reasons {reason_.data()};
+      const std::uint32_t* lvls    {level_.data()};
+      std::uint8_t*        seen    {seen_.data()};
       while (!stack_.empty()) {
-        const literal       q {stack_.back()};
+        const literal        q    {stack_.back()};
         stack_.pop_back();
-        const std::uint32_t c {reason_[q.var()]};
-        for (std::uint32_t k {0}; k < size_of(c); ++k) {
-          const literal       l {lit(c, k)};
+        const std::uint32_t  c    {reasons[q.var()]};
+        const std::uint32_t  size {arena[c]};
+        const std::uint32_t* lits {arena + c + header_words};
+        for (std::uint32_t k {0}; k < size; ++k) {
+          const literal       l {lits[k]};
           const std::uint32_t v {l.var()};
-          if (v == q.var() || seen_[v] != 0 || level_[v] == 0) {
+          if (seen[v] != 0 || lvls[v] == 0) {
             continue;
           }
-          if (reason_[v] != no_clause && (abstract_level(v) & levels) != 0) {
-            seen_[v] = 1;
+          if (reasons[v] != no_clause && (abstract_level(lvls[v]) & levels) != 0) {
+            seen[v] = 1;
             stack_.push_back(l);
             to_clear_.push_back(l);
             continue;
           }
           for (std::size_t m {top}; m < to_clear_.size(); ++m) {
-            seen_[to_clear_[m].var()] = 0;
+            seen[to_clear_[m].var()] = 0;
           }
           to_clear_.resize(top);
           return false;
@@ -889,62 +959,74 @@ namespace logical::sat {
     {
       learnt_.clear();
       learnt_.push_back(literal {});
-      std::uint32_t       paths   {0};
-      literal             p       {};
-      bool                have_p  {false};
-      std::size_t         index   {trail_.size()};
-      const std::uint32_t current {decision_level()};
+      std::uint32_t              paths   {0};
+      literal                    p       {};
+      bool                       have_p  {false};
+      std::size_t                index   {trail_.size()};
+      const std::uint32_t        current {decision_level()};
+      const std::uint32_t* const arena   {arena_.data()};
+      const std::uint32_t* const levels  {level_.data()};
+      const std::uint32_t* const reasons {reason_.data()};
+      const literal* const       trail   {trail_.data()};
+      std::uint8_t* const        seen    {seen_.data()};
       while (true) {
         const std::uint32_t c {conflict};
         if (is_learnt(c)) {
           bump_clause(c);
-          if (lbd_of(c) > 2) {
-            const std::uint32_t lbd {clause_block_distance(c)};
-            if (lbd + 1 < lbd_of(c)) {
+          const std::uint32_t old_lbd {lbd_of(c)};
+          if (old_lbd > 3) {
+            const std::uint32_t lbd {clause_block_distance(c, old_lbd - 1)};
+            if (lbd + 1 < old_lbd) {
               set_lbd(c, lbd);
             }
           }
         }
-        for (std::uint32_t k {0}; k < size_of(c); ++k) {
-          const literal       q {lit(c, k)};
+        const std::uint32_t  size {arena[c]};
+        const std::uint32_t* lits {arena + c + header_words};
+        // `p` stays marked `seen` while its reason is scanned, so `seen[v] != 0` skips it without a branch on `p`.
+        for (std::uint32_t k {0}; k < size; ++k) {
+          const literal       q {lits[k]};
           const std::uint32_t v {q.var()};
-          if ((have_p && v == p.var()) || seen_[v] != 0 || level_[v] == 0) {
+          if (seen[v] != 0 || levels[v] == 0) {
             continue;
           }
           bump_variable(v);
-          seen_[v] = 1;
-          if (level_[v] >= current) {
+          seen[v] = 1;
+          if (levels[v] >= current) {
             ++paths;
           }
           else {
             learnt_.push_back(q);
           }
         }
+        if (have_p) {
+          seen[p.var()] = 0;
+        }
         --index;
-        while (seen_[trail_[index].var()] == 0) {
+        while (seen[trail[index].var()] == 0) {
           --index;
         }
-        p              = trail_[index];
-        have_p         = true;
-        conflict       = reason_[p.var()];
-        seen_[p.var()] = 0;
+        p      = trail[index];
+        have_p = true;
         --paths;
         if (paths == 0) {
+          seen[p.var()] = 0;
           break;
         }
+        conflict = reasons[p.var()];
       }
       learnt_[0] = ~p;
 
       // Recursive minimisation: drop the literals implied by the others.
-      to_clear_.assign(learnt_.begin(), learnt_.end());
-      std::uint32_t levels {0};
+      to_clear_.assign(learnt_.begin() + 1, learnt_.end());
+      std::uint32_t abs_levels {0};
       for (std::size_t k {1}; k < learnt_.size(); ++k) {
-        levels |= abstract_level(learnt_[k].var());
+        abs_levels |= abstract_level(levels[learnt_[k].var()]);
       }
       std::size_t kept {1};
       for (std::size_t k {1}; k < learnt_.size(); ++k) {
         const literal l {learnt_[k]};
-        if (reason_[l.var()] == no_clause || !redundant(l, levels)) {
+        if (reasons[l.var()] == no_clause || !redundant(l, abs_levels)) {
           learnt_[kept] = l;
           ++kept;
         }
@@ -953,7 +1035,7 @@ namespace logical::sat {
       learnt_.resize(kept);
       stats_.learnt_literals += kept;
       for (const literal l : to_clear_) {
-        seen_[l.var()] = 0;
+        seen[l.var()] = 0;
       }
 
       if (learnt_.size() == 1) {
@@ -961,12 +1043,12 @@ namespace logical::sat {
       }
       std::size_t highest {1};
       for (std::size_t k {2}; k < learnt_.size(); ++k) {
-        if (level_[learnt_[k].var()] > level_[learnt_[highest].var()]) {
+        if (levels[learnt_[k].var()] > levels[learnt_[highest].var()]) {
           highest = k;
         }
       }
       std::swap(learnt_[1], learnt_[highest]);
-      return level_[learnt_[1].var()];
+      return levels[learnt_[1].var()];
     }
 
     //! \brief The assumptions responsible for the false assumption `p`, into `core_`.
@@ -1052,28 +1134,38 @@ namespace logical::sat {
                                  }};
       drop_satisfied(clauses_);
       drop_satisfied(learnts_);
-      sweep_watches();
+      sweep_all_watches();
       collect_garbage_if_needed();
     }
 
-    //! \brief Deletes about half of the learnt clauses: the least useful (highest LBD, then least active), keeping
-    //!        binary and glue (LBD ≤ 2) clauses and the reasons of current assignments.
+    //! \brief Trims the learnt clauses down to `max_learnts_ / 2`: highest LBD first, then least active. Binary
+    //!        clauses and current reasons stay; non-binary glue clauses (`LBD <= 2`) survive one reduction after each
+    //!        conflict use and are demoted to `LBD = 3` once idle, so assumption-specific glue clauses do not pile up.
     constexpr void reduce_learnts()
     {
       ++stats_.reductions;
-      reduce_interval_ += options_.reduce_increment;
-      next_reduce_      = stats_.conflicts + options_.first_reduce + reduce_interval_;
+      const std::size_t target {learnts_.size() - (max_learnts_ / 2U)};
+      max_learnts_ += options_.reduce_increment;
+      for (const std::uint32_t c : learnts_) {
+        if (size_of(c) > 2 && lbd_of(c) <= 2) {
+          if ((arena_[c + 1] & used_flag) != 0) {
+            arena_[c + 1] &= ~used_flag;
+          }
+          else {
+            set_lbd(c, 3);
+          }
+        }
+      }
       std::ranges::sort(learnts_, [this](std::uint32_t a, std::uint32_t b) {
                           if (lbd_of(a) != lbd_of(b)) {
                             return lbd_of(a) > lbd_of(b);
                           }
                           return activity_of(a) < activity_of(b);
                         });
-      const std::size_t target  {learnts_.size() / 2};
-      std::size_t       removed {0};
-      std::size_t       kept    {0};
+      std::size_t removed {0};
+      std::size_t kept    {0};
       for (const std::uint32_t c : learnts_) {
-        if (removed < target && lbd_of(c) > 2 && !locked(c)) { // LBD > 2: neither binary nor glue
+        if (removed < target && lbd_of(c) > 2 && !locked(c)) {
           remove_clause(c);
           ++removed;
         }
@@ -1083,7 +1175,7 @@ namespace logical::sat {
         }
       }
       learnts_.resize(kept);
-      sweep_watches();
+      sweep_long_watches();
       collect_garbage_if_needed();
     }
 
@@ -1091,7 +1183,7 @@ namespace logical::sat {
     [[nodiscard]] constexpr bool restart_due() const
     {
       if (options_.restarts == restart_policy::luby) {
-        return conflicts_since_restart_ >= detail::luby(stats_.restarts) * options_.luby_unit;
+        return conflicts_since_restart_ >= detail::luby(luby_index_) * options_.luby_unit;
       }
       return conflicts_since_restart_ >= 50 && lbd_fast_ > 1.25 * lbd_slow_;
     }
@@ -1099,6 +1191,7 @@ namespace logical::sat {
     //! \brief Updates the moving averages that drive Glucose restarts with a new learnt clause's LBD.
     constexpr void record_conflict(std::uint32_t lbd)
     {
+      ++solve_conflicts_;
       ++lbd_samples_;
       ++conflicts_since_restart_;
       const double sample {static_cast<double>(lbd)};
@@ -1108,7 +1201,7 @@ namespace logical::sat {
       const double depth {static_cast<double>(trail_.size())};
       trail_average_ += std::max(warm, 1.0 / 5000.0) * (depth - trail_average_);
       // Glucose's restart blocking: an unusually deep trail suggests a model is near, so hold off restarting.
-      if (options_.restarts == restart_policy::glucose && stats_.conflicts > options_.blocking_after
+      if (options_.restarts == restart_policy::glucose && solve_conflicts_ > options_.blocking_after
           && conflicts_since_restart_ >= 50
           && depth > 1.4 * trail_average_) {
         conflicts_since_restart_ = 0;
@@ -1129,7 +1222,7 @@ namespace logical::sat {
       return false;
     }
 
-    //! \brief Searches until an answer, a restart or the end of the budget (both `unknown`).
+    //! \brief Searches until an answer or the end of the conflict budget (`unknown`).
     constexpr status search()
     {
       while (true) {
@@ -1165,16 +1258,17 @@ namespace logical::sat {
           }
           continue;
         }
-        if (restart_due()) {
+        if (decision_level() > assumptions_.size() && restart_due()) {
           ++stats_.restarts;
+          ++luby_index_;
           conflicts_since_restart_ = 0;
-          cancel_until(0);
-          return status::unknown;
+          cancel_until(static_cast<std::uint32_t>(assumptions_.size())); // keep the assumptions propagated
+          continue;
         }
         if (decision_level() == 0) {
           simplify();
         }
-        if (stats_.conflicts >= next_reduce_) {
+        if (learnts_.size() > decision_level() + max_learnts_) {
           reduce_learnts();
         }
         literal next      {};
@@ -1203,45 +1297,50 @@ namespace logical::sat {
       }
     }
 
-    solver_options                    options_ {};
-    bool                              ok_      {true};
-    std::vector<std::uint32_t>        arena_;
-    std::size_t                       wasted_  {0};
-    std::vector<std::uint32_t>        clauses_;
-    std::vector<std::uint32_t>        learnts_;
-    std::vector<std::vector<watcher>> watches_;
-    std::vector<std::int8_t>          values_;
-    std::vector<std::uint32_t>        level_;
-    std::vector<std::uint32_t>        reason_;
-    std::vector<double>               activity_;
-    std::vector<bool>                 phase_;
-    std::vector<std::uint8_t>         seen_;
-    std::vector<literal>              trail_;
-    std::vector<std::uint32_t>        trail_limits_;
-    std::size_t                       propagated_ {0};
-    std::vector<std::uint32_t>        heap_;
-    std::vector<std::uint32_t>        heap_position_;
-    double                            variable_increment_ {1.0};
-    double                            clause_increment_   {1.0};
-    std::vector<literal>              learnt_;
-    std::vector<literal>              stack_;
-    std::vector<literal>              to_clear_;
-    std::vector<std::uint64_t>        level_stamps_;
-    std::uint64_t                     stamp_                   {0};
-    double                            lbd_fast_                {0.0};
-    double                            lbd_slow_                {0.0};
-    double                            trail_average_           {0.0};
-    std::uint64_t                     lbd_samples_             {0};
-    std::uint64_t                     conflicts_since_restart_ {0};
-    std::uint64_t                     next_reduce_             {2000};
-    std::uint64_t                     reduce_interval_         {0};
-    std::uint64_t                     budget_end_              {unlimited};
-    std::size_t                       simplified_trail_        {0};
-    std::vector<literal>              assumptions_;
-    std::vector<bool>                 model_;
-    std::vector<literal>              core_;
-    std::vector<proof_step>           proof_;
-    statistics                        stats_ {};
+    solver_options                        options_   {};
+    bool                                  ok_        {true};
+    bool                                  continued_ {false};
+    std::vector<std::uint32_t>            arena_;
+    std::size_t                           wasted_    {0};
+    std::vector<std::uint32_t>            clauses_;
+    std::vector<std::uint32_t>            learnts_;
+    std::vector<std::vector<bin_watcher>> bin_watches_;
+    std::vector<std::vector<watcher>>     watches_;
+    std::vector<std::int8_t>              values_;
+    std::vector<std::uint32_t>            level_;
+    std::vector<std::uint32_t>            reason_;
+    std::vector<double>                   activity_;
+    std::vector<bool>                     phase_;
+    std::vector<std::uint8_t>             seen_;
+    std::vector<literal>                  trail_;
+    std::vector<std::uint32_t>            trail_limits_;
+    std::size_t                           propagated_ {0};
+    std::vector<std::uint32_t>            heap_;
+    std::vector<std::uint32_t>            heap_position_;
+    double                                variable_increment_ {1.0};
+    double                                clause_increment_   {1.0};
+    clause                                scratch_;
+    std::vector<literal>                  learnt_;
+    std::vector<literal>                  stack_;
+    std::vector<literal>                  to_clear_;
+    std::vector<std::uint64_t>            level_stamps_;
+    std::uint64_t                         stamp_                   {0};
+    double                                lbd_fast_                {0.0};
+    double                                lbd_slow_                {0.0};
+    double                                trail_average_           {0.0};
+    std::uint64_t                         lbd_samples_             {0};
+    std::uint64_t                         queries_                 {0};
+    std::uint64_t                         solve_conflicts_         {0};
+    std::uint64_t                         conflicts_since_restart_ {0};
+    std::uint64_t                         luby_index_              {0};
+    std::size_t                           max_learnts_             {2000};
+    std::uint64_t                         budget_end_              {unlimited};
+    std::size_t                           simplified_trail_        {0};
+    std::vector<literal>                  assumptions_;
+    std::vector<bool>                     model_;
+    std::vector<literal>                  core_;
+    std::vector<proof_step>               proof_;
+    statistics                            stats_ {};
   };
 } // namespace logical::sat
 

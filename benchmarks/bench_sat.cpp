@@ -82,6 +82,32 @@ int main(int    argc,
   }
 
   {
+    // One solver, 200 solves under assumptions interleaved with clause additions.
+    const sat::cnf base  {sat::random_k_cnf(180, 610, 3, 42)};
+    const sat::cnf extra {sat::random_k_cnf(180, 100, 3, 99)};
+    const auto     run   {[&] {
+                            sat::solver               solver {base};
+                            logical::splitmix64       random {17};
+                            std::vector<sat::literal> assumptions;
+                            int                       satisfiable {0};
+                            for (std::size_t k {0}; k < 200; ++k) {
+                              if (k % 2 == 0) {
+                                solver.add_clause(extra.clauses()[k / 2]);
+                              }
+                              assumptions.clear();
+                              for (int a {0}; a < 5; ++a) {
+                                const auto variable {static_cast<std::uint32_t>(random.below(180))};
+                                assumptions.push_back(sat::literal::make(variable, (random.next() & 1U) != 0));
+                              }
+                              satisfiable += solver.solve(assumptions) == sat::status::satisfiable ? 1 : 0;
+                            }
+                            return satisfiable;
+                          }};
+    const auto raw {bench::collect(run, samples, 1)};
+    cases.push_back(bench::emit_case("incremental_200_solves", "s", raw, fields {{"variables", bench::json_integer(180)}}));
+  }
+
+  {
     const std::string text {sat::to_dimacs(sat::random_k_cnf(20000, 85200, 3, 3))};
     const auto        raw  {bench::collect([&] { return sat::parse_dimacs(text).num_clauses(); }, samples, 1)};
     cases.push_back(bench::emit_case("parse_dimacs_85200_clauses", "s", raw,

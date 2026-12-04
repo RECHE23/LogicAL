@@ -459,6 +459,47 @@ TEST(the_clause_arena_offsets_are_bounded)
   EXPECT_THROWS((void)sat::detail::arena_offset(10, limit), std::length_error);
 }
 
+TEST(incremental_assumptions_and_clause_additions_maintain_the_database)
+{
+  // Tight reduction and restart limits exercise restarts under assumptions (which keep the assumption prefix on the
+  // trail) and database reductions where binary and active glue clauses outnumber the target capacity.
+  sat::solver_options options;
+  options.restarts         = sat::restart_policy::luby;
+  options.luby_unit        = 1;
+  options.first_reduce     = 2;
+  options.reduce_increment = 0;
+  sat::cnf            formula {14};
+  sat::solver         solver  {formula, options};
+  logical::splitmix64 random  {77};
+  const sat::cnf      pool    {sat::random_k_cnf(14, 70, 3, 77)};
+  for (std::size_t step {0}; step < pool.num_clauses(); ++step) {
+    formula.add_clause(pool.clauses()[step]);
+    solver.add_clause(pool.clauses()[step]);
+    if (step % 3 != 2) {
+      continue;
+    }
+    std::vector<literal> assumptions;
+    for (int a {0}; a < 3; ++a) {
+      const auto v {static_cast<std::uint32_t>(random.below(14))};
+      assumptions.push_back(literal::make(v, (random.next() & 1U) != 0));
+    }
+    const sat::status answer   {solver.solve(assumptions)};
+    const bool        expected {brute_force(formula, assumptions)};
+    EXPECT(answer == (expected ? sat::status::satisfiable : sat::status::unsatisfiable));
+    if (answer == sat::status::satisfiable) {
+      EXPECT(sat::satisfies(formula, solver.model()));
+      for (const literal a : assumptions) {
+        EXPECT(solver.model_value(a));
+      }
+    }
+    else {
+      EXPECT(!brute_force(formula, solver.core()));
+    }
+  }
+  EXPECT(solver.stats().restarts > 0);
+  EXPECT(solver.stats().reductions > 0);
+}
+
 TEST(copies_are_independent)
 {
   sat::solver original {sat::random_k_cnf(10, 30, 3, 5)};

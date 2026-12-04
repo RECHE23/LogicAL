@@ -24,9 +24,13 @@
 
 namespace logical::sat {
 
-  //! \brief What an encoding writes into: something that creates variables and takes clauses (`cnf`, `solver`).
+  //! \brief What an encoding writes into: something that counts and creates variables and takes clauses (`cnf`,
+  //!        `solver`). Every encoding first creates the variables of the literals it is given, so its auxiliaries
+  //!        (from `new_var`) never coincide with them; a caller creates its other variables before encoding, or
+  //!        they may coincide with the auxiliaries.
   template <typename Sink>
   concept clause_sink = requires(Sink& sink, std::span<const literal> c) {
+    { sink.num_vars() } -> std::convertible_to<std::uint32_t>;
     { sink.new_var() } -> std::convertible_to<std::uint32_t>;
     sink.add_clause(c);
   };
@@ -45,6 +49,17 @@ namespace logical::sat {
     constexpr void emit(Sink& sink, std::initializer_list<literal> c)
     {
       sink.add_clause(std::span<const literal> {c.begin(), c.size()});
+    }
+
+    //! \brief Creates in `sink` every variable `lits` mention, so the auxiliaries created next are fresh.
+    template <clause_sink Sink>
+    constexpr void cover(Sink& sink, std::span<const literal> lits)
+    {
+      for (const literal l : lits) {
+        while (sink.num_vars() <= l.var()) {
+          (void)sink.new_var();
+        }
+      }
     }
 
   } // namespace detail
@@ -69,6 +84,7 @@ namespace logical::sat {
   template <clause_sink Sink>
   constexpr void at_most_one(Sink& sink, std::span<const literal> lits, amo_encoding encoding = amo_encoding::automatic)
   {
+    detail::cover(sink, lits);
     const std::size_t n {lits.size()};
     if (n < 2) {
       return;
@@ -117,6 +133,7 @@ namespace logical::sat {
   template <clause_sink Sink>
   constexpr void at_most_k(Sink& sink, std::span<const literal> lits, std::size_t k)
   {
+    detail::cover(sink, lits);
     const std::size_t n {lits.size()};
     if (k >= n) {
       return;
@@ -164,6 +181,7 @@ namespace logical::sat {
   constexpr void at_least_k(Sink& sink, std::span<const literal> lits, std::size_t k)
   {
     if (k > lits.size()) {
+      detail::cover(sink, lits);
       sink.add_clause(std::span<const literal> {});
       return;
     }

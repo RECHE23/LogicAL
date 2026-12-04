@@ -4,10 +4,16 @@
 // Input: a sequence of problems, each made of
 //
 //   o <option>...        zero or more option lines: `proof` (record a DRAT proof), `luby` (Luby restarts),
-//                        `budget <n>` (conflict budget of each solve), `time` (report each solve's time)
+//                        `budget <n>` (conflict budget of each solve), `time` (report each solve's time),
+//                        `via-cnf` (encodings written into a separate formula, see `=`)
 //   p cnf <V> <C>        a DIMACS formula: the header and its C clauses (comment lines allowed)
 //   s <lits> 0           zero or more commands, in order: solve under the assumptions <lits> (`s 0`: none) ...
-//   + <lits> 0           ... or add a clause to the solver (incremental use)
+//   + <lits> 0           ... or add a clause to the solver (incremental use) ...
+//   = <kind> <k> <lits> 0  ... or add a cardinality encoding over <lits>: kind is one of amo-pairwise,
+//                        amo-sequential, eo-pairwise, eo-sequential, at-most-k, at-least-k, exactly-k (k unused by the
+//                        first four). With `o via-cnf`, the encodings go into one `cnf` that starts empty and is added
+//                        to the solver at the first `s` or `+`; otherwise straight into the solver. Either sink may
+//                        not yet know the variables of <lits> (e.g. under `p cnf 0 0`).
 //   e                    the end of the problem
 //
 // A problem without an `s` command is solved once, without assumptions, at its `e`. Literals are DIMACS integers.
@@ -28,6 +34,8 @@
 #include <cstdio>
 #include <exception>
 #include <iostream>
+#include <sstream>
+#include <stdexcept>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -73,9 +81,42 @@ namespace {
     sat::solver_options      options {};
     std::uint64_t            budget {sat::unlimited};
     bool                     timed {false};
+    bool                     via_cnf {false};
     std::string              dimacs;
     std::vector<std::string> commands;
   };
+
+  //! \brief Writes the encoding of an `=` command into `sink`.
+  template <typename Sink>
+  void encode(Sink& sink, const std::string& command)
+  {
+    std::istringstream        in {command.substr(1)};
+    std::string               kind;
+    std::size_t               k {0};
+    long long                 value {0};
+    std::vector<sat::literal> lits;
+    in >> kind >> k;
+    while (in >> value && value != 0) {
+      lits.push_back(sat::literal::from_dimacs(value));
+    }
+    if (kind == "amo-pairwise") {
+      sat::at_most_one(sink, lits, sat::amo_encoding::pairwise);
+    } else if (kind == "amo-sequential") {
+      sat::at_most_one(sink, lits, sat::amo_encoding::sequential);
+    } else if (kind == "eo-pairwise") {
+      sat::exactly_one(sink, lits, sat::amo_encoding::pairwise);
+    } else if (kind == "eo-sequential") {
+      sat::exactly_one(sink, lits, sat::amo_encoding::sequential);
+    } else if (kind == "at-most-k") {
+      sat::at_most_k(sink, lits, k);
+    } else if (kind == "at-least-k") {
+      sat::at_least_k(sink, lits, k);
+    } else if (kind == "exactly-k") {
+      sat::exactly_k(sink, lits, k);
+    } else {
+      throw std::invalid_argument("unknown encoding " + kind);
+    }
+  }
 
   std::string run(const problem& p)
   {
@@ -86,7 +127,21 @@ namespace {
     if (commands.empty()) {
       commands.emplace_back("s 0");
     }
+    sat::cnf pending;
+    bool     flushed {!p.via_cnf};
     for (const std::string& command : commands) {
+      if (command[0] == '=') {
+        if (flushed) {
+          encode(solver, command);
+        } else {
+          encode(pending, command);
+        }
+        continue;
+      }
+      if (!flushed) {
+        solver.add_cnf(pending);
+        flushed = true;
+      }
       const std::vector<sat::literal> lits {command_literals(command)};
       if (command[0] == '+') {
         solver.add_clause(lits);
@@ -142,6 +197,8 @@ int main()
         current.options.record_proof = true;
       } else if (option == "luby") {
         current.options.restarts = sat::restart_policy::luby;
+      } else if (option == "via-cnf") {
+        current.via_cnf = true;
       } else if (option == "time") {
         current.timed = true;
       } else if (option.starts_with("budget ")) {
@@ -149,7 +206,7 @@ int main()
       }
       continue;
     }
-    if (line[0] == 's' || line[0] == '+') {
+    if (line[0] == 's' || line[0] == '+' || line[0] == '=') {
       current.commands.push_back(line);
       continue;
     }

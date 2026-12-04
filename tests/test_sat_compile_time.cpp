@@ -75,6 +75,21 @@ namespace {
 
   static_assert(assumptions_at_compile_time());
 
+  //! \brief Many consecutive learnt units under the fastest decay: the clause increment must be rescaled without any
+  //!        clause being bumped, or its conversion to a clause activity overflows (a compile error here).
+  constexpr bool fastest_decays_stay_finite()
+  {
+    sat::solver_options options;
+    options.clause_decay   = 0.5;
+    options.variable_decay = 0.5;
+    sat::solver solver {sat::parse_dimacs("p cnf 6 4\n1 6 2 0\n1 6 -2 0\n4 3 5 0\n4 3 -5 0\n"), options};
+    const bool  first {solver.solve() == sat::status::satisfiable};
+    sat::solver chain {sat::pigeonhole(5, 4), options};
+    return first && chain.solve() == sat::status::unsatisfiable;
+  }
+
+  static_assert(fastest_decays_stay_finite());
+
   constexpr std::size_t dimacs_round_trip()
   {
     return sat::parse_dimacs(sat::to_dimacs(satisfiable_formula())).num_clauses();

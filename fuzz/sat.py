@@ -10,7 +10,9 @@ units, duplicates, tautologies and empty clauses — then a mode:
   core must be a subset of them that the oracle finds unsatisfiable with the clauses;
 - incremental: solves interleaved with clause additions, the oracle following the same sequence;
 - proof: one solve recording a DRAT proof; an UNSAT answer's proof is replayed by an independent RUP checker;
-- budget: a conflict budget; UNKNOWN is accepted, any other answer is checked as above.
+- budget: a conflict budget; UNKNOWN is accepted, any other answer is checked as above;
+- encoding: cardinality encodings written into an empty sink (the solver, or a `cnf` added afterwards), solved under
+  full assignments of their variables and without assumptions, against the counts computed directly.
 
 The driver (fuzz/sat_driver.cpp, built beforehand) reads the problems on standard input. A disagreement prints the
 seed, the case number and a shrunk instance (clauses removed while the disagreement persists), then the campaign
@@ -243,7 +245,91 @@ def rup_check(n, clauses, steps):
 # Cases: a formula, a mode and the commands sent to the driver.
 # ----------------------------------------------------------------------------------------------------------------
 
+ENCODINGS = ["amo-pairwise", "amo-sequential", "eo-pairwise", "eo-sequential", "at-most-k", "at-least-k", "exactly-k"]
+
+
+def encoding_holds(kind, k, lits, true_literals):
+    """Whether the cardinality constraint holds when exactly `true_literals` are true (literals count with
+    multiplicity)."""
+    count = sum(1 for l in lits if l in true_literals)
+    if kind.startswith("amo"):
+        return count <= 1
+    if kind.startswith("eo"):
+        return count == 1
+    if kind == "at-most-k":
+        return count <= k
+    if kind == "at-least-k":
+        return count >= k
+    return count == k
+
+
+def encoding_case(rng):
+    """Cardinality encodings written into an empty sink (`p cnf 0 0`), straight into the solver or through a `cnf`,
+    then solved under full assignments of the constrained variables and without assumptions."""
+    m = rng.randint(1, 8)
+    commands = []
+    for e in range(rng.randint(1, 3)):
+        size = rng.randint(0, 7)
+        lits = [rng.choice([1, -1]) * rng.randint(1, m) for _ in range(size)]
+        if e == 0:
+            lits.append(rng.choice([1, -1]) * m)  # the first encoding creates every variable used later
+        commands.append(("=", (rng.choice(ENCODINGS), rng.randint(0, size + 1), lits)))
+    variables = sorted({abs(l) for _, (_, _, lits) in commands for l in lits})
+    for _ in range(rng.randint(1, 4)):
+        commands.append(("s", [v if rng.random() < 0.5 else -v for v in variables]))
+    commands.append(("s", []))
+    options = ["via-cnf"] if rng.random() < 0.5 else []
+    return {"n": 0, "clauses": [], "mode": "encoding", "options": options, "commands": commands}
+
+
+def encoding_case_valid(case):
+    """Whether every variable the case uses is created by its first encoding: a later encoding or an assumption over
+    a variable past those may meet an auxiliary of an earlier encoding, a misuse rather than a solver error (the
+    shrinker may produce such cases; they never count as failing)."""
+    encodings = [payload for tag, payload in case["commands"] if tag == "="]
+    if not encodings:
+        return False
+    declared = max((abs(l) for l in encodings[0][2]), default=0)
+    used = [abs(l) for _, _, lits in encodings for l in lits]
+    used += [abs(l) for tag, lits in case["commands"] if tag == "s" for l in lits]
+    return all(v <= declared for v in used)
+
+
+def check_encoding(case, solves):
+    if not encoding_case_valid(case):
+        return None
+    encodings = [payload for tag, payload in case["commands"] if tag == "="]
+    variables = sorted({abs(l) for _, _, lits in encodings for l in lits})
+
+    def all_hold(true_literals):
+        return all(encoding_holds(kind, k, lits, true_literals) for kind, k, lits in encodings)
+
+    assumption_sets = [lits for tag, lits in case["commands"] if tag == "s"]
+    if len(solves) != len(assumption_sets):
+        return f"{len(solves)} answers for {len(assumption_sets)} solves"
+    for i, (answer, assumptions) in enumerate(zip(solves, assumption_sets)):
+        if assumptions:
+            truth = all_hold(set(assumptions))
+        else:
+            truth = any(all_hold({v if b else -v for v, b in zip(variables, bits)})
+                        for bits in itertools.product([False, True], repeat=len(variables)))
+        if (answer["status"] == "SATISFIABLE") != truth:
+            return f"solve {i + 1}: {answer['status']}, expected {'SAT' if truth else 'UNSAT'}"
+        if truth:
+            model = set(answer["values"])
+            if not all(a in model for a in assumptions):
+                return f"solve {i + 1}: model violates an assumption"
+            if not all_hold({l for l in model if abs(l) in variables}):
+                return f"solve {i + 1}: model violates an encoded constraint"
+            COUNTS["sat"] += 1
+        else:
+            COUNTS["unsat"] += 1
+    return None
+
+
 def make_case(rng):
+    if rng.random() < 0.12:
+        return encoding_case(rng)
     n, clauses = rng.choice(FAMILIES)(rng)
     mode = rng.choice(["plain", "plain", "assumptions", "incremental", "proof", "budget"])
     if mode == "proof" and n > 60:
@@ -281,8 +367,12 @@ def encode(case):
     lines = [f"o {o}" for o in case["options"]]
     lines.append(f"p cnf {case['n']} {len(case['clauses'])}")
     lines += [" ".join(map(str, c + [0])) for c in case["clauses"]]
-    for tag, lits in case["commands"]:
-        lines.append(" ".join([tag] + [str(l) for l in lits] + ["0"]))
+    for tag, payload in case["commands"]:
+        if tag == "=":
+            kind, k, lits = payload
+            lines.append(" ".join(["=", kind, str(k)] + [str(l) for l in lits] + ["0"]))
+        else:
+            lines.append(" ".join([tag] + [str(l) for l in payload] + ["0"]))
     lines.append("e")
     return "\n".join(lines) + "\n"
 
@@ -327,6 +417,8 @@ def check(case, lines):
     solves, proof, error = parse_answer(lines)
     if error is not None:
         return f"driver error: {error}"
+    if case["mode"] == "encoding":
+        return check_encoding(case, solves)
     n = case["n"]
     clauses = [list(c) for c in case["clauses"]]
     expected_solves = sum(1 for tag, _ in case["commands"] if tag == "s")

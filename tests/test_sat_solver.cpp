@@ -165,6 +165,14 @@ TEST(options_are_validated)
   options.luby_unit    = 0;
   EXPECT_THROWS(sat::solver {options}, std::invalid_argument);
   options.luby_unit = 10;
+  // Decays below one half would grow the activity increments past what a rescaling can bring back.
+  options.clause_decay = 1e-100;
+  EXPECT_THROWS(sat::solver {options}, std::invalid_argument);
+  options.clause_decay   = 0.9;
+  options.variable_decay = 0.49;
+  EXPECT_THROWS(sat::solver {options}, std::invalid_argument);
+  options.variable_decay = 0.5;
+  options.clause_decay   = 0.5;
   const sat::solver solver {options};
   EXPECT_EQ(solver.options().luby_unit, 10U);
 }
@@ -369,6 +377,7 @@ TEST(luby_restarts_decide_the_same_formulas)
   EXPECT(php.stats().restarts > 10);
   static_assert(sat::detail::luby(0) == 1 && sat::detail::luby(1) == 1 && sat::detail::luby(2) == 2);
   static_assert(sat::detail::luby(5) == 2 && sat::detail::luby(6) == 4 && sat::detail::luby(14) == 8);
+  EXPECT_EQ(sat::detail::luby(~std::uint64_t {0}), 1U); // the 2^64-th term, past the counter's range
   const std::array<std::uint64_t, 15> sequence {1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8};
   for (std::uint64_t i {0}; i < sequence.size(); ++i) {
     EXPECT_EQ(sat::detail::luby(i), sequence[i]);

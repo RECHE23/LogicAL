@@ -50,8 +50,8 @@ namespace logical::sat {
   {
     restart_policy restarts {restart_policy::glucose}; //!< The restart strategy.
     std::uint32_t  luby_unit {100};                    //!< Conflicts per Luby unit (Luby restarts only).
-    double         variable_decay {0.95};              //!< EVSIDS decay of variable activities, in `(0, 1)`.
-    double         clause_decay {0.999};               //!< Decay of learnt-clause activities, in `(0, 1)`.
+    double         variable_decay {0.95};              //!< EVSIDS decay of variable activities, in `[0.5, 1)`.
+    double         clause_decay {0.999};               //!< Decay of learnt-clause activities, in `[0.5, 1)`.
     std::uint32_t  first_reduce {2000};                //!< Conflicts before the first reduction of learnt clauses.
     std::uint32_t  reduce_increment {300};             //!< Growth of the interval between two reductions.
     std::uint64_t  blocking_after {10000};             //!< Conflicts before Glucose's restart blocking engages.
@@ -82,6 +82,9 @@ namespace logical::sat {
     {
       // With i = index + 1 and 2^(k-1) <= i < 2^k: the term is 2^(k-1) when i = 2^k - 1, else that of
       // i - 2^(k-1) + 1, an earlier copy of the sequence.
+      if (index == ~std::uint64_t {0}) {
+        return 1; // the 2^64-th term: i = 2^64 maps to the first term of a copy
+      }
       std::uint64_t i {index + 1};
       while (true) {
         const auto          width {static_cast<std::uint32_t>(std::bit_width(i))};
@@ -131,12 +134,12 @@ namespace logical::sat {
     /*!
      * \brief An empty solver.
      * \param options The parameters of the search.
-     * \throws std::invalid_argument If a decay lies outside `(0, 1)` or `luby_unit` is zero.
+     * \throws std::invalid_argument If a decay lies outside `[0.5, 1)` or `luby_unit` is zero.
      */
     constexpr explicit solver(const solver_options& options) : options_ {options}
     {
-      if (!in_unit_interval(options.variable_decay) || !in_unit_interval(options.clause_decay)) {
-        throw std::invalid_argument("logical::sat::solver: decays must lie in (0, 1)");
+      if (!valid_decay(options.variable_decay) || !valid_decay(options.clause_decay)) {
+        throw std::invalid_argument("logical::sat::solver: decays must lie in [0.5, 1)");
       }
       if (options.luby_unit == 0) {
         throw std::invalid_argument("logical::sat::solver: luby_unit must be positive");
@@ -367,7 +370,9 @@ namespace logical::sat {
     // ------------------------------------------------------------------------------------------------------------
 
     //! \brief Whether `x` lies in the open interval (0, 1) (a NaN does not).
-    [[nodiscard]] static constexpr bool in_unit_interval(double x) noexcept { return x > 0.0 && x < 1.0; }
+    //! \brief Whether `x` is a usable decay: in [1/2, 1) (a NaN is not). Below one half, the increments would outgrow
+    //!        what one rescaling brings back within a float clause activity.
+    [[nodiscard]] static constexpr bool valid_decay(double x) noexcept { return x >= 0.5 && x < 1.0; }
 
     static constexpr std::uint32_t no_clause {~std::uint32_t {0}};
     static constexpr std::uint32_t not_in_heap {~std::uint32_t {0}};
@@ -623,12 +628,6 @@ namespace logical::sat {
     constexpr void bump_variable(std::uint32_t v)
     {
       activity_[v] += variable_increment_;
-      if (activity_[v] > 1e100) {
-        for (double& a : activity_) {
-          a *= 1e-100;
-        }
-        variable_increment_ *= 1e-100;
-      }
       if (heap_position_[v] != not_in_heap) {
         heap_up(heap_position_[v]);
       }
@@ -636,9 +635,24 @@ namespace logical::sat {
 
     constexpr void bump_clause(std::uint32_t c)
     {
-      const float bumped {activity_of(c) + static_cast<float>(clause_increment_)};
-      set_activity(c, bumped);
-      if (bumped > 1e20F) {
+      set_activity(c, activity_of(c) + static_cast<float>(clause_increment_));
+    }
+
+    //! \brief Grows both activity increments by their decays, rescaling every activity (and the increment) as soon
+    //!        as an increment passes its bound, bumped or not: a clause increment is then at most 2e20 (decays are
+    //!        at least one half) and is brought below 2 before it is ever converted to a clause's float activity.
+    //!        An activity is a sum of increments, so it would take some 10^18 bumps to leave float's range.
+    constexpr void decay_activities()
+    {
+      variable_increment_ /= options_.variable_decay;
+      if (variable_increment_ > 1e100) {
+        for (double& a : activity_) {
+          a *= 1e-100;
+        }
+        variable_increment_ *= 1e-100;
+      }
+      clause_increment_ /= options_.clause_decay;
+      if (clause_increment_ > 1e20) {
         for (const std::uint32_t l : learnts_) {
           set_activity(l, activity_of(l) * 1e-20F);
         }
@@ -1059,8 +1073,7 @@ namespace logical::sat {
             bump_clause(c);
             assign(learnt_[0], c);
           }
-          variable_increment_ /= options_.variable_decay;
-          clause_increment_ /= options_.clause_decay;
+          decay_activities();
           record_conflict(lbd);
           if (stats_.conflicts >= budget_end_) {
             return status::unknown;

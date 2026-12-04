@@ -1,7 +1,7 @@
 """Times logical::csp (through fuzz/csp_driver.cpp, built with optimisation) against OR-Tools CP-SAT (one worker) and,
 where it finishes in reasonable time, python-constraint, on the same models: N-queens (first solution for n = 20 and
-50, every solution of 8-queens), SEND + MORE = MONEY, three hard 9×9 sudokus, Golomb rulers of 6 and 7 marks proven
-optimal, and random binary CSPs (30 variables, 10 values, 150 table constraints) near the phase transition. Each time is
+50, every solution of 8-queens), SEND + MORE = MONEY, three hard 9×9 sudokus, Golomb rulers of 6 to 9 marks proven
+optimal (all_different by Régin, and by Hall intervals for 8 and 9), and random binary CSPs (30 variables, 10 values, 150 table constraints) near the phase transition. Each time is
 that of the solve alone (the model built beforehand), in milliseconds. Informational: it never gates.
 
     python3 benchmarks/bench_csp_compare.py --driver build/bench/fuzz/csp_driver [--seed 1]
@@ -28,7 +28,7 @@ except ImportError:  # pragma: no cover
 # "obj": None | (sense, [(a, x)]), "mode": "solve" | "all"}.
 
 def empty(mode="solve"):
-    return {"doms": [], "alldiff": [], "lin": [], "table": [], "obj": None, "mode": mode}
+    return {"doms": [], "alldiff": [], "lin": [], "table": [], "obj": None, "mode": mode, "level": "dom"}
 
 
 def queens(n, mode):
@@ -66,8 +66,9 @@ def sudoku(grid):
     return m
 
 
-def golomb(n):
+def golomb(n, level="dom"):
     m = empty()
+    m["level"] = level
     length = n * n
     m["doms"] = [(0, 0)] + [(1, length)] * (n - 1)
     diffs = []
@@ -98,7 +99,7 @@ def random_csp(rng, n=30, d=10, constraints=150, tightness=0.35):
 def encode(m, search="first_fail min 0 0"):
     lines = [f"v {lo} {hi}" for lo, hi in m["doms"]]
     for group in m["alldiff"]:
-        lines.append("alldiff dom " + " ".join(map(str, [len(group)] + [v for t in group for v in t])))
+        lines.append(f"alldiff {m['level']} " + " ".join(map(str, [len(group)] + [v for t in group for v in t])))
     for rel, c, terms in m["lin"]:
         lines.append(f"lin {rel} {c} " + " ".join(map(str, [len(terms)] + [v for t in terms for v in t])))
     for xs, tuples in m["table"]:
@@ -187,6 +188,10 @@ def main():
     ] + [(f"sudoku {name}", [sudoku(g)], "first_fail min 0 0", False) for name, g in SUDOKUS.items()] + [
         ("golomb 6, optimal", [golomb(6)], "input_order min 0 0", False),
         ("golomb 7, optimal", [golomb(7)], "input_order min 0 0", False),
+        ("golomb 8, optimal", [golomb(8)], "input_order min 0 0", False),
+        ("golomb 8, Hall intervals", [golomb(8, "bnd")], "input_order min 0 0", False),
+        ("golomb 9, optimal", [golomb(9)], "input_order min 0 0", False),
+        ("golomb 9, Hall intervals", [golomb(9, "bnd")], "input_order min 0 0", False),
         ("random csp ×10", [random_csp(rng) for _ in range(10)], "dom_wdeg min 0 0", False),
     ]
     print(f"{'instance':24s} {'logical':>10s} {'CP-SAT':>10s} {'python-constraint':>18s}   (ms)")

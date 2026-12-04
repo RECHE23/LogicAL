@@ -12,8 +12,10 @@
  *        Filtering strength, per constraint kind: linear `<=`, `==` bounds consistency, `!=` forward checking;
  *        reified linear: the constraint or its negation once `b` is fixed, `b` fixed once the constraint is entailed or
  *        disentailed by the bounds (an equality with one free variable also by its domain); `all_different`: domain
- *        consistency (Régin, on the matching and strongly connected components of `logical::graph`) or value
- *        elimination; `element`, `table` (compact-table), `abs`: domain consistency; `clause`: unit propagation;
+ *        consistency (Régin: `logical::graph`'s Hopcroft-Karp matching, kept and repaired from one run to the next, and the
+ *        strongly connected components of the residual graph), bounds consistency (Hall intervals) or value
+ *        elimination; `element`, `table` (compact-table), `abs`: domain consistency; `clause`: unit propagation on two
+ *        watched literals;
  *        `minimum`, `maximum`, `times`: bounds consistency.
  *        The domain-consistency claims hold for a constraint over distinct variables. A variable in several
  *        positions is filtered soundly but through a relaxation (each position taken as its own variable), and its
@@ -26,12 +28,12 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "../core/bitset.hpp"
 #include "../graph/basic_graph.hpp"
 #include "../graph/matching.hpp"
-#include "../graph/traversal.hpp"
 #include "domain.hpp"
 #include "model.hpp"
 
@@ -44,6 +46,7 @@ namespace logical::csp::detail {
     reified_linear,       //!< `b ↔ (Σ a·x rel rhs)` or `b → (…)`.
     all_different_value,  //!< all_different by value elimination.
     all_different_domain, //!< all_different by Régin's filtering.
+    all_different_bounds, //!< all_different by Hall intervals.
     element,              //!< `y = values[x]`.
     table,                //!< Compact-table.
     clause,               //!< A clause over Booleans.
@@ -321,7 +324,13 @@ namespace logical::csp::detail {
           break;
         case constraint_kind::all_different:
           if (c.level == consistency::domain) {
-            watch_all(add_prop(c, prop_kind::all_different_domain, 3, true), on_domain);
+            const std::uint32_t p {add_prop(c, prop_kind::all_different_domain, 3, true)};
+            props_[p].state = regin_mates_.size();
+            regin_mates_.resize(regin_mates_.size() + c.vars.size(), 0);
+            watch_all(p, on_domain);
+          }
+          else if (c.level == consistency::bounds) {
+            watch_all(add_prop(c, prop_kind::all_different_bounds, 2, false), on_bounds);
           }
           else {
             const std::uint32_t p {add_prop(c, prop_kind::all_different_value, 0, false)};
@@ -336,7 +345,7 @@ namespace logical::csp::detail {
           compile_table(c);
           break;
         case constraint_kind::clause:
-          watch_all(add_prop(c, prop_kind::clause, 0, true), on_fix);
+          compile_clause(c);
           break;
         case constraint_kind::minimum:
           watch_all(add_prop(c, prop_kind::minimum, 1, false), on_bounds);
@@ -350,6 +359,18 @@ namespace logical::csp::detail {
         default: // constraint_kind::times
           watch_all(add_prop(c, prop_kind::times, 1, false), on_bounds);
           break;
+      }
+    }
+
+    // Two watched literals: positions 0 and 1 (or 0 twice, for a unit clause), moved as literals become false.
+    constexpr void compile_clause(const constraint& c)
+    {
+      const std::uint32_t p {add_prop(c, prop_kind::clause, 0, true)};
+      props_[p].state = clause_watch_.size();
+      clause_watch_.push_back(0);
+      clause_watch_.push_back(c.vars.size() > 1 ? 1 : 0);
+      for (std::size_t k {0}; k < std::min<std::size_t>(c.vars.size(), 2); ++k) {
+        watches_[c.vars[k]].push_back(watch {.prop = p, .events = on_fix});
       }
     }
 
@@ -452,6 +473,8 @@ namespace logical::csp::detail {
           return all_different_value(p);
         case prop_kind::all_different_domain:
           return all_different_domain(p);
+        case prop_kind::all_different_bounds:
+          return all_different_bounds(p);
         case prop_kind::element:
           return element(p);
         case prop_kind::table:
@@ -610,24 +633,64 @@ namespace logical::csp::detail {
       return true;
     }
 
+    // Literal i of a clause: true (its variable fixed to its polarity), false (fixed to the other value), or open.
+    [[nodiscard]] constexpr truth literal(const propagator& p,
+                                          std::size_t       i) const noexcept
+    {
+      const std::uint32_t x {var_at(p, i)};
+      if (!store_.fixed(x)) {
+        return truth::open;
+      }
+      return store_.min(x) == data_at(p, i) ? truth::holds : truth::fails;
+    }
+
+    // Unit propagation on two watched literals. A watch on a false literal moves to any other literal not false;
+    // watches are never undone: backtracking only makes literals less false.
     constexpr bool clause(const propagator& p)
     {
-      std::size_t free_count {0};
-      std::size_t last       {0};
-      for (std::size_t i {0}; i < arity(p); ++i) {
-        const std::uint32_t x {var_at(p, i)};
-        if (!store_.fixed(x)) {
-          ++free_count;
-          last = i;
+      const std::size_t n {arity(p)};
+      if (n == 0) {
+        return false;
+      }
+      for (std::size_t slot {0}; slot < 2; ++slot) {
+        const std::size_t from {clause_watch_[p.state + slot]};
+        if (literal(p, from) != truth::fails) {
+          continue;
         }
-        else if (store_.min(x) == data_at(p, i)) {
-          return true;
+        for (std::size_t k {0}; k < n; ++k) {
+          if (k != clause_watch_[p.state] && k != clause_watch_[p.state + 1] && literal(p, k) != truth::fails) {
+            unwatch(var_at(p, from), current_); // current_: this propagator
+            watches_[var_at(p, k)].push_back(watch {.prop = current_, .events = on_fix});
+            clause_watch_[p.state + slot]                 = k;
+            break;
+          }
         }
       }
-      if (free_count == 1) {
-        (void)assign(var_at(p, last), data_at(p, last));
+      const std::size_t first  {clause_watch_[p.state]};
+      const std::size_t second {clause_watch_[p.state + 1]};
+      const truth       a      {literal(p, first)};
+      const truth       b      {literal(p, second)};
+      if (a == truth::holds || b == truth::holds) {
+        return true;
       }
-      return free_count != 0;
+      if (a == truth::fails && b == truth::fails) {
+        return false;
+      }
+      if (a == truth::fails || b == truth::fails || first == second) { // the other is open, or one literal: unit
+        const std::size_t unit {a == truth::fails ? second : first};
+        (void)assign(var_at(p, unit), data_at(p, unit));
+      }
+      return true;
+    }
+
+    // Removes one watch of propagator `prop` from `x`'s list.
+    constexpr void unwatch(std::uint32_t x,
+                           std::uint32_t prop)
+    {
+      std::vector<watch>& list {watches_[x]};
+      auto                it   {std::ranges::find_if(list, [prop](const watch& w) { return w.prop == prop; })};
+      *it = list.back();
+      list.pop_back();
     }
 
     // Each fixed variable's value is removed from the others once per branch: the state's bit i records that
@@ -652,80 +715,274 @@ namespace logical::csp::detail {
       return true;
     }
 
-    // Régin's filtering: a maximum matching of variables to values, then an edge (x, v) outside the matching survives
-    // only on an alternating cycle (x and v in one strongly connected component of the residual graph) or on an
-    // alternating path from a free value.
+    // Régin's filtering: a maximum matching of positions to values, then an edge (i, v) outside the matching survives
+    // only on an alternating cycle (i and v in one strongly connected component of the residual graph) or on an
+    // alternating path from a free value. The matching of the last run is kept, as values, and reused while every
+    // mate is still in its domain; otherwise Hopcroft-Karp repairs it from what is left.
     constexpr bool all_different_domain(const propagator& p)
     {
       const std::size_t n {arity(p)};
-      values_.clear();
+      // Every position's values (shifted by its offset), position after position: `cells_`, with `adjacency_begin_`
+      // marking where each position starts; then the distinct values, `values_`, and each cell's value index.
+      cells_.clear();
+      adjacency_begin_.assign(n + 1, 0);
       for (std::size_t i {0}; i < n; ++i) {
-        const std::uint32_t x {var_at(p, i)};
-        for (std::int64_t v {store_.min(x)}; v <= store_.max(x); v = store_.next(x, v)) {
-          values_.push_back(v + data_at(p, i));
+        store_.append_values(var_at(p, i), data_at(p, i), cells_);
+        adjacency_begin_[i + 1] = cells_.size();
+      }
+      index_values(n);
+      const std::size_t m {values_.size()};
+      // The last matching where it still holds, each unmatched position then given a free value of its own if it has
+      // one; Hopcroft-Karp, warm-started from that, only when some position is left over.
+      left_mate_.assign(n, graph::no_vertex);
+      right_mate_.assign(m, graph::no_vertex);
+      for (std::size_t i {0}; i < n; ++i) {
+        const auto j {value_index(regin_mates_[p.state + i])};
+        if (j < m && values_[j] == regin_mates_[p.state + i] && right_mate_[j] == graph::no_vertex
+            && store_.contains(var_at(p, i), values_[j] - data_at(p, i))) {
+          left_mate_[i]  = j;
+          right_mate_[j] = static_cast<std::uint32_t>(i);
         }
       }
-      std::ranges::sort(values_);
-      const auto repeated                       {std::ranges::unique(values_)};
-      values_.erase(repeated.begin(), repeated.end());
-      const std::size_t                       m {values_.size()};
-      std::vector<std::vector<std::uint32_t>> adjacency(n);
+      bool complete {true};
       for (std::size_t i {0}; i < n; ++i) {
-        const std::uint32_t x {var_at(p, i)};
-        for (std::int64_t v {store_.min(x)}; v <= store_.max(x); v = store_.next(x, v)) {
-          adjacency[i].push_back(value_index(v + data_at(p, i)));
-        }
-      }
-      const graph::bipartite_matching matching {graph::hopcroft_karp(n, m, adjacency)};
-      if (matching.size < n) {
-        return false;
-      }
-      // Residual graph: variable i is vertex i, value j vertex n + j; a matched edge runs variable → value, any other
-      // value → variable.
-      std::vector<graph::edge>                edges;
-      std::vector<std::vector<std::uint32_t>> to_vars(m);
-      for (std::size_t i {0}; i < n; ++i) {
-        for (const std::uint32_t j : adjacency[i]) {
-          if (matching.left_mate[i] == j) {
-            edges.emplace_back(static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(n + j));
-          }
-          else {
-            edges.emplace_back(static_cast<std::uint32_t>(n + j), static_cast<std::uint32_t>(i));
-            to_vars[j].push_back(static_cast<std::uint32_t>(i));
+        for (std::size_t e {adjacency_begin_[i]}; e < adjacency_begin_[i + 1] && left_mate_[i] == graph::no_vertex;
+             ++e) {
+          if (right_mate_[adjacency_[e]] == graph::no_vertex) {
+            left_mate_[i]              = adjacency_[e];
+            right_mate_[adjacency_[e]] = static_cast<std::uint32_t>(i);
           }
         }
+        complete = complete && left_mate_[i] != graph::no_vertex;
       }
-      const graph::components scc {graph::strongly_connected_components(graph::digraph(n + m, std::move(edges)))};
-      // The values on an alternating path from a free value: free value → variable → its matched value → …
-      std::vector<bool>          reached(m, false);
-      std::vector<std::uint32_t> stack;
+      if (!complete) {
+        rows_.resize(n); // the rows keep their capacity from run to run
+        for (std::size_t i {0}; i < n; ++i) {
+          rows_[i].assign(adjacency_.begin() + static_cast<std::ptrdiff_t>(adjacency_begin_[i]),
+                          adjacency_.begin() + static_cast<std::ptrdiff_t>(adjacency_begin_[i + 1]));
+        }
+        graph::bipartite_matching matching {graph::hopcroft_karp(n, m, rows_, left_mate_)};
+        if (matching.size < n) {
+          return false;
+        }
+        left_mate_  = std::move(matching.left_mate);
+        right_mate_ = std::move(matching.right_mate);
+      }
+      for (std::size_t i {0}; i < n; ++i) {
+        regin_mates_[p.state + i] = values_[left_mate_[i]];
+      }
+      // Residual graph, implicit: position i (vertex i) → its mate (vertex n + j); value j → every other position
+      // whose domain holds it (the CSR rows `to_positions_`).
+      to_begin_.assign(m + 1, 0);
+      for (std::size_t i {0}; i < n; ++i) {
+        for (std::size_t e {adjacency_begin_[i]}; e < adjacency_begin_[i + 1]; ++e) {
+          to_begin_[adjacency_[e] + 1] += left_mate_[i] == adjacency_[e] ? 0U : 1U;
+        }
+      }
       for (std::size_t j {0}; j < m; ++j) {
-        if (matching.right_mate[j] == graph::no_vertex) {
-          reached[j] = true;
-          stack.push_back(static_cast<std::uint32_t>(j));
+        to_begin_[j + 1] += to_begin_[j];
+      }
+      to_positions_.assign(to_begin_[m], 0);
+      cursor_.assign(to_begin_.begin(), to_begin_.end() - 1);
+      for (std::size_t i {0}; i < n; ++i) {
+        for (std::size_t e {adjacency_begin_[i]}; e < adjacency_begin_[i + 1]; ++e) {
+          if (left_mate_[i] != adjacency_[e]) {
+            to_positions_[cursor_[adjacency_[e]]++] = static_cast<std::uint32_t>(i);
+          }
         }
       }
-      while (!stack.empty()) {
-        const std::uint32_t j {stack.back()};
-        stack.pop_back();
-        for (const std::uint32_t i : to_vars[j]) {
-          const std::uint32_t mate {matching.left_mate[i]};
-          if (!reached[mate]) {
-            reached[mate] = true;
-            stack.push_back(mate);
+      residual_components(n, m);
+      // The values on an alternating path from a free value: free value → position → its mate → …
+      reached_.assign(m, 0);
+      stack_.clear();
+      for (std::size_t j {0}; j < m; ++j) {
+        if (right_mate_[j] == graph::no_vertex) {
+          reached_[j] = 1;
+          stack_.push_back(static_cast<std::uint32_t>(j));
+        }
+      }
+      while (!stack_.empty()) {
+        const std::uint32_t j {stack_.back()};
+        stack_.pop_back();
+        for (std::size_t e {to_begin_[j]}; e < to_begin_[j + 1]; ++e) {
+          const std::uint32_t mate {left_mate_[to_positions_[e]]};
+          if (reached_[mate] == 0) {
+            reached_[mate] = 1;
+            stack_.push_back(mate);
           }
         }
       }
       for (std::size_t i {0}; i < n; ++i) {
-        for (const std::uint32_t j : adjacency[i]) {
+        for (std::size_t e {adjacency_begin_[i]}; e < adjacency_begin_[i + 1]; ++e) {
+          const std::uint32_t j {adjacency_[e]};
           // A variable in several positions loses a value for all of them: possibly a mate, possibly its last.
-          if (matching.left_mate[i] != j && !reached[j] && scc.label[i] != scc.label[n + j]
+          if (left_mate_[i] != j && reached_[j] == 0 && label_[i] != label_[n + j]
               && !remove(var_at(p, i), values_[j] - data_at(p, i))) {
             return false;
           }
         }
       }
       return true;
+    }
+
+    // Tarjan's strongly connected components of the residual graph (n positions, m values), with an explicit stack:
+    // `label_[v]` names v's component.
+    constexpr void residual_components(std::size_t n,
+                                       std::size_t m)
+    {
+      const std::size_t total {n + m};
+      index_.assign(total, graph::no_vertex);
+      low_.assign(total, 0);
+      label_.assign(total, 0);
+      on_stack_.assign(total, 0);
+      stack_.clear();
+      frames_.clear();
+      std::uint32_t counter {0};
+      std::uint32_t components {0};
+      // The k-th successor of v, or no_vertex past the last.
+      const auto successor = [&](std::uint32_t v, std::size_t k) -> std::uint32_t {
+                               if (v < n) {
+                                 return k == 0 ? static_cast<std::uint32_t>(n + left_mate_[v]) : graph::no_vertex;
+                               }
+                               const std::size_t e {to_begin_[v - n] + k};
+                               return e < to_begin_[v - n + 1] ? to_positions_[e] : graph::no_vertex;
+                             };
+      for (std::size_t root {0}; root < total; ++root) {
+        if (index_[root] != graph::no_vertex) {
+          continue;
+        }
+        frames_.emplace_back(static_cast<std::uint32_t>(root), 0);
+        while (!frames_.empty()) {
+          const std::uint32_t v {frames_.back().first};
+          if (index_[v] == graph::no_vertex) { // the first visit: a frame is pushed only for an unvisited vertex
+            index_[v] = counter;
+            low_[v]   = counter;
+            ++counter;
+            stack_.push_back(v);
+            on_stack_[v] = 1;
+          }
+          const std::uint32_t w {successor(v, frames_.back().second)};
+          if (w != graph::no_vertex) {
+            ++frames_.back().second;
+            if (index_[w] == graph::no_vertex) {
+              frames_.emplace_back(w, 0);
+            }
+            else if (on_stack_[w] != 0) {
+              low_[v] = std::min(low_[v], index_[w]);
+            }
+            continue;
+          }
+          frames_.pop_back();
+          if (low_[v] == index_[v]) {
+            while (true) {
+              const std::uint32_t top {stack_.back()};
+              stack_.pop_back();
+              on_stack_[top] = 0;
+              label_[top]    = components;
+              if (top == v) {
+                break;
+              }
+            }
+            ++components;
+          }
+          if (!frames_.empty()) {
+            const std::uint32_t parent {frames_.back().first};
+            low_[parent] = std::min(low_[parent], low_[v]);
+          }
+        }
+      }
+    }
+
+    // Bounds consistency by Hall intervals: positions whose intervals [min + offset, max + offset] lie within [a, b]
+    // and number b - a + 1 use every value of [a, b], so every other position's bounds leave it; more of them fail.
+    // The intervals are read once, each a among the lower bounds swept against the positions in increasing upper
+    // bound (O(n²)), and the Hall intervals found applied afterwards; the propagator is rerun until nothing moves.
+    constexpr bool all_different_bounds(const propagator& p)
+    {
+      const std::size_t n {arity(p)};
+      low_bounds_.resize(n);
+      high_bounds_.resize(n);
+      order_.resize(n);
+      for (std::size_t i {0}; i < n; ++i) {
+        low_bounds_[i]  = store_.min(var_at(p, i)) + data_at(p, i);
+        high_bounds_[i] = store_.max(var_at(p, i)) + data_at(p, i);
+        order_[i]       = static_cast<std::uint32_t>(i);
+      }
+      std::ranges::sort(order_, [&](std::uint32_t a, std::uint32_t b) { return high_bounds_[a] < high_bounds_[b]; });
+      halls_.clear();
+      for (std::size_t s {0}; s < n; ++s) {
+        const std::int64_t a      {low_bounds_[s]};
+        std::int64_t       inside {0};
+        for (const std::uint32_t j : order_) {
+          if (low_bounds_[j] < a) {
+            continue;
+          }
+          ++inside;
+          const std::int64_t b {high_bounds_[j]};
+          if (inside > b - a + 1) {
+            return false;
+          }
+          if (inside == b - a + 1) {
+            halls_.emplace_back(a, b);
+          }
+        }
+      }
+      for (const auto& [a, b] : halls_) {
+        for (std::size_t k {0}; k < n; ++k) {
+          const std::int64_t lo {low_bounds_[k]};
+          const std::int64_t hi {high_bounds_[k]};
+          if (lo >= a && hi <= b) {
+            continue;
+          }
+          const std::uint32_t x {var_at(p, k)};
+          if ((lo >= a && lo <= b && !restrict_min(x, b + 1 - data_at(p, k)))
+              || (hi >= a && hi <= b && !restrict_max(x, a - 1 - data_at(p, k)))) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    // Numbers the distinct values of `cells_` in increasing order into `values_`, and sets `adjacency_` to each
+    // cell's number: through a table indexed by value when the values are dense, by sorting otherwise.
+    constexpr void index_values(std::size_t n)
+    {
+      values_.clear();
+      adjacency_.assign(cells_.size(), 0);
+      if (cells_.empty()) {
+        return;
+      }
+      std::int64_t low  {cells_.front()};
+      std::int64_t high {cells_.front()};
+      for (std::size_t i {0}; i < n; ++i) { // a position's cells, never empty, are increasing
+        low  = std::min(low, cells_[adjacency_begin_[i]]);
+        high = std::max(high, cells_[adjacency_begin_[i + 1] - 1]);
+      }
+      const auto range {static_cast<std::size_t>(high - low) + 1};
+      if (range <= (4 * cells_.size()) + 64) {
+        slot_.assign(range, graph::no_vertex);
+        for (const std::int64_t v : cells_) {
+          slot_[static_cast<std::size_t>(v - low)] = 0;
+        }
+        for (std::size_t k {0}; k < range; ++k) {
+          if (slot_[k] == 0) {
+            slot_[k] = static_cast<std::uint32_t>(values_.size());
+            values_.push_back(low + static_cast<std::int64_t>(k));
+          }
+        }
+        for (std::size_t e {0}; e < cells_.size(); ++e) {
+          adjacency_[e] = slot_[static_cast<std::size_t>(cells_[e] - low)];
+        }
+        return;
+      }
+      values_ = cells_;
+      std::ranges::sort(values_);
+      const auto repeated {std::ranges::unique(values_)};
+      values_.erase(repeated.begin(), repeated.end());
+      for (std::size_t e {0}; e < cells_.size(); ++e) {
+        adjacency_[e] = value_index(cells_[e]);
+      }
     }
 
     [[nodiscard]] constexpr std::uint32_t value_index(std::int64_t v) const
@@ -921,7 +1178,31 @@ namespace logical::csp::detail {
     std::uint32_t                             objective_    {no_prop};
     std::uint64_t                             propagations_ {0};
     std::vector<std::int64_t>                 values_;
-    std::vector<std::uint64_t>                mask_;
+    // Régin's state: each propagator's last matching, as values (a hint, never undone), then scratch buffers.
+    std::vector<std::size_t>                           clause_watch_; // per clause, its two watched positions
+    std::vector<std::int64_t>                          regin_mates_;
+    std::vector<std::uint32_t>                         order_;
+    std::vector<std::int64_t>                          low_bounds_;
+    std::vector<std::int64_t>                          high_bounds_;
+    std::vector<std::pair<std::int64_t, std::int64_t>> halls_;
+    std::vector<std::int64_t>                          cells_;
+    std::vector<std::uint32_t>                         slot_;
+    std::vector<std::size_t>                           adjacency_begin_;
+    std::vector<std::uint32_t>                         adjacency_;
+    std::vector<std::vector<std::uint32_t>>            rows_;
+    std::vector<std::uint32_t>                         left_mate_;
+    std::vector<std::uint32_t>                         right_mate_;
+    std::vector<std::size_t>                           to_begin_;
+    std::vector<std::size_t>                           cursor_;
+    std::vector<std::uint32_t>                         to_positions_;
+    std::vector<std::uint8_t>                          reached_;
+    std::vector<std::uint32_t>                         stack_;
+    std::vector<std::uint32_t>                         index_;
+    std::vector<std::uint32_t>                         low_;
+    std::vector<std::uint32_t>                         label_;
+    std::vector<std::uint8_t>                          on_stack_;
+    std::vector<std::pair<std::uint32_t, std::size_t>> frames_;
+    std::vector<std::uint64_t>                         mask_;
   };
 } // namespace logical::csp::detail
 

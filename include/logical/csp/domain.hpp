@@ -232,11 +232,25 @@ namespace logical::csp {
       [[nodiscard]] constexpr std::vector<std::int64_t> values(std::uint32_t x) const
       {
         std::vector<std::int64_t> out;
-        out.reserve(size_[x]);
-        for (std::int64_t v {min_[x]}; v <= max_[x]; v = next(x, v)) {
-          out.push_back(v);
-        }
+        append_values(x, 0, out);
         return out;
+      }
+
+      //! \brief Appends to \p out the values of `x`'s domain plus \p shift, in increasing order, a word at a time.
+      constexpr void append_values(std::uint32_t              x,
+                                   std::int64_t               shift,
+                                   std::vector<std::int64_t>& out) const
+      {
+        const auto first {static_cast<std::size_t>(min_[x] - offset_[x]) / word_bits};
+        const auto last  {static_cast<std::size_t>(max_[x] - offset_[x]) / word_bits};
+        for (std::size_t w {first}; w <= last; ++w) {
+          std::uint64_t      word {words_[begin_[x] + w]};
+          const std::int64_t base {offset_[x] + shift + static_cast<std::int64_t>(w * word_bits)};
+          while (word != 0) {
+            out.push_back(base + static_cast<std::int64_t>(std::countr_zero(word)));
+            word &= word - 1;
+          }
+        }
       }
 
       //! \brief Removes `v` from `x`'s domain.

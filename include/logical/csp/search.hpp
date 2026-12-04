@@ -151,19 +151,21 @@ namespace logical::csp {
     {
       solution,  //!< Every variable is fixed.
       exhausted, //!< No solution is left.
-      limit,     //!< A budget ran out.
+      limit,     //!< A budget of the options ran out.
+      paused,    //!< The node count reached the end of the current slice.
     };
 
-    //! \brief A depth-first search over an engine, stopping at each solution.
-    class searcher
+    //! \brief A depth-first search over an engine, stopping at each solution, at the end of a slice of nodes, or when
+    //!        a budget runs out, and resuming from there.
+    class tree_search
     {
     public:
 
       //! \brief A search of \p m under \p options; restarts only if \p may_restart and the options ask for them.
       //! \throws std::invalid_argument if `options.restart_scale` is zero.
-      constexpr searcher(const model&         m,
-                         const solve_options& options,
-                         bool                 may_restart)
+      constexpr tree_search(const model&         m,
+                            const solve_options& options,
+                            bool                 may_restart)
         : engine_ {m}, options_ {options}, random_ {options.seed}, weight_(engine_.prop_count(), 1),
           restarts_ {may_restart && options.restarts}
       {
@@ -186,8 +188,9 @@ namespace logical::csp {
         return s;
       }
 
-      //! \brief Searches on from where the last call stopped (from the root on the first call).
-      constexpr step next()
+      //! \brief Searches on from where the last call stopped (from the root on the first call), until a solution,
+      //!        the end of the search, a budget, or `slice_end` nodes in all.
+      constexpr step next(std::uint64_t slice_end = unlimited)
       {
         if (!started_) {
           started_ = true;
@@ -195,18 +198,25 @@ namespace logical::csp {
             return step::exhausted;
           }
         }
-        else if (!backtrack(false)) {
-          return step::exhausted;
+        else if (at_solution_) { // leave the solution's leaf; after a pause, the search goes on from where it was
+          at_solution_ = false;
+          if (!backtrack(false)) {
+            return step::exhausted;
+          }
         }
         while (true) {
           if (stats_.nodes >= options_.max_nodes || stats_.fails >= options_.max_fails) {
             return step::limit;
+          }
+          if (stats_.nodes >= slice_end) {
+            return step::paused;
           }
           if (restarts_ && since_restart_ >= options_.restart_scale * luby(stats_.restarts)) {
             restart();
           }
           const std::uint32_t x {select()};
           if (x == no_prop) {
+            at_solution_ = true;
             return step::solution;
           }
           decision d {choose(x)};
@@ -364,7 +374,11 @@ namespace logical::csp {
       std::uint64_t              since_restart_ {0};
       bool                       restarts_      {false};
       bool                       started_       {false};
+      bool                       at_solution_   {false};
     };
+
+    //! \brief The former name of `tree_search`; new code uses the public `logical::csp::searcher`.
+    using searcher = tree_search;
 
     //! \brief The value of the model's objective at a solution.
     [[nodiscard]] constexpr std::int64_t objective_value(const model&                     m,
@@ -378,9 +392,179 @@ namespace logical::csp {
     }
   } // namespace detail
 
+  //! \brief What a `searcher` is for: one solution (an optimal one when the model has an objective), or every one.
+  enum class search_goal : std::uint8_t
+  {
+    solve,     //!< `searcher::run`.
+    enumerate, //!< `searcher::next_solution` (the objective, if any, ignored; no restart).
+  };
+
+  /*!
+   * \brief A search that can be run in slices: each call goes on from where the last one stopped, so that a caller
+   *        can check for an interruption between slices without starting over.
+   *
+   *        The searcher owns everything it needs (the model is copied into its engine), and keeps the best solution
+   *        and the objective bound from one slice to the next.
+   *
+   *        \code
+   *        logical::csp::searcher s {m, options};
+   *        while (!s.finished()) {
+   *          (void)s.run(10000); // ten thousand decisions at most, then back to the caller
+   *        }
+   *        const logical::csp::result& r {s.best()};
+   *        \endcode
+   */
+  class searcher
+  {
+  public:
+
+    /*!
+     * \brief A search of \p m under \p options, for \p goal.
+     * \throws std::invalid_argument if `options.restart_scale` is zero.
+     */
+    constexpr explicit searcher(const model&         m,
+                                const solve_options& options = {},
+                                search_goal          goal    = search_goal::solve)
+      : search_ {m, options, goal == search_goal::solve}, options_ {options}, goal_ {goal},
+        objective_ {m.objective()}, has_objective_ {m.has_objective() && goal == search_goal::solve},
+        maximizing_ {m.maximizing()}
+    {}
+
+    /*!
+     * \brief Searches for at most \p slice_nodes more decisions toward the answer of `solve`.
+     * \return `satisfiable` with a solution (for an optimisation, the best so far), `optimal`, `unsatisfiable`, or
+     *         `unknown`; the answer is final once `finished()`, otherwise the slice ended and `run` goes on.
+     * \throws std::invalid_argument if the searcher is for an enumeration.
+     */
+    constexpr status run(std::uint64_t slice_nodes = unlimited)
+    {
+      require(search_goal::solve, "logical::csp::searcher::run: the searcher is for an enumeration");
+      while (!finished_) {
+        const detail::step s {search_.next(slice_end(slice_nodes))};
+        if (s == detail::step::solution) {
+          search_.found();
+          best_.values = search_.values();
+          best_.status = status::satisfiable;
+          incumbent_   = true;
+          if (!has_objective_) {
+            finished_ = true;
+            break;
+          }
+          best_.objective = objective_.constant;
+          for (const term& t : objective_.terms) {
+            best_.objective += t.coef * best_.values[t.x.id];
+          }
+          const std::int64_t internal {best_.objective - objective_.constant};
+          search_.engine().bound_objective(maximizing_ ? -internal - 1 : internal - 1);
+          continue;
+        }
+        if (s == detail::step::exhausted) {
+          finished_    = true;
+          best_.status = incumbent_ ? status::optimal : status::unsatisfiable; // a satisfaction search stops at
+                                                                               // its first solution
+        }
+        else {
+          finished_    = s == detail::step::limit;
+          best_.status = incumbent_ ? status::satisfiable : status::unknown;
+        }
+        break;
+      }
+      best_.stats = search_.stats();
+      return best_.status;
+    }
+
+    /*!
+     * \brief Searches for at most \p slice_nodes more decisions toward the next solution of an enumeration.
+     * \return `satisfiable` with a new solution in `solution()`; `unsatisfiable` when every solution has been listed;
+     *         `unknown` when the slice ended (the search goes on) or, once `finished()`, a budget ran out or
+     *         `max_solutions` solutions were listed.
+     * \throws std::invalid_argument if the searcher is for a solve.
+     */
+    constexpr status next_solution(std::uint64_t slice_nodes = unlimited)
+    {
+      require(search_goal::enumerate, "logical::csp::searcher::next_solution: the searcher is for a solve");
+      if (finished_) {
+        return exhausted_ ? status::unsatisfiable : status::unknown;
+      }
+      if (search_.stats().solutions >= options_.max_solutions) {
+        finished_ = true;
+        return status::unknown;
+      }
+      const detail::step s {search_.next(slice_end(slice_nodes))};
+      if (s == detail::step::solution) {
+        search_.found();
+        solution_ = search_.values();
+        return status::satisfiable;
+      }
+      finished_  = s != detail::step::paused;
+      exhausted_ = s == detail::step::exhausted;
+      return exhausted_ ? status::unsatisfiable : status::unknown;
+    }
+
+    //! \brief Whether the search is over: its answer is final.
+    [[nodiscard]] constexpr bool finished() const noexcept
+    {
+      return finished_;
+    }
+
+    //! \brief Whether an enumeration listed every solution.
+    [[nodiscard]] constexpr bool exhausted() const noexcept
+    {
+      return exhausted_;
+    }
+
+    //! \brief The answer of a solve so far: its status, best solution, objective and statistics.
+    [[nodiscard]] constexpr const result& best() const noexcept
+    {
+      return best_;
+    }
+
+    //! \brief The last solution `next_solution` found.
+    [[nodiscard]] constexpr const std::vector<std::int64_t>& solution() const noexcept
+    {
+      return solution_;
+    }
+
+    //! \brief What the search did so far.
+    [[nodiscard]] constexpr statistics stats() const noexcept
+    {
+      return search_.stats();
+    }
+
+  private:
+
+    constexpr void require(search_goal goal,
+                           const char* message) const
+    {
+      if (goal_ != goal) {
+        throw std::invalid_argument(message);
+      }
+    }
+
+    // The node count at which the slice ends.
+    [[nodiscard]] constexpr std::uint64_t slice_end(std::uint64_t slice_nodes) const noexcept
+    {
+      const std::uint64_t nodes {search_.stats().nodes};
+      return slice_nodes >= unlimited - nodes ? unlimited : nodes + slice_nodes;
+    }
+
+    detail::tree_search       search_;
+    solve_options             options_;
+    search_goal               goal_;
+    linear_expr               objective_;
+    bool                      has_objective_;
+    bool                      maximizing_;
+    result                    best_;
+    std::vector<std::int64_t> solution_;
+    bool                      incumbent_ {false}; // a model without variables has an empty solution
+    bool                      finished_  {false};
+    bool                      exhausted_ {false};
+  };
+
   /*!
    * \brief Solves \p m: finds a solution, or, when the model has an objective, an optimal one (by branch and bound:
-   *        each solution found bounds the objective strictly for the rest of the search).
+   *        each solution found bounds the objective strictly for the rest of the search). `searcher::run` in one
+   *        slice.
    * \param m       The model.
    * \param options The heuristics and the budgets.
    * \return The status, the best solution found, its objective value and the statistics.
@@ -389,39 +573,14 @@ namespace logical::csp {
   [[nodiscard]] constexpr result solve(const model&         m,
                                        const solve_options& options = {})
   {
-    detail::searcher search    {m, options, true};
-    result           out;
-    bool             incumbent {false}; // a model without variables has an empty solution
-    while (true) {
-      const detail::step s {search.next()};
-      if (s == detail::step::solution) {
-        search.found();
-        out.values = search.values();
-        out.status = status::satisfiable;
-        incumbent  = true;
-        if (!m.has_objective()) {
-          break;
-        }
-        out.objective = detail::objective_value(m, out.values);
-        const std::int64_t internal {out.objective - m.objective().constant};
-        search.engine().bound_objective(m.maximizing() ? -internal - 1 : internal - 1);
-        continue;
-      }
-      if (s == detail::step::exhausted) {
-        out.status = incumbent ? status::optimal : status::unsatisfiable; // a satisfaction search stops at its
-                                                                          // first solution
-      }
-      else {
-        out.status = incumbent ? status::satisfiable : status::unknown;
-      }
-      break;
-    }
-    out.stats = search.stats();
-    return out;
+    searcher s {m, options};
+    (void)s.run();
+    return s.best();
   }
 
   /*!
-   * \brief Every solution of \p m (the objective, if any, ignored), up to `options.max_solutions`.
+   * \brief Every solution of \p m (the objective, if any, ignored), up to `options.max_solutions`: `searcher`'s
+   *        `next_solution` until it answers otherwise than `satisfiable`.
    *
    *        Restarts are not used: each solution is listed once.
    * \param m       The model.
@@ -432,25 +591,19 @@ namespace logical::csp {
   [[nodiscard]] constexpr enumeration solve_all(const model&         m,
                                                 const solve_options& options = {})
   {
-    detail::searcher search {m, options, false};
-    enumeration      out;
-    while (out.solutions.size() < options.max_solutions) {
-      const detail::step s {search.next()};
-      if (s == detail::step::solution) {
-        search.found();
-        out.solutions.push_back(search.values());
-        continue;
-      }
-      out.exhausted = s == detail::step::exhausted;
-      break;
+    searcher    s {m, options, search_goal::enumerate};
+    enumeration out;
+    while (s.next_solution() == status::satisfiable) {
+      out.solutions.push_back(s.solution());
     }
+    out.exhausted = s.exhausted();
     if (!out.solutions.empty()) {
       out.status = status::satisfiable;
     }
     else {
       out.status = out.exhausted ? status::unsatisfiable : status::unknown;
     }
-    out.stats  = search.stats();
+    out.stats = s.stats();
     return out;
   }
 

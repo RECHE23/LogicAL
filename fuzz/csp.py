@@ -1,0 +1,616 @@
+"""Comparative fuzzing of logical::csp against OR-Tools CP-SAT, python-constraint and brute force.
+
+Each case draws a small random model (2 to 8 variables, domains of at most 10 values, some with holes) mixing the
+catalogue: linear <=, ==, != constraints, reified and half-reified linear constraints, all_different with offsets
+(Régin's and value elimination), element, table, clauses, minimum, maximum, abs, times and count, with or without an
+objective; then a mode:
+
+- solve: satisfiability (and the optimal objective) must agree with CP-SAT; a solution is checked against every
+  constraint by an independent evaluator here;
+- all: the set of every solution must equal brute force's (python-constraint's on some cases, CP-SAT's enumeration
+  when the space is too large to enumerate), each solution checked;
+- root: the domains after root propagation must contain every solution's values (soundness); for a model of one
+  all_different (domain consistency), element, table or abs constraint, they must equal exactly the values with a
+  support (the domain-consistency claim), found by brute force;
+- budget: a small node budget; UNKNOWN is accepted, any other answer checked as above.
+
+CP-SAT runs in a forked child: a crash of the oracle itself (an internal CHECK abort, seen on a count whose counter is
+also counted) is counted as `oracle_crash` and the case falls back to brute force, never reported as a disagreement.
+
+Search heuristics, value orders, seeds and restarts are drawn at random. The driver (fuzz/csp_driver.cpp, built
+beforehand) reads the models on standard input. A disagreement prints the seed, the case number and a shrunk model
+(constraints removed while the disagreement persists), then the campaign exits non-zero. Without OR-Tools it skips
+with a message and exits 0.
+
+    python3 fuzz/csp.py --driver build/fuzz/fuzz/csp_driver --seed 1 --iterations 5000
+"""
+import argparse
+import itertools
+import multiprocessing
+import random
+import subprocess
+import sys
+
+try:
+    from ortools.sat.python import cp_model
+except ImportError as error:  # pragma: no cover - the oracle is optional
+    print(f"fuzz/csp.py: skipped, oracle unavailable ({error})")
+    sys.exit(0)
+
+try:
+    import constraint as python_constraint
+except ImportError:  # pragma: no cover - a second oracle, optional
+    python_constraint = None
+
+BATCH = 50
+BRUTE_LIMIT = 60000
+COUNTS = {"oracle_crash": 0, "sat": 0, "unsat": 0, "optimal": 0, "unknown": 0, "all": 0, "root": 0, "dc": 0, "pyconstraint": 0}
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Models. A model is {"doms": [[values]], "cons": [constraint tuples], "obj": None | (sense, [(a, x)])}.
+# ----------------------------------------------------------------------------------------------------------------
+
+def random_domain(rng):
+    lo = rng.randint(-4, 4)
+    width = rng.randint(1, 10)
+    values = list(range(lo, lo + width))
+    if width > 2 and rng.random() < 0.3:
+        values = sorted(rng.sample(values, rng.randint(1, width)))
+    return values
+
+
+def random_terms(rng, n, k):
+    xs = rng.sample(range(n), min(k, n))
+    if rng.random() < 0.1:
+        xs.append(rng.choice(xs))  # a repeated variable: like terms merge
+    return [(rng.choice([-3, -2, -1, 1, 1, 2, 3]), x) for x in xs]
+
+
+def random_constraint(rng, n, bools):
+    kind = rng.choice(["lin", "lin", "reif", "alldiff", "element", "table", "clause", "min", "max", "abs", "times",
+                       "count"])
+    if kind == "lin":
+        return ("lin", rng.choice(["le", "eq", "ne"]), rng.randint(-8, 8), random_terms(rng, n, rng.randint(1, 4)))
+    if kind == "reif":
+        if not bools:
+            return None
+        return ("reif", rng.choice(["eq", "imp"]), rng.choice(bools), rng.choice(["le", "eq", "ne"]),
+                rng.randint(-5, 5), random_terms(rng, n, rng.randint(1, 3)))
+    if kind == "alldiff":
+        xs = rng.sample(range(n), rng.randint(2, min(n, 5)))
+        offs = [rng.choice([0, 0, rng.randint(-3, 3)]) for _ in xs]
+        return ("alldiff", rng.choice(["dom", "val"]), list(zip(xs, offs)))
+    if kind == "element":
+        x, y = rng.sample(range(n), 2)
+        return ("element", x, y, [rng.randint(-4, 6) for _ in range(rng.randint(1, 8))])
+    if kind == "table":
+        xs = rng.sample(range(n), rng.randint(1, min(n, 3)))
+        tuples = [[rng.randint(-3, 6) for _ in xs] for _ in range(rng.randint(0, 12))]
+        return ("table", xs, tuples)
+    if kind == "clause":
+        if not bools:
+            return None
+        lits = [(b, rng.random() < 0.5) for b in rng.sample(bools, rng.randint(1, min(len(bools), 4)))]
+        return ("clause", lits)
+    if kind in ("min", "max"):
+        xs = rng.sample(range(n), rng.randint(2, min(n, 4)))
+        return (kind, xs[0], xs[1:])
+    if kind == "abs":
+        y, x = rng.sample(range(n), 2)
+        return ("abs", y, x)
+    if kind == "times":
+        if n < 3:
+            return None
+        z, x, y = rng.sample(range(n), 3)
+        return ("times", z, x, y)
+    xs = rng.sample(range(n), rng.randint(1, min(n, 4)))
+    cnt = rng.choice([x for x in range(n) if x not in xs] or [xs[0]])
+    return ("count", cnt, rng.randint(-1, 3), xs)
+
+
+def random_model(rng, objective_chance=0.3):
+    n = rng.randint(2, 8)
+    doms = []
+    bools = []
+    for i in range(n):
+        if rng.random() < 0.25:
+            doms.append([0, 1])
+            bools.append(i)
+        else:
+            doms.append(random_domain(rng))
+    # Most models are planted: each constraint is redrawn until a hidden assignment satisfies it, so that about half
+    # the models are satisfiable and the rest are not trivially so.
+    planted = [rng.choice(d) for d in doms] if rng.random() < 0.7 else None
+    cons = []
+    for _ in range(rng.choice([1, 2, 2, 3, 3, 4, 5])):
+        c = random_constraint(rng, n, bools)
+        for _ in range(30):
+            if c is not None and (planted is None or holds(c, planted)):
+                break
+            c = random_constraint(rng, n, bools)
+        if c is not None and (planted is None or holds(c, planted)):
+            cons.append(c)
+    obj = None
+    if rng.random() < objective_chance:
+        obj = (rng.choice(["minimize", "maximize"]), random_terms(rng, n, rng.randint(1, n)))
+    return {"doms": doms, "cons": cons, "obj": obj}
+
+
+def adversarial_model(rng):
+    """Tight all_different (pigeonhole-like, permutations with holes), long linear chains, empty tables, empty
+    element ranges, contradictory clauses."""
+    pick = rng.randint(0, 3)
+    if pick == 0:
+        n = rng.randint(2, 7)
+        k = n + rng.choice([-1, 0, 0, 1])
+        doms = [sorted(rng.sample(range(k + 2), max(1, k))) for _ in range(n)]
+        cons = [("alldiff", rng.choice(["dom", "val"]), [(x, 0) for x in range(n)])]
+        return {"doms": doms, "cons": cons, "obj": None}
+    if pick == 1:
+        n = rng.randint(2, 6)
+        doms = [list(range(0, rng.randint(1, 9))) for _ in range(n)]
+        cons = [("lin", "eq", rng.randint(0, 3 * n), [(rng.choice([1, 2, 3]), x) for x in range(n)])]
+        cons.append(("lin", "ne", rng.randint(0, 5), [(1, x) for x in range(n)]))
+        return {"doms": doms, "cons": cons, "obj": ("maximize", [(rng.randint(-2, 3), x) for x in range(n)])}
+    if pick == 2:
+        doms = [[0, 1] for _ in range(rng.randint(2, 6))]
+        n = len(doms)
+        cons = []
+        for _ in range(rng.randint(3, 10)):
+            lits = [(b, rng.random() < 0.5) for b in rng.sample(range(n), rng.randint(1, min(3, n)))]
+            cons.append(("clause", lits))
+        return {"doms": doms, "cons": cons, "obj": None}
+    doms = [random_domain(rng) for _ in range(rng.randint(2, 4))]
+    cons = [("table", [0, 1], []), ("element", 0, 1, [rng.randint(20, 30)])]
+    rng.shuffle(cons)
+    return {"doms": doms, "cons": cons[: rng.randint(1, 2)], "obj": None}
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# The independent evaluator.
+# ----------------------------------------------------------------------------------------------------------------
+
+def compare(lhs, rel, c):
+    return lhs <= c if rel == "le" else lhs == c if rel == "eq" else lhs != c
+
+
+def holds(c, a):
+    kind = c[0]
+    if kind == "lin":
+        return compare(sum(k * a[x] for k, x in c[3]), c[1], c[2])
+    if kind == "reif":
+        _, mode, b, rel, rhs, terms = c
+        value = compare(sum(k * a[x] for k, x in terms), rel, rhs)
+        return (a[b] == 1) == value if mode == "eq" else (a[b] == 0 or value)
+    if kind == "alldiff":
+        vals = [a[x] + o for x, o in c[2]]
+        return len(set(vals)) == len(vals)
+    if kind == "element":
+        _, x, y, values = c
+        return 0 <= a[x] < len(values) and values[a[x]] == a[y]
+    if kind == "table":
+        return [a[x] for x in c[1]] in c[2]
+    if kind == "clause":
+        return any((a[b] == 1) == pos for b, pos in c[1])
+    if kind == "min":
+        return a[c[1]] == min(a[x] for x in c[2])
+    if kind == "max":
+        return a[c[1]] == max(a[x] for x in c[2])
+    if kind == "abs":
+        return a[c[1]] == abs(a[c[2]])
+    if kind == "times":
+        return a[c[1]] == a[c[2]] * a[c[3]]
+    if kind == "count":
+        return a[c[1]] == sum(1 for x in c[3] if a[x] == c[2])
+    raise ValueError(kind)
+
+
+def valid(model, a):
+    return len(a) >= len(model["doms"]) and all(a[i] in d for i, d in enumerate(model["doms"])) \
+        and all(holds(c, a) for c in model["cons"])
+
+
+def objective(model, a):
+    return sum(k * a[x] for k, x in model["obj"][1])
+
+
+def space(model):
+    size = 1
+    for d in model["doms"]:
+        size *= len(d)
+    return size
+
+
+def brute_solutions(model):
+    return [list(a) for a in itertools.product(*model["doms"]) if all(holds(c, a) for c in model["cons"])]
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# The oracles.
+# ----------------------------------------------------------------------------------------------------------------
+
+def cp_build(model):
+    m = cp_model.CpModel()
+    xs = [m.NewIntVarFromDomain(cp_model.Domain.FromValues(d), f"x{i}") for i, d in enumerate(model["doms"])]
+    for c in model["cons"]:
+        kind = c[0]
+        if kind == "lin":
+            expr = sum(k * xs[x] for k, x in c[3])
+            m.Add(expr <= c[2] if c[1] == "le" else expr == c[2] if c[1] == "eq" else expr != c[2])
+        elif kind == "reif":
+            _, mode, b, rel, rhs, terms = c
+            expr = sum(k * xs[x] for k, x in terms)
+            pos = expr <= rhs if rel == "le" else expr == rhs if rel == "eq" else expr != rhs
+            m.Add(pos).OnlyEnforceIf(xs[b])
+            if mode == "eq":
+                neg = expr >= rhs + 1 if rel == "le" else expr != rhs if rel == "eq" else expr == rhs
+                m.Add(neg).OnlyEnforceIf(xs[b].Not())
+        elif kind == "alldiff":
+            m.AddAllDifferent([xs[x] + o for x, o in c[2]])
+        elif kind == "element":
+            m.AddElement(xs[c[1]], c[3], xs[c[2]])
+        elif kind == "table":
+            m.AddAllowedAssignments([xs[x] for x in c[1]], c[2])
+        elif kind == "clause":
+            m.AddBoolOr([xs[b] if pos else xs[b].Not() for b, pos in c[1]])
+        elif kind == "min":
+            m.AddMinEquality(xs[c[1]], [xs[x] for x in c[2]])
+        elif kind == "max":
+            m.AddMaxEquality(xs[c[1]], [xs[x] for x in c[2]])
+        elif kind == "abs":
+            m.AddAbsEquality(xs[c[1]], xs[c[2]])
+        elif kind == "times":
+            m.AddMultiplicationEquality(xs[c[1]], [xs[c[2]], xs[c[3]]])
+        elif kind == "count":
+            bs = []
+            for x in c[3]:
+                b = m.NewBoolVar("")
+                m.Add(xs[x] == c[2]).OnlyEnforceIf(b)
+                m.Add(xs[x] != c[2]).OnlyEnforceIf(b.Not())
+                bs.append(b)
+            m.Add(sum(bs) == xs[c[1]])
+    return m, xs
+
+
+def cp_solve(model, with_objective=True):
+    """(status, objective) with status in sat / unsat / optimal."""
+    m, xs = cp_build(model)
+    if with_objective and model["obj"]:
+        expr = sum(k * xs[x] for k, x in model["obj"][1])
+        (m.Minimize if model["obj"][0] == "minimize" else m.Maximize)(expr)
+    solver = cp_model.CpSolver()
+    solver.parameters.num_workers = 1
+    solver.parameters.max_time_in_seconds = 30
+    st = solver.Solve(m)
+    if st == cp_model.INFEASIBLE:
+        return "unsat", None
+    if st == cp_model.OPTIMAL and model["obj"] and with_objective:
+        return "optimal", round(solver.ObjectiveValue())
+    if st in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return "sat", None
+    raise RuntimeError(f"CP-SAT gave up: {solver.StatusName(st)}")
+
+
+class _Collector(cp_model.CpSolverSolutionCallback):
+    def __init__(self, xs):
+        super().__init__()
+        self.xs = xs
+        self.solutions = []
+
+    def on_solution_callback(self):
+        self.solutions.append([self.Value(x) for x in self.xs])
+
+
+def cp_all(model):
+    m, xs = cp_build(model)
+    solver = cp_model.CpSolver()
+    solver.parameters.enumerate_all_solutions = True
+    solver.parameters.num_workers = 1
+    collector = _Collector(xs)
+    solver.Solve(m, collector)
+    return collector.solutions
+
+
+def pyconstraint_all(model):
+    p = python_constraint.Problem()
+    for i, d in enumerate(model["doms"]):
+        p.addVariable(i, d)
+    for c in model["cons"]:
+        p.addConstraint(lambda *vals, c=c: holds(c, list(vals)), list(range(len(model["doms"]))))
+    return [[s[i] for i in range(len(model["doms"]))] for s in p.getSolutions()]
+
+
+def _child(conn, fn, model):
+    try:
+        conn.send(("ok", fn(model)))
+    except Exception as error:  # an oracle exception is reported, not raised in the child
+        conn.send(("error", repr(error)))
+    conn.close()
+
+
+def guarded(fn, model):
+    """fn(model) in a forked child, so that a crash of the native oracle (CP-SAT aborts on some internal CHECKs) is
+    an oracle failure, not the campaign's. Returns the result, or None when the oracle crashed or raised."""
+    context = multiprocessing.get_context("fork")
+    parent, child = context.Pipe(duplex=False)
+    process = context.Process(target=_child, args=(child, fn, model))
+    process.start()
+    child.close()
+    try:
+        outcome = parent.recv()
+    except EOFError:
+        outcome = ("crash", None)
+    process.join()
+    if outcome[0] != "ok":
+        COUNTS["oracle_crash"] += 1
+        return None
+    return outcome[1]
+
+
+def brute_solve(model):
+    """cp_solve's answer by brute force, for a model whose space is small."""
+    sols = brute_solutions(model)
+    if not sols:
+        return "unsat", None
+    if model["obj"]:
+        values = [objective(model, s) for s in sols]
+        return "optimal", min(values) if model["obj"][0] == "minimize" else max(values)
+    return "sat", None
+
+
+def oracle_solve(model):
+    result = guarded(cp_solve, model)
+    if result is None and space(model) <= BRUTE_LIMIT:
+        result = brute_solve(model)
+    return result
+
+
+def oracle_all(model):
+    result = guarded(cp_all, model)
+    if result is None and space(model) <= BRUTE_LIMIT:
+        result = brute_solutions(model)
+    return result
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# The driver.
+# ----------------------------------------------------------------------------------------------------------------
+
+def encode(model, mode, search):
+    lines = []
+    for d in model["doms"]:
+        lines.append("V " + " ".join(map(str, [len(d)] + d)))
+    for c in model["cons"]:
+        kind = c[0]
+        terms = lambda ts: " ".join(map(str, [len(ts)] + [v for t in ts for v in t]))
+        if kind == "lin":
+            lines.append(f"lin {c[1]} {c[2]} {terms(c[3])}")
+        elif kind == "reif":
+            lines.append(f"reif {c[1]} {c[2]} {c[3]} {c[4]} {terms(c[5])}")
+        elif kind == "alldiff":
+            lines.append(f"alldiff {c[1]} {terms(c[2])}")
+        elif kind == "element":
+            lines.append(f"element {c[1]} {c[2]} " + " ".join(map(str, [len(c[3])] + c[3])))
+        elif kind == "table":
+            lines.append(f"table {len(c[1])} {len(c[2])} " + " ".join(map(str, c[1] + [v for t in c[2] for v in t])))
+        elif kind == "clause":
+            lines.append("clause " + " ".join(map(str, [len(c[1])] + [(b + 1) if pos else -(b + 1) for b, pos in c[1]])))
+        elif kind in ("min", "max"):
+            lines.append(f"{kind} {c[1]} " + " ".join(map(str, [len(c[2])] + c[2])))
+        elif kind == "abs":
+            lines.append(f"abs {c[1]} {c[2]}")
+        elif kind == "times":
+            lines.append(f"times {c[1]} {c[2]} {c[3]}")
+        elif kind == "count":
+            lines.append(f"count {c[1]} {c[2]} " + " ".join(map(str, [len(c[3])] + c[3])))
+    if model["obj"]:
+        sense, ts = model["obj"]
+        lines.append(f"{sense} " + " ".join(map(str, [len(ts)] + [v for t in ts for v in t])))
+    lines.append("search " + search)
+    lines.append("mode " + mode)
+    lines.append("e")
+    return "\n".join(lines) + "\n"
+
+
+def run_driver(driver, problems):
+    text = "".join(encode(m, mode, search) for m, mode, search in problems)
+    out = subprocess.run([driver], input=text, capture_output=True, text=True, check=True).stdout
+    answers, current = [], []
+    for line in out.splitlines():
+        if line == "e":
+            answers.append(current)
+            current = []
+        else:
+            current.append(line)
+    if len(answers) != len(problems):
+        raise RuntimeError(f"driver answered {len(answers)} of {len(problems)} problems")
+    return answers
+
+
+def ints(line):
+    return [int(t) for t in line.split()[1:]]
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Checking one answer.
+# ----------------------------------------------------------------------------------------------------------------
+
+def single_dc_claim(model):
+    """For a one-constraint model whose propagator claims domain consistency: the supported values per variable."""
+    if len(model["cons"]) != 1:
+        return None
+    c = model["cons"][0]
+    if c[0] not in ("element", "table", "abs") and not (c[0] == "alldiff" and c[1] == "dom"):
+        return None
+    if space(model) > BRUTE_LIMIT:
+        return None
+    sols = brute_solutions(model)
+    return [sorted({s[i] for s in sols}) for i in range(len(model["doms"]))], sols
+
+
+def check(model, mode, answer, rng_case):
+    """None if the answer is right, else a message."""
+    if any(line.startswith("x ") for line in answer):
+        return "driver refused the model: " + answer[0]
+    if mode.startswith("root"):
+        COUNTS["root"] += 1
+        small = space(model) <= BRUTE_LIMIT
+        sols = brute_solutions(model) if small else oracle_all(model)
+        if sols is None:
+            return None  # the oracle crashed on a model too large to enumerate: counted, not judged
+        if answer == ["s UNSAT"]:
+            return None if not sols else f"root propagation refuted a satisfiable model ({sols[0]})"
+        doms = [ints(line) for line in answer if line.startswith("d")]
+        if len(doms) < len(model["doms"]):
+            return "wrong number of domains"
+        doms = doms[: len(model["doms"])]  # count's auxiliary Booleans follow the model's variables
+        for i, d in enumerate(doms):
+            if not set(d) <= set(model["doms"][i]):
+                return f"domain {i} grew: {d}"
+        for s in sols:
+            for i, v in enumerate(s):
+                if v not in doms[i]:
+                    return f"root propagation removed {v} from x{i}, used by solution {s}"
+        claim = single_dc_claim(model)
+        if claim is not None:
+            COUNTS["dc"] += 1
+            supported, sols = claim
+            if sols and doms != supported:
+                return f"not domain consistent: {doms} vs supported {supported}"
+        return None
+    if mode.startswith("all"):
+        COUNTS["all"] += 1
+        head = answer[0].split()
+        exhausted = head[2] == "1"
+        got = [ints(line)[: len(model["doms"])] for line in answer[1:]]  # without count's auxiliaries
+        for s in got:
+            if not valid(model, s):
+                return f"enumerated a non-solution {s}"
+        if len({tuple(s) for s in got}) != len(got):
+            return "a solution was enumerated twice"
+        if not exhausted:
+            return None
+        if space(model) <= BRUTE_LIMIT:
+            expected = brute_solutions(model)
+            if python_constraint is not None and rng_case.random() < 0.2:
+                COUNTS["pyconstraint"] += 1
+                other = pyconstraint_all(model)
+                if sorted(other) != sorted(expected):
+                    return "python-constraint and brute force disagree (oracle problem)"
+        else:
+            expected = oracle_all(model)
+            if expected is None:
+                return None
+        if sorted(got) != sorted(expected):
+            return f"{len(got)} solutions, expected {len(expected)}"
+        return None
+    status = answer[0][2:]
+    values = next((ints(line) for line in answer if line.startswith("v ")), None)
+    obj = next((int(line[2:]) for line in answer if line.startswith("o ")), None)
+    if status == "UNKNOWN":
+        COUNTS["unknown"] += 1
+        return None if "budget" in mode else "UNKNOWN without a budget"
+    if values is not None:
+        if not valid(model, values):
+            return f"not a solution: {values}"
+        if model["obj"] and obj != objective(model, values):
+            return f"objective {obj} is not the solution's {objective(model, values)}"
+    answer_of_oracle = oracle_solve(model)
+    if answer_of_oracle is None:
+        return None
+    oracle, best = answer_of_oracle
+    if status == "UNSAT":
+        COUNTS["unsat"] += 1
+        return None if oracle == "unsat" else "UNSAT, CP-SAT finds a solution"
+    if oracle == "unsat":
+        return f"{status}, CP-SAT proves UNSAT"
+    if status == "OPTIMAL":
+        COUNTS["optimal"] += 1
+        if not model["obj"]:
+            return "OPTIMAL without an objective"
+        return None if obj == best else f"objective {obj}, CP-SAT's optimum {best}"
+    COUNTS["sat"] += 1
+    if model["obj"] and "budget" not in mode:
+        return "SAT (not OPTIMAL) for an optimisation without a budget"
+    return None
+
+
+def random_search(rng):
+    s = f"{rng.choice(['input_order', 'first_fail', 'dom_wdeg'])} {rng.choice(['min', 'max', 'split', 'random'])} " \
+        f"{rng.randint(0, 1000)} {rng.choice([0, 0, 1])}"
+    return s
+
+
+def shrink(driver, model, mode, search, rng):
+    def fails(m):
+        return check(m, mode, run_driver(driver, [(m, mode, search)])[0], rng) is not None
+    current = model
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(current["cons"])):
+            trial = dict(current, cons=current["cons"][:i] + current["cons"][i + 1:])
+            if fails(trial):
+                current, changed = trial, True
+                break
+        if not changed and current["obj"]:
+            trial = dict(current, obj=None)
+            if fails(trial):
+                current, changed = trial, True
+    return current
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--iterations", type=int, default=1000)
+    parser.add_argument("--driver", required=True)
+    args = parser.parse_args()
+    rng = random.Random(args.seed)
+    done = 0
+    while done < args.iterations:
+        batch = []
+        for _ in range(min(BATCH, args.iterations - done)):
+            model = adversarial_model(rng) if rng.random() < 0.15 else random_model(rng)
+            r = rng.random()
+            if r < 0.45:
+                mode = "solve"
+            elif r < 0.65:
+                mode = f"all {rng.choice([1000000, 1000000, rng.randint(1, 5)])}"
+            elif r < 0.85:
+                mode = "root"
+            else:
+                mode = "solve"
+            search = random_search(rng)
+            if r >= 0.85:
+                search += f" {rng.randint(0, 20)}"
+                mode_tag = "solve budget"
+            else:
+                mode_tag = mode
+            if mode_tag.startswith("root") and rng.random() < 0.5:
+                # A single domain-consistent constraint, to test the claim.
+                n = len(model["doms"])
+                c = None
+                while c is None or c[0] not in ("element", "table", "abs", "alldiff"):
+                    c = random_constraint(rng, n, [])
+                if c[0] == "alldiff":
+                    c = ("alldiff", "dom", c[2])
+                model = dict(model, cons=[c], obj=None)
+            batch.append((model, mode, search, mode_tag))
+        answers = run_driver(args.driver, [(m, mode, s) for m, mode, s, _ in batch])
+        for k, ((model, mode, search, tag), answer) in enumerate(zip(batch, answers)):
+            message = check(model, tag, answer, rng)
+            if message is not None:
+                print(f"fuzz/csp.py: DISAGREEMENT, seed {args.seed}, case {done + k}: {message}")
+                print(f"  search {search}, mode {mode}")
+                small = shrink(args.driver, model, mode, search, rng) if "budget" not in tag else model
+                print("  shrunk model:")
+                print("    " + encode(small, mode, search).replace("\n", "\n    "))
+                sys.exit(1)
+        done += len(batch)
+    print(f"fuzz/csp.py: seed {args.seed}, {done} cases agree ({COUNTS})")
+
+
+if __name__ == "__main__":
+    main()

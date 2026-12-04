@@ -1,0 +1,557 @@
+// logical::csp's propagators, one at a time, through the domains root propagation leaves (csp::propagate): linear
+// constraints, their reifications, clauses, all_different in both strengths, element, table, minimum, maximum, abs
+// and times, each on a filtering case, a failing case and a case left open.
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include <sciforge/test/framework.hpp>
+#include <logical/csp/csp.hpp>
+
+namespace {
+
+  namespace csp = logical::csp;
+  using csp::var;
+
+  using values  = std::vector<std::int64_t>;
+  using domains = std::vector<values>;
+
+  // The root domains of `m`, or a single empty domain when propagation fails.
+  domains root(const csp::model& m)
+  {
+    const auto d {csp::propagate(m)};
+    return d ? *d : domains {values {}};
+  }
+
+  const domains failed {values {}};
+
+} // namespace
+
+TEST(csp_propagate_linear)
+{
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 9)};
+    const var  y {m.int_var(0, 9)};
+    m.add(2 * x + 3 * y <= 10);
+    m.add(x - y >= 1);
+    // x >= y + 1: x >= 1; then 2x + 3y <= 10: x <= 5, y <= 2.
+    EXPECT_EQ(root(m), (domains {{1, 2, 3, 4, 5}, {0, 1, 2}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 9)};
+    const var  y {m.int_var(0, 9)};
+    m.add(x + y == 15);
+    EXPECT_EQ(root(m), (domains {{6, 7, 8, 9}, {6, 7, 8, 9}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(5, 9)};
+    m.add(x <= 4);
+    EXPECT_EQ(root(m), failed);
+    csp::model below;
+    const var  z {below.int_var(5, 9)};
+    below.add(z == 3);
+    EXPECT_EQ(root(below), failed);
+    csp::model above;
+    const var  u {above.int_var(0, 2)};
+    above.add(u == 5);
+    EXPECT_EQ(root(above), failed);
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 9)};
+    m.add(x - x <= -1); // no term left: 0 <= -1
+    EXPECT_EQ(root(m), failed);
+  }
+}
+
+TEST(csp_propagate_not_equal)
+{
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 4)};
+    const var  y {m.int_var(2, 2)};
+    m.add(2 * x + y != 8); // x != 3
+    m.add(2 * x + y != 7); // 2x != 5: nothing
+    EXPECT_EQ(root(m), (domains {{0, 1, 2, 4}, {2}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(3, 3)};
+    m.add(x != 3);
+    EXPECT_EQ(root(m), failed);
+    csp::model ok;
+    const var  z {ok.int_var(3, 3)};
+    ok.add(z != 4);
+    EXPECT_EQ(root(ok), (domains {{3}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 2)};
+    const var  y {m.int_var(0, 2)};
+    m.add(x + y != 0); // two free variables: nothing yet
+    EXPECT_EQ(root(m), (domains {{0, 1, 2}, {0, 1, 2}}));
+  }
+}
+
+TEST(csp_propagate_reified)
+{
+  // b ↔ x <= 3 with x already above: b = 0.
+  {
+    csp::model m;
+    const var  x {m.int_var(5, 9)};
+    const var  b {m.bool_var()};
+    m.reify(b, x <= 3);
+    EXPECT_EQ(root(m), (domains {{5, 6, 7, 8, 9}, {0}}));
+  }
+  // b ↔ x <= 9, entailed: b = 1; with implication, nothing.
+  {
+    csp::model m;
+    const var  x {m.int_var(5, 9)};
+    const var  b {m.bool_var()};
+    const var  c {m.bool_var()};
+    m.reify(b, x <= 9);
+    m.imply(c, x <= 9);
+    m.imply(c, x <= 7); // open
+    EXPECT_EQ(root(m), (domains {{5, 6, 7, 8, 9}, {1}, {0, 1}}));
+  }
+  // b fixed: the constraint, its negation (le, eq, ne), or nothing (implication).
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 9)};
+    const var  y {m.int_var(0, 9)};
+    const var  z {m.int_var(0, 9)};
+    const var  w {m.int_var(0, 9)};
+    const var  one {m.int_var(1, 1)};
+    const var  zero {m.int_var(0, 0)};
+    m.reify(one, x <= 4);
+    m.reify(zero, y <= 4);  // y >= 5
+    m.reify(zero, z == 3);  // z != 3
+    m.reify(zero, w != 3);  // w == 3
+    m.imply(zero, x == 0);  // nothing
+    EXPECT_EQ(root(m), (domains {{0, 1, 2, 3, 4}, {5, 6, 7, 8, 9}, {0, 1, 2, 4, 5, 6, 7, 8, 9}, {3}, {1}, {0}}));
+  }
+  // Equality truth: all fixed (holds, fails), rhs outside the bounds, one free variable (not divisible, not in the
+  // domain, possible), several free.
+  {
+    csp::model m;
+    const var  f {m.int_var(2, 2)};
+    const var  x {m.int_var(values {0, 1, 3})};
+    const var  y {m.int_var(0, 4)};
+    std::vector<var> bs;
+    for (int i {0}; i < 9; ++i) {
+      bs.push_back(m.bool_var());
+    }
+    m.reify(bs[0], f == 2);          // holds
+    m.reify(bs[1], f == 1);          // fails
+    m.reify(bs[2], x + y == 20);     // outside
+    m.reify(bs[3], 2 * x + f == 5);  // 2x = 3: not divisible
+    m.reify(bs[4], x + f == 4);      // x = 2: not in the domain
+    m.reify(bs[5], x + f == 3);      // x = 1: open
+    m.reify(bs[6], x + y == 3);      // two free: open
+    m.reify(bs[7], f != 2);          // fails
+    m.reify(bs[8], f != 1);          // holds
+    const var c1 {m.bool_var()};
+    const var c2 {m.bool_var()};
+    const var c3 {m.bool_var()};
+    m.reify(c1, x + y == -1);        // below the bounds
+    m.reify(c2, x + y != 3);         // open
+    m.reify(c3, -1 * x - y <= -5);   // negative coefficients: x + y >= 5, open
+    const domains d {root(m)};
+    EXPECT_EQ(d[3], (values {1}));
+    EXPECT_EQ(d[4], (values {0}));
+    EXPECT_EQ(d[5], (values {0}));
+    EXPECT_EQ(d[6], (values {0}));
+    EXPECT_EQ(d[7], (values {0}));
+    EXPECT_EQ(d[8], (values {0, 1}));
+    EXPECT_EQ(d[9], (values {0, 1}));
+    EXPECT_EQ(d[10], (values {0}));
+    EXPECT_EQ(d[11], (values {1}));
+    EXPECT_EQ(d[12], (values {0}));
+    EXPECT_EQ(d[13], (values {0, 1}));
+    EXPECT_EQ(d[14], (values {0, 1}));
+  }
+  {
+    // b = 0 with an entailed constraint: its negation fails.
+    csp::model m;
+    const var  x {m.int_var(5, 9)};
+    const var  zero {m.int_var(0, 0)};
+    m.reify(zero, x <= 9);
+    EXPECT_EQ(root(m), failed);
+  }
+  // b's own fixing wakes the constraint: b = 1 forced by a clause, then x <= 2.
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 9)};
+    const var  b {m.bool_var()};
+    m.reify(b, x <= 2);
+    m.clause({b}, {});
+    EXPECT_EQ(root(m), (domains {{0, 1, 2}, {1}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(5, 9)};
+    const var  one {m.int_var(1, 1)};
+    m.reify(one, x <= 2);
+    EXPECT_EQ(root(m), failed);
+  }
+}
+
+TEST(csp_propagate_clause)
+{
+  {
+    csp::model m;
+    const var  a {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  c {m.bool_var()};
+    m.clause({a}, {});      // unit: a = 1
+    m.clause({}, {a, b});   // then b = 0
+    m.clause({b, c}, {});   // then c = 1
+    m.clause({c}, {a});     // satisfied
+    EXPECT_EQ(root(m), (domains {{1}, {0}, {1}}));
+  }
+  {
+    csp::model m;
+    const var  a {m.bool_var()};
+    const var  b {m.bool_var()};
+    m.clause({a, b}, {});
+    EXPECT_EQ(root(m), (domains {{0, 1}, {0, 1}}));
+    m.clause({}, {});
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    csp::model m;
+    const var  a {m.int_var(0, 0)};
+    m.clause({a}, {});
+    EXPECT_EQ(root(m), failed);
+  }
+}
+
+TEST(csp_propagate_all_different_value)
+{
+  {
+    csp::model m;
+    const var  x {m.int_var(1, 1)};
+    const var  y {m.int_var(0, 3)};
+    const var  z {m.int_var(0, 3)};
+    m.all_different({x, y, z}, {0, 1, 0}, csp::consistency::value);
+    // x + 0 = 1: y + 1 != 1 (y != 0), z != 1.
+    EXPECT_EQ(root(m), (domains {{1}, {1, 2, 3}, {0, 2, 3}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(2, 2)};
+    const var  y {m.int_var(2, 2)};
+    m.all_different({x, y}, csp::consistency::value);
+    EXPECT_EQ(root(m), failed);
+  }
+}
+
+TEST(csp_propagate_all_different_domain)
+{
+  {
+    // x, y in {1, 2}: z loses 1 and 2 (Hall set); w keeps its values (reachable from a free value).
+    csp::model m;
+    const var  x {m.int_var(1, 2)};
+    const var  y {m.int_var(1, 2)};
+    const var  z {m.int_var(1, 4)};
+    const var  w {m.int_var(1, 5)};
+    m.all_different({x, y, z, w});
+    EXPECT_EQ(root(m), (domains {{1, 2}, {1, 2}, {3, 4}, {3, 4, 5}}));
+  }
+  {
+    // A perfect matching, no free value: the even cycle x-y keeps both values, z keeps only its mate.
+    csp::model m;
+    const var  x {m.int_var(1, 2)};
+    const var  y {m.int_var(1, 2)};
+    const var  z {m.int_var(1, 3)};
+    m.all_different({x, y, z});
+    EXPECT_EQ(root(m), (domains {{1, 2}, {1, 2}, {3}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 1)};
+    const var  y {m.int_var(0, 1)};
+    const var  z {m.int_var(0, 1)};
+    m.all_different({x, y, z});
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    // Offsets: x + 0, y + 1 distinct with x = 2 fixed: y != 1.
+    csp::model m;
+    const var  x {m.int_var(2, 2)};
+    const var  y {m.int_var(0, 2)};
+    m.all_different({x, y}, {0, 1});
+    EXPECT_EQ(root(m), (domains {{2}, {0, 2}}));
+  }
+}
+
+TEST(csp_propagate_element)
+{
+  {
+    csp::model m;
+    const var  i {m.int_var(-3, 9)};
+    const var  y {m.int_var(0, 6)};
+    m.element(i, {7, 4, 6, 4, 9}, y);
+    // i in [0, 4]; 7 and 9 are not in y: i in {1, 2, 3}; y in {4, 6}.
+    EXPECT_EQ(root(m), (domains {{1, 2, 3}, {4, 6}}));
+  }
+  {
+    csp::model m;
+    const var  i {m.int_var(-3, -1)};
+    const var  y {m.int_var(0, 6)};
+    m.element(i, {1}, y);
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    csp::model m;
+    const var  i {m.int_var(5, 9)};
+    const var  y {m.int_var(0, 6)};
+    m.element(i, {1}, y);
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    csp::model m;
+    const var  i {m.int_var(0, 1)};
+    const var  y {m.int_var(0, 6)};
+    m.element(i, {8, 9}, y);
+    EXPECT_EQ(root(m), failed);
+  }
+}
+
+TEST(csp_propagate_table)
+{
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 3)};
+    const var  y {m.int_var(0, 3)};
+    m.table({x, y}, {{0, 1}, {1, 2}, {2, 3}, {9, 0}, {1, -5}}); // the last two are outside the domains
+    m.add(y >= 2);
+    EXPECT_EQ(root(m), (domains {{1, 2}, {2, 3}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 3)};
+    m.table({x}, {});
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    // More than 64 tuples: several words of live tuples; the last value alone survives.
+    csp::model m;
+    const var  x {m.int_var(0, 99)};
+    const var  y {m.int_var(0, 199)};
+    std::vector<std::vector<std::int64_t>> tuples;
+    for (std::int64_t v {0}; v < 100; ++v) {
+      tuples.push_back({v, 2 * v});
+    }
+    m.table({x, y}, tuples);
+    csp::model low {m};
+    m.add(y >= 197);
+    EXPECT_EQ(root(m), (domains {{99}, {198}}));
+    // Only the first word's tuples survive.
+    low.add(y <= 4);
+    EXPECT_EQ(root(low), (domains {{0, 1, 2}, {0, 2, 4}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 3)};
+    const var  y {m.int_var(0, 3)};
+    m.table({x, y}, {{0, 1}, {1, 2}});
+    m.add(x + y == 6);
+    EXPECT_EQ(root(m), failed);
+  }
+}
+
+TEST(csp_propagate_extrema)
+{
+  {
+    csp::model m;
+    const var  y {m.int_var(-5, 20)};
+    const var  a {m.int_var(3, 8)};
+    const var  b {m.int_var(5, 9)};
+    m.minimum(y, {a, b});
+    EXPECT_EQ(root(m), (domains {{3, 4, 5, 6, 7, 8}, {3, 4, 5, 6, 7, 8}, {5, 6, 7, 8, 9}}));
+  }
+  {
+    // Only a can be the minimum (b starts above y's maximum): a <= max(y).
+    csp::model m;
+    const var  y {m.int_var(0, 4)};
+    const var  a {m.int_var(0, 9)};
+    const var  b {m.int_var(6, 9)};
+    m.minimum(y, {a, b});
+    EXPECT_EQ(root(m), (domains {{0, 1, 2, 3, 4}, {0, 1, 2, 3, 4}, {6, 7, 8, 9}}));
+  }
+  {
+    csp::model m;
+    const var  y {m.int_var(-5, 20)};
+    const var  a {m.int_var(3, 8)};
+    const var  b {m.int_var(5, 9)};
+    m.maximum(y, {a, b});
+    EXPECT_EQ(root(m), (domains {{5, 6, 7, 8, 9}, {3, 4, 5, 6, 7, 8}, {5, 6, 7, 8, 9}}));
+  }
+  {
+    csp::model m;
+    const var  y {m.int_var(10, 20)};
+    const var  a {m.int_var(3, 8)};
+    m.minimum(y, {a}); // y above every x
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    csp::model m;
+    const var  y {m.int_var(0, 2)};
+    const var  a {m.int_var(3, 8)};
+    m.minimum(y, {a}); // y below every x
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    // Raising a to y's minimum jumps over a hole past y's maximum: no candidate is left.
+    csp::model m;
+    const var  y {m.int_var(1, 3)};
+    const var  a {m.int_var(values {0, 5})};
+    const var  b {m.int_var(values {0, 6})};
+    m.minimum(y, {a, b});
+    EXPECT_EQ(root(m), failed);
+  }
+}
+
+TEST(csp_propagate_abs)
+{
+  {
+    csp::model m;
+    const var  y {m.int_var(-3, 5)};
+    const var  x {m.int_var(values {-4, -2, 1, 7})};
+    m.abs(y, x);
+    EXPECT_EQ(root(m), (domains {{1, 2, 4}, {-4, -2, 1}}));
+  }
+  {
+    csp::model m;
+    const var  y {m.int_var(-3, -1)};
+    const var  x {m.int_var(0, 4)};
+    m.abs(y, x);
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    csp::model m;
+    const var  y {m.int_var(5, 6)};
+    const var  x {m.int_var(0, 4)};
+    m.abs(y, x);
+    EXPECT_EQ(root(m), failed);
+  }
+}
+
+TEST(csp_propagate_times)
+{
+  {
+    csp::model m;
+    const var  z {m.int_var(-100, 100)};
+    const var  x {m.int_var(-2, 3)};
+    const var  y {m.int_var(4, 5)};
+    m.times(z, x, y);
+    EXPECT_EQ(root(m)[0].front(), -10);
+    EXPECT_EQ(root(m)[0].back(), 15);
+  }
+  {
+    // z in [4, 5], y in [0, 10]: x = 3 has no multiple in range, x = 4 and 5 do (y = 1); x = 0 cannot (z > 0).
+    csp::model m;
+    const var  z {m.int_var(4, 5)};
+    const var  x {m.int_var(values {0, 3, 4, 5, 7})};
+    const var  y {m.int_var(0, 10)};
+    m.times(z, x, y);
+    const domains d {root(m)};
+    EXPECT_EQ(d[1], (values {4, 5}));
+    EXPECT_EQ(d[2], (values {1}));
+  }
+  {
+    // Negative factors; z may be 0, so x = 0 is supported.
+    csp::model m;
+    const var  z {m.int_var(-6, 0)};
+    const var  x {m.int_var(-3, 3)};
+    const var  y {m.int_var(2, 3)};
+    m.times(z, x, y);
+    const domains d {root(m)};
+    EXPECT_EQ(d[0], (values {-6, -5, -4, -3, -2, -1, 0}));
+    EXPECT_EQ(d[1], (values {-3, -2, -1, 0}));
+  }
+  {
+    // z negative: x = 0 has no support.
+    csp::model m;
+    const var  z {m.int_var(-5, -1)};
+    const var  x {m.int_var(0, 2)};
+    const var  y {m.int_var(-3, 3)};
+    m.times(z, x, y);
+    EXPECT_EQ(root(m)[1], (values {1, 2}));
+  }
+  {
+    // x keeps a value supported by y's bounds only (y = 3 is a hole); y then finds no support.
+    csp::model m;
+    const var  z {m.int_var(3, 3)};
+    const var  x {m.int_var(1, 3)};
+    const var  y {m.int_var(values {2, 4})};
+    m.times(z, x, y);
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    csp::model m;
+    const var  z {m.int_var(50, 60)};
+    const var  x {m.int_var(0, 3)};
+    const var  y {m.int_var(0, 3)};
+    m.times(z, x, y);
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    csp::model m;
+    const var  z {m.int_var(-60, -50)};
+    const var  x {m.int_var(0, 3)};
+    const var  y {m.int_var(0, 3)};
+    m.times(z, x, y);
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    // z in [7, 7] within the product's bounds, but no factor of x divides 7 with y in range.
+    csp::model m;
+    const var  z {m.int_var(7, 7)};
+    const var  x {m.int_var(2, 3)};
+    const var  y {m.int_var(2, 4)};
+    m.times(z, x, y);
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    // x negative: x·y in [-8, -6] with y in [2, 4]: x in {-4 … -2} narrowed to supported -3 … -2 by y >= 2.
+    csp::model m;
+    const var  z {m.int_var(-8, -6)};
+    const var  x {m.int_var(-9, -1)};
+    const var  y {m.int_var(2, 3)};
+    m.times(z, x, y);
+    EXPECT_EQ(root(m)[1], (values {-4, -3, -2}));
+  }
+}
+
+TEST(csp_propagate_queue)
+{
+  // A failure with other propagators still queued in several bands: the queue is emptied, and a second
+  // propagation after undoing starts clean.
+  csp::model m;
+  const var  x {m.int_var(0, 3)};
+  const var  y {m.int_var(0, 3)};
+  const var  b {m.bool_var()};
+  m.clause({b}, {});
+  m.add(x + y <= 1);
+  m.element(x, {0, 1, 2, 3}, y);
+  m.all_different({x, y});
+  m.table({x, y}, {{0, 0}});
+  csp::detail::engine e {m};
+  EXPECT(e.failed_prop() == csp::detail::no_prop);
+  EXPECT_EQ(e.prop_count(), 5);
+  const auto start {e.mark()};
+  EXPECT(!e.propagate());
+  EXPECT(e.failed_prop() != csp::detail::no_prop);
+  e.undo(start);
+  EXPECT_EQ(e.domains().size(x.id), 4);
+  EXPECT(e.propagate()); // nothing queued
+  EXPECT(!e.assign(x.id, 7));
+  EXPECT(e.objective() == csp::detail::no_prop);
+  EXPECT(!e.watches(x.id).empty());
+  EXPECT(e.propagations() > 0);
+}

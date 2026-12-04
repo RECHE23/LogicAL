@@ -748,18 +748,19 @@ namespace logical::logic {
             close();
             continue;
           }
-          if (pos_ != text_.size()) {
-            fail("unexpected text after the formula");
-          }
-          while (!operators_.empty()) {
-            if (operators_.back().strength == 0) {
-              fail("expected ')'");
-            }
-            reduce();
-          }
-          f_.root_ = operands_.back();
-          return std::move(f_);
+          break; // the formula is complete
         }
+        if (pos_ != text_.size()) {
+          fail("unexpected text after the formula");
+        }
+        while (!operators_.empty()) {
+          if (operators_.back().strength == 0) {
+            fail("expected ')'");
+          }
+          reduce();
+        }
+        f_.root_ = operands_.back();
+        return std::move(f_);
       }
 
     private:

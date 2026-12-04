@@ -647,7 +647,8 @@ namespace logical::logic {
         term_id term     {no_id};
         int     priority {0};
         bool    complete {false};
-        while (true) {
+        term_id result   {no_id}; // the term, once the top frame closes on it
+        while (result == no_id) {
           if (!complete) {
             complete = start_term(term, priority);
             continue;
@@ -667,7 +668,8 @@ namespace logical::logic {
           frame& f {frames_.back()};
           switch (f.kind) {
             case frame_kind::top:
-              return term;
+              result = term;
+              break;
             case frame_kind::infix: {
                 const term_id args[2] {f.left, term};
                 term     = store_.compound(f.name, args);
@@ -736,6 +738,7 @@ namespace logical::logic {
               break;
           }
         }
+        return result;
       }
 
       term_store&                                  store_;

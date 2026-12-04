@@ -39,7 +39,7 @@ FORMAT_FILES = $(shell find include tests fuzz benchmarks python/src cmake/smoke
 # that the order is expected; the sanitizers' findings are unaffected.
 export ASAN_OPTIONS ?= verify_asan_link_order=0
 
-.PHONY: help all build test test-gcc sanitize coverage coverage-build lint lint-gate misra format format-check doc doc-check \
+.PHONY: help all build test test-gcc test-small-stack sanitize coverage coverage-build lint lint-gate misra format format-check doc doc-check \
         headers-alone constexpr-check python python-test fuzz fuzz-build fuzz-long bench bench-build bench-compare \
         check-pins version-check release-bump actionlint install uninstall clean always
 
@@ -90,6 +90,12 @@ test: build
 
 test-gcc:
 	@$(MAKE) --no-print-directory test CXX=g++-14 BUILD=$(BUILD)/gcc
+
+# The suite on a 1 MiB stack, a Windows thread's (MSVC's default reserve), where Linux gives 8 MiB: an algorithm that
+# recurses with its input passes here only if it would pass there.
+test-small-stack: build
+	@test -x $(BUILD)/logical_tests_bin || { echo "test-small-stack: $(BUILD)/logical_tests_bin absent"; exit 1; }
+	@ulimit -s 1024 && $(BUILD)/logical_tests_bin
 
 sanitize:
 	$(CMAKE) -S . -B $(BUILD)/sanitize $(CMAKE_CXX) -DLOGICAL_SANITIZE=ON -DSCIFORGE_INCLUDE_DIR=$(abspath $(SCIFORGE_INCLUDE)) \
@@ -334,7 +340,7 @@ clean:
 # The verification tiers every SciForge project shares (the sibling checkout's make/quality.mk). Optional, so that a
 # checkout without the sibling still runs every other target. Cheapest first, so that a slip fails in seconds.
 QUALITY_COMMIT   := format-check version-check headers-alone doc coverage-gate
-QUALITY_PUSH     := actionlint check-pins doc-check misra lint-gate constexpr-check test test-gcc sanitize python-test fuzz
+QUALITY_PUSH     := actionlint check-pins doc-check misra lint-gate constexpr-check test test-gcc test-small-stack sanitize python-test fuzz
 QUALITY_RELEASE  := fuzz-long
 -include $(SCIFORGE_MAKE)/quality.mk
 

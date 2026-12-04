@@ -6,7 +6,8 @@
  *
  *        Its one key idea: an operator-precedence parser over a fixed table of the ISO operators the library's
  *        engines understand (`:-`, `;`, `->`, `,`, `\+`, the comparisons, `is`, the arithmetic operators), reading
- *        terms straight into a `term_store`. Each clause's variables are scoped to it, `_` being fresh at every
+ *        terms straight into a `term_store` with a stack of its own for the constructs still open, and tokens read one
+ *        at a time: a term nested a million deep costs memory in proportion, never native stack. Each clause's variables are scoped to it, `_` being fresh at every
  *        occurrence. Everything is `constexpr`, so a program written as a string literal can be read and run by the
  *        compiler.
  */
@@ -76,6 +77,15 @@ namespace logical::logic {
     std::vector<std::pair<std::string, term_id>> variables;
     std::size_t                                  line   {0}; //!< The line where it starts.
     std::size_t                                  column {0}; //!< The column where it starts.
+  };
+
+  //! \brief The limits of the reader.
+  struct parse_options
+  {
+    //! \brief The most constructs open at once (parentheses, brackets, braces, argument lists, operators awaiting an
+    //!        operand), past which reading stops with a `parse_error`; 0, the default, for no limit but memory: the
+    //!        reader keeps them on a stack of its own, never the native one.
+    std::size_t max_depth {0};
   };
 
   //! \brief The associativity class of an operator, as in ISO Prolog.
@@ -175,72 +185,69 @@ namespace logical::logic {
       constexpr explicit lexer(std::string_view text) : text_ {text}
       {}
 
-      [[nodiscard]] constexpr std::vector<token> run()
+      //! \brief The next token; past the end of the text, an `eof` token each time.
+      [[nodiscard]] constexpr token next()
       {
-        std::vector<token> out;
-        while (true) {
-          const bool layout {skip_layout()};
-          token      t;
-          t.line          = line_;
-          t.column        = column_;
-          t.layout_before = layout;
-          if (pos_ == text_.size()) {
-            out.push_back(std::move(t));
-            return out;
-          }
-          const char c {text_[pos_]};
-          if (is_digit(c)) {
-            t.kind = token_kind::integer;
-            std::uint64_t value {0};
-            while (pos_ < text_.size() && is_digit(text_[pos_])) {
-              const auto digit {static_cast<std::uint64_t>(text_[pos_] - '0')};
-              if (value > ((std::uint64_t {1} << 63U) - digit) / 10U) {
-                fail("integer literal out of range", t.line, t.column);
-              }
-              value = (value * 10U) + digit;
-              advance();
-            }
-            t.magnitude = value;
-          }
-          else if (is_alnum(c)) {
-            t.kind = is_lower(c) ? token_kind::name : token_kind::variable;
-            while (pos_ < text_.size() && is_alnum(text_[pos_])) {
-              t.text += text_[pos_];
-              advance();
-            }
-          }
-          else if (c == '\'') {
-            t.kind   = token_kind::name;
-            t.quoted = true;
-            advance();
-            read_quoted(t);
-          }
-          else if (c == '.' && end_follows()) {
-            t.kind = token_kind::end;
-            advance();
-          }
-          else if (is_symbol_char(c)) {
-            t.kind = token_kind::name;
-            while (pos_ < text_.size() && is_symbol_char(text_[pos_])) {
-              t.text += text_[pos_];
-              advance();
-            }
-          }
-          else if (c == '!' || c == ';') {
-            t.kind = token_kind::name;
-            t.text = std::string(1, c);
-            advance();
-          }
-          else if (std::string_view {"()[]{},|"}.find(c) != std::string_view::npos) {
-            t.kind = token_kind::punct;
-            t.text = std::string(1, c);
-            advance();
-          }
-          else {
-            fail(std::string {"unexpected character '"} + c + "'", line_, column_);
-          }
-          out.push_back(std::move(t));
+        const bool layout {skip_layout()};
+        token      t;
+        t.line          = line_;
+        t.column        = column_;
+        t.layout_before = layout;
+        if (pos_ == text_.size()) {
+          return t;
         }
+        const char c {text_[pos_]};
+        if (is_digit(c)) {
+          t.kind = token_kind::integer;
+          std::uint64_t value {0};
+          while (pos_ < text_.size() && is_digit(text_[pos_])) {
+            const auto digit {static_cast<std::uint64_t>(text_[pos_] - '0')};
+            if (value > ((std::uint64_t {1} << 63U) - digit) / 10U) {
+              fail("integer literal out of range", t.line, t.column);
+            }
+            value = (value * 10U) + digit;
+            advance();
+          }
+          t.magnitude = value;
+        }
+        else if (is_alnum(c)) {
+          t.kind = is_lower(c) ? token_kind::name : token_kind::variable;
+          while (pos_ < text_.size() && is_alnum(text_[pos_])) {
+            t.text += text_[pos_];
+            advance();
+          }
+        }
+        else if (c == '\'') {
+          t.kind   = token_kind::name;
+          t.quoted = true;
+          advance();
+          read_quoted(t);
+        }
+        else if (c == '.' && end_follows()) {
+          t.kind = token_kind::end;
+          advance();
+        }
+        else if (is_symbol_char(c)) {
+          t.kind = token_kind::name;
+          while (pos_ < text_.size() && is_symbol_char(text_[pos_])) {
+            t.text += text_[pos_];
+            advance();
+          }
+        }
+        else if (c == '!' || c == ';') {
+          t.kind = token_kind::name;
+          t.text = std::string(1, c);
+          advance();
+        }
+        else if (std::string_view {"()[]{},|"}.find(c) != std::string_view::npos) {
+          t.kind = token_kind::punct;
+          t.text = std::string(1, c);
+          advance();
+        }
+        else {
+          fail(std::string {"unexpected character '"} + c + "'", line_, column_);
+        }
+        return t;
       }
 
     private:
@@ -359,23 +366,25 @@ namespace logical::logic {
       std::size_t      column_ {1};
     };
 
-    //! \brief Reads clauses from tokens into a store.
+    //! \brief Reads clauses from a text into a store, with an explicit stack of the constructs still open: the
+    //!        depth of nesting is bounded by memory (or by `max_depth`), never by the native stack.
     class reader
     {
     public:
 
-      constexpr reader(term_store&        store,
-                       std::vector<token> tokens) : store_ {store}, tokens_ {std::move(tokens)}
+      constexpr reader(term_store&      store,
+                       std::string_view text,
+                       std::size_t      max_depth) : store_ {store}, lexer_ {text}, max_depth_ {max_depth}
       {}
 
       //! \brief The next token, where an error about what follows is reported.
-      [[nodiscard]] constexpr const token& next() const
+      [[nodiscard]] constexpr const token& next()
       {
         return peek();
       }
 
       //! \brief Whether only the end of text remains.
-      [[nodiscard]] constexpr bool at_eof() const
+      [[nodiscard]] constexpr bool at_eof()
       {
         return peek().kind == token_kind::eof;
       }
@@ -383,14 +392,18 @@ namespace logical::logic {
       //! \brief Reads one clause ended by `.`; `final_end_optional` accepts the end of text in place of the `.`.
       constexpr parsed_clause clause(bool final_end_optional)
       {
+        for (const symbol_id s : named_) {
+          by_name_[s] = no_id;
+        }
+        named_.clear();
         variables_.clear();
         parsed_clause out;
         out.line   = peek().line;
         out.column = peek().column;
-        out.term   = parse(1200).first;
+        out.term   = parse();
         const token& t {peek()};
         if (t.kind == token_kind::end) {
-          ++pos_;
+          (void)take();
         }
         else if (!final_end_optional || t.kind != token_kind::eof) {
           fail_at(t, "operator expected");
@@ -405,10 +418,44 @@ namespace logical::logic {
 
     private:
 
-      [[nodiscard]] constexpr const token& peek(std::size_t ahead = 0) const
+      //! \brief A construct read in part: what the term being read will become part of.
+      enum class frame_kind : std::uint8_t
       {
-        const std::size_t at {pos_ + ahead};
-        return tokens_[std::min(at, tokens_.size() - 1)];
+        top,       //!< The clause itself.
+        paren,     //!< `( … )`.
+        brace,     //!< `{ … }`.
+        arguments, //!< The arguments of `f( … )`, those read so far on `items_`.
+        list,      //!< The elements of `[ … ]`, those read so far on `items_`.
+        tail,      //!< The tail after `|` of a list.
+        prefix,    //!< The operand of a prefix operator.
+        infix      //!< The right operand of an infix operator, the left one held.
+      };
+
+      struct frame
+      {
+        frame_kind  kind      {frame_kind::top};
+        int         inner_max {1200};  //!< The highest priority the term read inside may have.
+        symbol_id   name      {no_id}; //!< The functor or operator.
+        int         priority  {0};     //!< An operator's priority: the result's.
+        term_id     left      {no_id}; //!< An infix operator's left operand.
+        std::size_t items     {0};     //!< Where this construct's arguments or elements start on `items_`.
+      };
+
+      [[nodiscard]] constexpr const token& peek(std::size_t ahead = 0)
+      {
+        while (buffered_ <= ahead) {
+          look_[buffered_++] = lexer_.next();
+        }
+        return look_[ahead];
+      }
+
+      constexpr token take()
+      {
+        (void)peek();
+        token t {std::move(look_[0])};
+        look_[0] = std::move(look_[1]);
+        --buffered_;
+        return t;
       }
 
       [[noreturn]] static void fail_at(const token&       t,
@@ -417,13 +464,19 @@ namespace logical::logic {
         throw parse_error(message, t.line, t.column);
       }
 
+      [[nodiscard]] constexpr bool punct_is(std::size_t      ahead,
+                                            std::string_view text)
+      {
+        const token& t {peek(ahead)};
+        return t.kind == token_kind::punct && t.text == text;
+      }
+
       constexpr void expect_punct(std::string_view text)
       {
-        const token& t {peek()};
-        if (t.kind != token_kind::punct || t.text != text) {
-          fail_at(t, "expected '" + std::string {text} + "'");
+        if (!punct_is(0, text)) {
+          fail_at(peek(), "expected '" + std::string {text} + "'");
         }
-        ++pos_;
+        (void)take();
       }
 
       //! \brief Whether `t` cannot start a term: what a prefix operator before it must then be read as an atom.
@@ -438,7 +491,7 @@ namespace logical::logic {
         return false;
       }
 
-      [[nodiscard]] constexpr bool is_open_ct(std::size_t ahead) const
+      [[nodiscard]] constexpr bool is_open_ct(std::size_t ahead)
       {
         const token& t {peek(ahead)};
         return t.kind == token_kind::punct && t.text == "(" && !t.layout_before;
@@ -449,103 +502,80 @@ namespace logical::logic {
         if (name == "_") {
           return store_.variable();
         }
-        for (const auto& [known, id] : variables_) {
-          if (known == name) {
-            return id;
-          }
+        const symbol_id s {store_.symbols().intern(name)};
+        if (by_name_.size() <= s) {
+          by_name_.resize(static_cast<std::size_t>(s) + 1, no_id);
         }
-        const term_id id {store_.variable(name)};
-        variables_.emplace_back(name, id);
-        return id;
+        if (by_name_[s] == no_id) {
+          by_name_[s] = store_.variable(name);
+          named_.push_back(s);
+          variables_.emplace_back(name, by_name_[s]);
+        }
+        return by_name_[s];
       }
 
-      //! \brief The arguments of a compound term or the elements of a list, at priority 999, separated by `,`.
-      constexpr std::vector<term_id> arguments()
+      constexpr void open(const frame& f,
+                          const token& at)
       {
-        std::vector<term_id> args {parse(999).first};
-        while (peek().kind == token_kind::punct && peek().text == ",") {
-          ++pos_;
-          args.push_back(parse(999).first);
+        if (max_depth_ != 0 && frames_.size() > max_depth_) {
+          fail_at(at, "nesting deeper than the limit");
         }
-        return args;
+        frames_.push_back(f);
       }
 
-      constexpr std::pair<term_id, int> primary(int max_priority)
+      //! \brief Starts reading a term at the present frame's priority: either one is complete (`true`, in `term`
+      //!        and `priority`), or a construct was opened whose inner term must be read next (`false`).
+      constexpr bool start_term(term_id& term,
+                                int&     priority)
       {
-        const token t {peek()};
-        ++pos_;
+        const int   max_priority {frames_.back().inner_max};
+        const token t            {take()};
+        priority = 0;
         switch (t.kind) {
           case token_kind::integer:
             if (t.magnitude > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
               fail_at(t, "integer literal out of range");
             }
-            return {store_.integer(static_cast<std::int64_t>(t.magnitude)), 0};
+            term = store_.integer(static_cast<std::int64_t>(t.magnitude));
+            return true;
           case token_kind::variable:
-            return {variable(t.text), 0};
+            term = variable(t.text);
+            return true;
           case token_kind::punct:
             if (t.text == "(") {
-              const term_id inner {parse(1200).first};
-              expect_punct(")");
-              return {inner, 0};
+              open({.kind = frame_kind::paren, .inner_max = 1200}, t);
+              return false;
             }
             if (t.text == "[") {
-              if (peek().kind == token_kind::punct && peek().text == "]") {
-                ++pos_;
-                return {named(std::string {"[]"}), 0};
+              if (punct_is(0, "]")) {
+                (void)take();
+                return named("[]", term, t);
               }
-              const std::vector<term_id> elements {arguments()};
-              term_id                    tail     {no_id};
-              if (peek().kind == token_kind::punct && peek().text == "|") {
-                ++pos_;
-                tail = parse(999).first;
-              }
-              expect_punct("]");
-              return {store_.list(elements, tail), 0};
+              open({.kind = frame_kind::list, .inner_max = 999, .items = items_.size()}, t);
+              return false;
             }
             if (t.text == "{") {
-              if (peek().kind == token_kind::punct && peek().text == "}") {
-                ++pos_;
-                return {named(std::string {"{}"}), 0};
+              if (punct_is(0, "}")) {
+                (void)take();
+                return named("{}", term, t);
               }
-              const term_id inner   {parse(1200).first};
-              expect_punct("}");
-              const term_id args[1] {inner};
-              return {store_.compound("{}", args), 0};
+              open({.kind = frame_kind::brace, .inner_max = 1200}, t);
+              return false;
             }
             fail_at(t, "unexpected '" + t.text + "'");
           case token_kind::name:
-            return name_term(t, max_priority);
-          default: // the end of a clause or of the text
             break;
+          default: // the end of a clause or of the text
+            fail_at(t, "unexpected end of clause");
         }
-        fail_at(t, "unexpected end of clause");
-      }
-
-      //! \brief An atom just read, possibly the functor of a compound term `[](…)`/`{}(…)`.
-      constexpr term_id named(const std::string& name)
-      {
         if (is_open_ct(0)) {
-          ++pos_;
-          const std::vector<term_id> args {arguments()};
-          expect_punct(")");
-          return store_.compound(name, args);
-        }
-        return store_.atom(name);
-      }
-
-      constexpr std::pair<term_id, int> name_term(const token& t,
-                                                  int          max_priority)
-      {
-        if (is_open_ct(0)) {
-          return {named(t.text), 0};
+          return named(t.text, term, t);
         }
         if (!t.quoted && t.text == "-" && peek().kind == token_kind::integer && !peek().layout_before) {
-          const token n {peek()};
-          ++pos_;
-          if (n.magnitude == (std::uint64_t {1} << 63U)) {
-            return {store_.integer(std::numeric_limits<std::int64_t>::min()), 0};
-          }
-          return {store_.integer(-static_cast<std::int64_t>(n.magnitude)), 0};
+          const token n {take()};
+          term = n.magnitude == (std::uint64_t {1} << 63U) ? store_.integer(std::numeric_limits<std::int64_t>::min())
+                                                           : store_.integer(-static_cast<std::int64_t>(n.magnitude));
+          return true;
         }
         const operator_def prefix {t.quoted ? operator_def {.name = t.text, .priority = 0, .type = operator_type::fx}
                                               : find_operator(t.text, true)};
@@ -558,52 +588,165 @@ namespace logical::logic {
             if (prefix.priority > max_priority) {
               fail_at(t, "operator priority clash");
             }
-            const int     operand_max {prefix.type == operator_type::fy ? prefix.priority : prefix.priority - 1};
-            const term_id operand     {parse(operand_max).first};
-            const term_id args[1]     {operand};
-            return {store_.compound(t.text, args), prefix.priority};
+            open({.kind      = frame_kind::prefix,
+                  .inner_max = prefix.type == operator_type::fy ? prefix.priority : prefix.priority - 1,
+                  .name      = store_.symbols().intern(t.text),
+                  .priority  = prefix.priority},
+                 t);
+            return false;
           }
         }
-        return {store_.atom(t.text), 0};
+        term = store_.atom(t.text);
+        return true;
       }
 
-      //! \brief A term of priority at most `max_priority`, and its priority.
-      constexpr std::pair<term_id, int> parse(int max_priority)
+      //! \brief An atom just read, or the functor of a compound term when `(` follows it at once.
+      constexpr bool named(std::string_view name,
+                           term_id&         term,
+                           const token&     at)
       {
-        auto [left, left_priority] {primary(max_priority)};
-        while (true) {
-          const token& t {peek()};
-          std::string  name;
-          if (t.kind == token_kind::name && !t.quoted) {
-            name = t.text;
-          }
-          else if (t.kind == token_kind::punct && t.text == ",") {
-            name = ",";
-          }
-          else {
-            break;
-          }
-          const operator_def op {find_operator(name, false)};
-          if (op.priority == 0) {
-            break;
-          }
-          const int left_max  {op.type == operator_type::yfx ? op.priority : op.priority - 1};
-          const int right_max {op.type == operator_type::xfy ? op.priority : op.priority - 1};
-          if (op.priority > max_priority || left_priority > left_max) {
-            break;
-          }
-          ++pos_;
-          const term_id right   {parse(right_max).first};
-          const term_id args[2] {left, right};
-          left          = store_.compound(name, args);
-          left_priority = op.priority;
+        if (is_open_ct(0)) {
+          (void)take();
+          open({.kind = frame_kind::arguments, .inner_max = 999, .name = store_.symbols().intern(name), .items = items_.size()},
+               at);
+          return false;
         }
-        return {left, left_priority};
+        term = store_.atom(name);
+        return true;
+      }
+
+      //! \brief An infix operator that may follow a term of priority `priority` in the present frame, if any.
+      constexpr bool infix_follows(int           priority,
+                                   operator_def& op)
+      {
+        const token& t {peek()};
+        std::string  name;
+        if (t.kind == token_kind::name && !t.quoted) {
+          name = t.text;
+        }
+        else if (t.kind == token_kind::punct && t.text == ",") {
+          name = ",";
+        }
+        else {
+          return false;
+        }
+        op = find_operator(name, false);
+        if (op.priority == 0) {
+          return false;
+        }
+        const int left_max {op.type == operator_type::yfx ? op.priority : op.priority - 1};
+        return op.priority <= frames_.back().inner_max && priority <= left_max;
+      }
+
+      //! \brief A term of priority at most 1200, read with an explicit stack: operator precedence, each construct
+      //!        a frame closed when its term is complete.
+      constexpr term_id parse()
+      {
+        frames_.assign(1, frame {});
+        items_.clear();
+        term_id term     {no_id};
+        int     priority {0};
+        bool    complete {false};
+        while (true) {
+          if (!complete) {
+            complete = start_term(term, priority);
+            continue;
+          }
+          operator_def op {};
+          if (infix_follows(priority, op)) {
+            const token t {take()};
+            open({.kind      = frame_kind::infix,
+                  .inner_max = op.type == operator_type::xfy ? op.priority : op.priority - 1,
+                  .name      = store_.symbols().intern(op.name),
+                  .priority  = op.priority,
+                  .left      = term},
+                 t);
+            complete = false;
+            continue;
+          }
+          frame& f {frames_.back()};
+          switch (f.kind) {
+            case frame_kind::top:
+              return term;
+            case frame_kind::infix: {
+                const term_id args[2] {f.left, term};
+                term     = store_.compound(f.name, args);
+                priority = f.priority;
+                frames_.pop_back();
+              }
+              break;
+            case frame_kind::prefix: {
+                const term_id args[1] {term};
+                term     = store_.compound(f.name, args);
+                priority = f.priority;
+                frames_.pop_back();
+              }
+              break;
+            case frame_kind::paren:
+              expect_punct(")");
+              priority = 0;
+              frames_.pop_back();
+              break;
+            case frame_kind::brace: {
+                expect_punct("}");
+                const term_id args[1] {term};
+                term     = store_.compound("{}", args);
+                priority = 0;
+                frames_.pop_back();
+              }
+              break;
+            case frame_kind::arguments:
+              items_.push_back(term);
+              if (punct_is(0, ",")) {
+                (void)take();
+                complete = false;
+                break;
+              }
+              expect_punct(")");
+              term = store_.compound(f.name, std::span<const term_id> {items_}.subspan(f.items));
+              items_.resize(f.items);
+              priority = 0;
+              frames_.pop_back();
+              break;
+            case frame_kind::list:
+              items_.push_back(term);
+              if (punct_is(0, ",")) {
+                (void)take();
+                complete = false;
+                break;
+              }
+              if (punct_is(0, "|")) {
+                (void)take();
+                f.kind   = frame_kind::tail;
+                complete = false;
+                break;
+              }
+              expect_punct("]");
+              term = store_.list(std::span<const term_id> {items_}.subspan(f.items));
+              items_.resize(f.items);
+              priority = 0;
+              frames_.pop_back();
+              break;
+            default: // tail
+              expect_punct("]");
+              term = store_.list(std::span<const term_id> {items_}.subspan(f.items), term);
+              items_.resize(f.items);
+              priority = 0;
+              frames_.pop_back();
+              break;
+          }
+        }
       }
 
       term_store&                                  store_;
-      std::vector<token>                           tokens_;
-      std::size_t                                  pos_ {0};
+      lexer                                        lexer_;
+      std::size_t                                  max_depth_;
+      token                                        look_[2];
+      std::size_t                                  buffered_ {0};
+      std::vector<frame>                           frames_;
+      std::vector<term_id>                         items_;
+      std::vector<term_id>                         by_name_; //!< Per symbol: the clause's variable of that name.
+      std::vector<symbol_id>                       named_;   //!< The symbols `by_name_` holds a variable for.
       std::vector<std::pair<std::string, term_id>> variables_;
     };
   } // namespace detail
@@ -612,13 +755,15 @@ namespace logical::logic {
    * \brief Reads every clause and query of a program text into `store`.
    * \param store Where the terms go.
    * \param text The program: clauses and queries, each ended by a `.` followed by layout or the end of text.
+   * \param options The limits of the reader.
    * \return The clauses and queries in order.
-   * \throws parse_error On a syntax error.
+   * \throws parse_error On a syntax error, or nesting deeper than `options.max_depth`.
    */
-  constexpr std::vector<parsed_clause> parse_program(term_store&      store,
-                                                     std::string_view text)
+  constexpr std::vector<parsed_clause> parse_program(term_store&          store,
+                                                     std::string_view     text,
+                                                     const parse_options& options = {})
   {
-    detail::reader             reader {store, detail::lexer {text}.run()};
+    detail::reader             reader {store, text, options.max_depth};
     std::vector<parsed_clause> out;
     while (!reader.at_eof()) {
       out.push_back(reader.clause(false));
@@ -630,13 +775,16 @@ namespace logical::logic {
    * \brief Reads one term (a goal, a clause or a query) into `store`; a final `.` is optional.
    * \param store Where the term goes.
    * \param text The term.
+   * \param options The limits of the reader.
    * \return It, with its named variables; `query` is set when it was written `?- G`.
-   * \throws parse_error On a syntax error, an empty text, or text after the term.
+   * \throws parse_error On a syntax error, an empty text, text after the term, or nesting deeper than
+   *         `options.max_depth`.
    */
-  constexpr parsed_clause parse_term(term_store&      store,
-                                     std::string_view text)
+  constexpr parsed_clause parse_term(term_store&          store,
+                                     std::string_view     text,
+                                     const parse_options& options = {})
   {
-    detail::reader reader {store, detail::lexer {text}.run()};
+    detail::reader reader {store, text, options.max_depth};
     parsed_clause  out    {reader.clause(true)};
     if (!reader.at_eof()) {
       throw parse_error("text after the term", reader.next().line, reader.next().column);

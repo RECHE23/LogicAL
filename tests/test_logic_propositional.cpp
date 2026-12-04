@@ -1,6 +1,8 @@
 // Propositional formulas in logical::logic: the reader and printer, evaluation, truth tables, model counts,
 // equivalence, negation normal form, simplification, CNF by distribution and Tseitin's encoding, checked against
 // truth tables, and a Tseitin CNF decided by the compiler.
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -151,8 +153,12 @@ TEST(logic_prop_parse_errors)
     EXPECT_EQ(e.line(), 2U);
     EXPECT_EQ(e.column(), 3U);
   }
-  EXPECT_THROWS((void)formula::parse(std::string(2000, '!') + "a"), parse_error);
-  EXPECT_THROWS((void)formula::parse(std::string(2000, '(') + "a"), parse_error);
+  // Nesting is bounded by memory alone.
+  EXPECT_EQ(formula::parse(std::string(200'000, '!') + "a").simplify().to_string(), std::string {"a"});
+  EXPECT_EQ(formula::parse(std::string(200'000, '(') + "a" + std::string(200'000, ')')).to_string(), std::string {"a"});
+  EXPECT_THROWS((void)formula::parse(std::string(3, '(') + "a" + std::string(2, ')')), parse_error);
+  EXPECT_THROWS((void)formula::parse("a)"), parse_error);
+  EXPECT_THROWS((void)formula::parse("(a))"), parse_error);
   EXPECT_EQ(formula::parse(std::string(900, '!') + "a").simplify().to_string(), std::string {"a"});
   EXPECT_THROWS((void)formula::variable("1x"), std::invalid_argument);
   EXPECT_THROWS((void)formula::variable(""), std::invalid_argument);
@@ -319,4 +325,63 @@ TEST(logic_prop_edges)
   EXPECT_THROWS((void)formula::variable("false"), std::invalid_argument);
   EXPECT_EQ(formula::parse("a\t&\r\nb").to_string(), std::string {"a & b"});
   EXPECT_THROWS((void)formula::parse("(a | b) & (c | d)").to_cnf(1), std::length_error);
+}
+
+namespace {
+  // The best of three times, in seconds, of reading `text` and building its negation normal form and Tseitin CNF.
+  double read_nnf_tseitin_seconds(const std::string& text)
+  {
+    double best {1e300};
+    for (int run {0}; run < 3; ++run) {
+      const auto                          start {std::chrono::steady_clock::now()};
+      const formula                       f     {formula::parse(text)};
+      const formula                       g     {f.nnf()};
+      const cnf                           c     {f.tseitin()};
+      const std::chrono::duration<double> spent {std::chrono::steady_clock::now() - start};
+      best = std::min(best, spent.count());
+      EXPECT(g.size() > 0 && !c.clauses.empty());
+    }
+    return best;
+  }
+
+  // `v0 & v1 & … ` of `n` terms over `vars` variables, the operators drawn in turn.
+  std::string long_formula(std::size_t n,
+                           std::size_t vars)
+  {
+    constexpr std::string_view ops[] {" & ", " | ", " ^ ", " -> ", " <-> "};
+    std::string                out   {"v0"};
+    for (std::size_t k {1}; k < n; ++k) {
+      out += ops[k % 5];
+      out += "v" + std::to_string(k % vars);
+    }
+    return out;
+  }
+} // namespace
+
+TEST(logic_prop_reading_scales_linearly)
+{
+  // 2^13 and 2^16 terms over one variable and over many; reading, the negation normal form and Tseitin's encoding
+  // together must not grow quadratically: an 8-fold size may cost far less than 64-fold time.
+  for (const std::size_t vars : {std::size_t {1}, std::size_t {4096}}) {
+    const double small {read_nnf_tseitin_seconds(long_formula(std::size_t {1} << 13U, vars))};
+    const double large {read_nnf_tseitin_seconds(long_formula(std::size_t {1} << 16U, vars))};
+    EXPECT(large < (24 * small) + 0.05);
+  }
+  // A 200 000-term conjunction, the case that was quadratic.
+  std::string big {"a"};
+  for (int k {1}; k < 200'000; ++k) {
+    big += " & a";
+  }
+  const formula f {formula::parse(big)};
+  EXPECT_EQ(f.size(), 200'000U);
+  EXPECT_EQ(f.tseitin().clauses.size(), 1U); // a & a & … simplifies to a
+  const formula distinct {formula::parse(long_formula(200'000, 200'000))};
+  EXPECT_EQ(distinct.variable_count(), 200'000U);
+  EXPECT_EQ(distinct.tseitin().variable_count, 200'000U + 199'999U);
+  // Building operand by operand, in place.
+  formula g {formula::variable("x0")};
+  for (int k {1}; k < 20'000; ++k) {
+    g = std::move(g) & formula::variable("x" + std::to_string(k % 64));
+  }
+  EXPECT_EQ(g.variable_count(), 64U);
 }

@@ -188,6 +188,10 @@ namespace logical::logic {
     return count;
   }
 
+  namespace detail {
+    class formula_reader;
+  } // namespace detail
+
   /*!
    * \brief A propositional formula: a hash-consed DAG of nodes over a list of named variables.
    *
@@ -296,7 +300,8 @@ namespace logical::logic {
      * \brief Reads a formula. Connectives, loosest first: `<->` (also `<=>`, left-associative), `->` (also `=>`,
      *        right-associative), `|` (also `||`, `\/`), `^` (exclusive or), `&` (also `&&`, `/\`), and the prefix
      *        `!` (also `~`); constants `true`, `false`, `1`, `0`; variables are identifiers; parentheses group.
-     * \throws parse_error On a syntax error, or nesting deeper than 1000.
+     *        Reading is linear in the text, its nesting bounded by memory alone.
+     * \throws parse_error On a syntax error.
      */
     [[nodiscard]] static constexpr formula parse(std::string_view text);
 
@@ -307,38 +312,38 @@ namespace logical::logic {
     }
 
     //! \brief a ∧ b.
-    [[nodiscard]] friend constexpr formula operator&(const formula& a,
+    [[nodiscard]] friend constexpr formula operator&(formula        a,
                                                      const formula& b)
     {
-      return combine(prop_op::conjunction, a, b);
+      return combine(prop_op::conjunction, std::move(a), b);
     }
 
     //! \brief a ∨ b.
-    [[nodiscard]] friend constexpr formula operator|(const formula& a,
+    [[nodiscard]] friend constexpr formula operator|(formula        a,
                                                      const formula& b)
     {
-      return combine(prop_op::disjunction, a, b);
+      return combine(prop_op::disjunction, std::move(a), b);
     }
 
     //! \brief a ⊕ b.
-    [[nodiscard]] friend constexpr formula operator^(const formula& a,
+    [[nodiscard]] friend constexpr formula operator^(formula        a,
                                                      const formula& b)
     {
-      return combine(prop_op::exclusive_or, a, b);
+      return combine(prop_op::exclusive_or, std::move(a), b);
     }
 
     //! \brief a → b.
-    [[nodiscard]] friend constexpr formula implies(const formula& a,
+    [[nodiscard]] friend constexpr formula implies(formula        a,
                                                    const formula& b)
     {
-      return combine(prop_op::implication, a, b);
+      return combine(prop_op::implication, std::move(a), b);
     }
 
     //! \brief a ↔ b.
-    [[nodiscard]] friend constexpr formula iff(const formula& a,
+    [[nodiscard]] friend constexpr formula iff(formula        a,
                                                const formula& b)
     {
-      return combine(prop_op::equivalence, a, b);
+      return combine(prop_op::equivalence, std::move(a), b);
     }
 
     //! \brief The number of variables.
@@ -678,15 +683,19 @@ namespace logical::logic {
       return image[b.root_];
     }
 
+    //! \brief `op(a, b)`, built in `a`'s nodes: an operand passed as an rvalue (`std::move(f) & g`) is extended
+    //!        in place, so building a formula operand by operand costs the size of what is added.
     [[nodiscard]] static constexpr formula combine(prop_op        op,
-                                                   const formula& a,
+                                                   formula        a,
                                                    const formula& b)
     {
-      formula             f     {a};
-      const std::uint32_t right {f.import(b)};
-      f.root_ = f.make(op, a.root_, right);
-      return f;
+      const std::uint32_t left  {a.root_};
+      const std::uint32_t right {a.import(b)};
+      a.root_ = a.make(op, left, right);
+      return a;
     }
+
+    friend class detail::formula_reader;
 
     symbol_table               names_;
     std::vector<node>          nodes_;
@@ -696,7 +705,8 @@ namespace logical::logic {
 
   namespace detail {
 
-    //! \brief The recursive-descent reader behind `formula::parse`.
+    //! \brief The reader behind `formula::parse`: operator precedence with stacks of its own, every node made
+    //!        once in the formula being read.
     class formula_reader
     {
     public:
@@ -706,15 +716,60 @@ namespace logical::logic {
 
       constexpr formula read()
       {
-        formula f {equivalence(0)};
-        skip();
-        if (pos_ != text_.size()) {
-          fail("unexpected text after the formula");
+        bool operand {true}; // whether an operand is expected next
+        while (true) {
+          skip();
+          if (operand) {
+            if (accept("!") || accept("~")) {
+              operators_.push_back({.op = prop_op::negation, .strength = 6});
+            }
+            else if (accept("(")) {
+              operators_.push_back({.op = prop_op::constant_false, .strength = 0}); // a parenthesis
+            }
+            else {
+              operands_.push_back(word());
+              operand = false;
+            }
+            continue;
+          }
+          const binary b {binary_operator()};
+          if (b.strength != 0) {
+            // Reduce what binds tighter, and what binds as tightly and groups to the left.
+            while (!operators_.empty() && operators_.back().strength != 0
+                   && (operators_.back().strength > b.strength
+                       || (operators_.back().strength == b.strength && b.op != prop_op::implication))) {
+              reduce();
+            }
+            operators_.push_back(b);
+            operand = true;
+            continue;
+          }
+          if (accept(")")) {
+            close();
+            continue;
+          }
+          if (pos_ != text_.size()) {
+            fail("unexpected text after the formula");
+          }
+          while (!operators_.empty()) {
+            if (operators_.back().strength == 0) {
+              fail("expected ')'");
+            }
+            reduce();
+          }
+          f_.root_ = operands_.back();
+          return std::move(f_);
         }
-        return f;
       }
 
     private:
+
+      //! \brief An operator on the stack; strength 0 marks an open parenthesis.
+      struct binary
+      {
+        prop_op op       {prop_op::constant_false};
+        int     strength {0};
+      };
 
       constexpr void skip()
       {
@@ -728,10 +783,9 @@ namespace logical::logic {
         }
       }
 
-      //! \brief Consumes `token` (after layout) if it comes next.
+      //! \brief Consumes `token` if it comes next.
       constexpr bool accept(std::string_view token)
       {
-        skip();
         if (text_.substr(pos_, token.size()) == token) {
           pos_ += token.size();
           return true;
@@ -744,95 +798,80 @@ namespace logical::logic {
         throw parse_error(message, line_, pos_ - line_start_ + 1);
       }
 
-      constexpr void enter(std::size_t depth) const
+      //! \brief The binary connective that comes next, consumed, or one of strength 0 when none does.
+      constexpr binary binary_operator()
       {
-        if (depth > 1000) {
-          fail("nesting too deep");
+        if (accept("<->") || accept("<=>")) {
+          return {.op = prop_op::equivalence, .strength = 1};
         }
-      }
-
-      constexpr formula equivalence(std::size_t depth)
-      {
-        formula f {implication(depth)};
-        while (accept("<->") || accept("<=>")) {
-          f = iff(f, implication(depth));
-        }
-        return f;
-      }
-
-      constexpr formula implication(std::size_t depth)
-      {
-        enter(depth);
-        formula f {disjunction(depth)};
         if (accept("->") || accept("=>")) {
-          return implies(f, implication(depth + 1));
+          return {.op = prop_op::implication, .strength = 2};
         }
-        return f;
+        if (accept("||") || accept("|") || accept("\\/")) {
+          return {.op = prop_op::disjunction, .strength = 3};
+        }
+        if (accept("^")) {
+          return {.op = prop_op::exclusive_or, .strength = 4};
+        }
+        if (accept("&&") || accept("&") || accept("/\\")) {
+          return {.op = prop_op::conjunction, .strength = 5};
+        }
+        return {};
       }
 
-      constexpr formula disjunction(std::size_t depth)
+      //! \brief A constant or a variable, made a node.
+      constexpr std::uint32_t word()
       {
-        formula f {exclusive(depth)};
-        while (accept("||") || accept("|") || accept("\\/")) {
-          f = f | exclusive(depth);
-        }
-        return f;
-      }
-
-      constexpr formula exclusive(std::size_t depth)
-      {
-        formula f {conjunction(depth)};
-        while (accept("^")) {
-          f = f ^ conjunction(depth);
-        }
-        return f;
-      }
-
-      constexpr formula conjunction(std::size_t depth)
-      {
-        formula f {unary(depth)};
-        while (accept("&&") || accept("&") || accept("/\\")) {
-          f = f & unary(depth);
-        }
-        return f;
-      }
-
-      constexpr formula unary(std::size_t depth)
-      {
-        enter(depth);
-        if (accept("!") || accept("~")) {
-          return !unary(depth + 1);
-        }
-        if (accept("(")) {
-          formula f {equivalence(depth + 1)};
-          if (!accept(")")) {
-            fail("expected ')'");
-          }
-          return f;
-        }
-        skip();
         const std::size_t start {pos_};
         while (pos_ < text_.size() && is_alnum(text_[pos_])) {
           ++pos_;
         }
-        const std::string_view word {text_.substr(start, pos_ - start)};
-        if (word == "true" || word == "1") {
-          return formula::constant(true);
+        const std::string_view w {text_.substr(start, pos_ - start)};
+        if (w == "true" || w == "1" || w == "false" || w == "0") {
+          const bool value {w == "true" || w == "1"};
+          return f_.make(value ? prop_op::constant_true : prop_op::constant_false, 0, 0);
         }
-        if (word == "false" || word == "0") {
-          return formula::constant(false);
-        }
-        if (word.empty() || is_digit(word.front())) {
+        if (w.empty() || is_digit(w.front())) {
           pos_ = start;
-          fail(word.empty() ? "expected a formula" : "invalid variable name");
+          fail(w.empty() ? "expected a formula" : "invalid variable name");
         }
-        return formula::variable(word);
+        return f_.make(prop_op::variable, f_.names_.intern(w), 0);
       }
 
-      std::string_view text_;
-      std::size_t      pos_        {0};
-      std::size_t      line_       {1};
-      std::size_t      line_start_ {0};
+      //! \brief Applies the operator on top of the stack to its operands.
+      constexpr void reduce()
+      {
+        const binary b            {operators_.back()};
+        operators_.pop_back();
+        const std::uint32_t right {operands_.back()};
+        operands_.pop_back();
+        if (b.op == prop_op::negation) {
+          operands_.push_back(f_.make(prop_op::negation, right, 0));
+          return;
+        }
+        operands_.back() = f_.make(b.op, operands_.back(), right);
+      }
+
+      //! \brief A closing parenthesis: reduces down to its opening one, which must be there.
+      constexpr void close()
+      {
+        while (!operators_.empty() && operators_.back().strength != 0) {
+          reduce();
+        }
+        if (operators_.empty()) {
+          --pos_;
+          fail("unexpected text after the formula");
+        }
+        operators_.pop_back();
+      }
+
+      std::string_view           text_;
+      std::size_t                pos_        {0};
+      std::size_t                line_       {1};
+      std::size_t                line_start_ {0};
+      formula                    f_;
+      std::vector<binary>        operators_;
+      std::vector<std::uint32_t> operands_;
     };
   } // namespace detail
 

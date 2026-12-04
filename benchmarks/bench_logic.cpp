@@ -155,6 +155,39 @@ int main(int    argc,
   }
 
   {
+    // The closure of a random graph of 1000 vertices and 3000 edges, read, computed and listed sorted, as the
+    // Python binding's `Datalog(text).facts("path", 2)` does.
+    logical::splitmix64                              random {4};
+    std::vector<std::pair<std::size_t, std::size_t>> edges;
+    for (std::size_t k {0}; k < 3000; ++k) {
+      edges.emplace_back(random.below(1000), random.below(1000));
+    }
+    const std::string text  {graph_program(edges)};
+    const std::size_t facts {logic::datalog {text}.facts("p", 2).size()};
+    const auto        raw   {bench::collect([&] { return logic::datalog {text}.facts("p", 2).size(); }, samples, 1)};
+    cases.push_back(bench::emit_case("datalog_closure_facts_1000", "s", raw,
+                                     fields {{"nodes", bench::json_integer(1000)},
+                                       {"edges", bench::json_integer(3000)},
+                                       {"closure", bench::json_integer(facts)}}));
+  }
+
+  {
+    // A 200 000-term formula read, put in negation normal form and encoded by Tseitin.
+    std::string text {"x0"};
+    for (std::size_t k {1}; k < 200'000; ++k) {
+      text += (k % 3 == 0 ? " | x" : " & x") + std::to_string(k % 1000);
+    }
+    const auto raw {bench::collect(
+                      [&] {
+                        const logic::formula f {logic::formula::parse(text)};
+                        return f.nnf().size() + f.tseitin().clauses.size();
+                      },
+                      samples, 1)};
+    cases.push_back(bench::emit_case("formula_read_nnf_tseitin_200000", "s", raw,
+                                     fields {{"terms", bench::json_integer(200'000)}}));
+  }
+
+  {
     logical::splitmix64  random  {42};
     const logic::formula f       {random_formula(random, 40, 5000)};
     const std::size_t    clauses {f.tseitin().clauses.size()};

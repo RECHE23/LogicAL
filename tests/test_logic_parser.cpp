@@ -1,5 +1,6 @@
 // The Prolog reader of logical::logic: tokens, operators and their priorities, lists, quoted atoms, comments,
 // queries, and syntax errors with their line and column.
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -172,4 +173,111 @@ TEST(logic_parser_token_edges)
   EXPECT_EQ(error_at("f(a]."), std::string {"1:4"});                   // expected ')'
   EXPECT_EQ(error_at("a '+' b."), std::string {"1:3"});                // a quoted atom is no infix operator
   EXPECT_EQ(error_at("a."), std::string {"none"});
+}
+
+namespace {
+  // `open` repeated `n` times, then `middle`, then `close` repeated `n` times.
+  std::string nested(std::string_view open,
+                     std::string_view middle,
+                     std::string_view close,
+                     std::size_t      n)
+  {
+    std::string out;
+    out.reserve((n * (open.size() + close.size())) + middle.size());
+    for (std::size_t k {0}; k < n; ++k) {
+      out += open;
+    }
+    out += middle;
+    for (std::size_t k {0}; k < n; ++k) {
+      out += close;
+    }
+    return out;
+  }
+
+  // The depth of the chain of first arguments from `t` down to a term that is not a compound.
+  std::size_t first_argument_depth(const term_store&       s,
+                                   logical::logic::term_id t)
+  {
+    std::size_t depth {0};
+    while (s.is_compound(t)) {
+      t = s.arg(t, 0);
+      ++depth;
+    }
+    return depth;
+  }
+} // namespace
+
+TEST(logic_parser_reads_a_million_levels)
+{
+  constexpr std::size_t million {1'000'000};
+  {
+    term_store s;
+    const auto c {parse_term(s, nested("s(", "a", ")", million))};
+    EXPECT_EQ(first_argument_depth(s, c.term), million);
+  }
+  {
+    term_store s;
+    const auto c {parse_term(s, nested("[", "a", "]", million))};
+    EXPECT_EQ(first_argument_depth(s, c.term), million); // each level a one-element list '.'([…], [])
+  }
+  {
+    term_store s;
+    const auto c {parse_term(s, nested("(", "X", ")", million))};
+    EXPECT(s.is_variable(c.term));
+  }
+  {
+    term_store s;
+    const auto c {parse_term(s, nested("{", "a", "}", million))};
+    EXPECT_EQ(first_argument_depth(s, c.term), million);
+  }
+  {
+    term_store s;
+    const auto c {parse_term(s, nested("- ", "a", "", million))};
+    EXPECT_EQ(first_argument_depth(s, c.term), million);
+    const auto d {parse_term(s, nested("\\+ ", "a", "", million))};
+    EXPECT_EQ(first_argument_depth(s, d.term), million);
+  }
+  {
+    // A right-associated conjunction of a million goals, and a left-associated sum.
+    std::string conjunction {"g"};
+    std::string sum         {"1"};
+    for (std::size_t k {1}; k < million; ++k) {
+      conjunction += ", g";
+      sum         += " + 1";
+    }
+    term_store  s;
+    const auto  c     {parse_term(s, conjunction)};
+    std::size_t goals {1};
+    for (logical::logic::term_id t {c.term}; s.is_compound(t); t = s.arg(t, 1)) {
+      ++goals;
+    }
+    EXPECT_EQ(goals, million);
+    const auto d {parse_term(s, sum)};
+    EXPECT_EQ(first_argument_depth(s, d.term), million - 1);
+  }
+  {
+    // A clause holding a term 100 000 deep, run by the engine.
+    logical::logic::program p {"deep(X) :- X = " + nested("s(", "z", ")", 100'000) + "."};
+    const auto              r {p.solve("deep(X), X = s(Y)")};
+    EXPECT_EQ(r.answers.size(), 1U);
+  }
+}
+
+TEST(logic_parser_max_depth)
+{
+  term_store                          s;
+  const logical::logic::parse_options limited {.max_depth = 3};
+  EXPECT_EQ(s.to_string(parse_term(s, "f(g(h(a)))", limited).term), std::string {"f(g(h(a)))"});
+  EXPECT_THROWS((void)parse_term(s, "f(g(h(i(a))))", limited), parse_error);
+  EXPECT_THROWS((void)parse_term(s, "[[[[a]]]]", limited), parse_error);
+  EXPECT_THROWS((void)parse_program(s, "p :- a, b, c, d, e.", limited), parse_error);
+  EXPECT_EQ(parse_program(s, "p :- a, b.", limited).size(), 1U);
+  try {
+    (void)parse_term(s, "((((a))))", limited);
+  } catch (const parse_error& e) {
+    EXPECT_EQ(e.column(), 4U);
+    EXPECT_EQ(std::string {e.what()}, std::string {"line 1, column 4: nesting deeper than the limit"});
+  }
+  // Unlimited by default.
+  EXPECT_EQ(first_argument_depth(s, parse_term(s, nested("f(", "a", ")", 5000)).term), 5000U);
 }

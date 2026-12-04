@@ -74,6 +74,8 @@ jobs:
         run: make -C LogicAL headers-alone HEADERS_ALONE_CXX="clang++-21 g++-14"
       - name: The suite
         run: make -C LogicAL test CXX=clang++-21
+      - name: The suite on a 1 MiB stack (a Windows thread's)
+        run: make -C LogicAL test-small-stack CXX=clang++-21
       - name: Coverage at 100 % on every dimension
         run: make -C LogicAL coverage-gate COV_CXX=clang++-21 PROFDATA=llvm-profdata-21 LLVM_COV=llvm-cov-21
 

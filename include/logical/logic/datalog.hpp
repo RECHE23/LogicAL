@@ -6,9 +6,10 @@
  *
  *        Its one key idea: relations only grow while a stratum is evaluated, so a relation's tuples in insertion
  *        order *are* its history. Round r of the semi-naive iteration sees the tuples below one index as "old" and
- *        those between that index and the next as "new" (the delta), without copying anything; per-column hash
- *        indices list the tuples newest first, so a lookup restricted to the delta stops as soon as it reaches an
- *        old tuple.
+ *        those between that index and the next as "new" (the delta), without copying anything. Each literal's bound
+ *        columns are known when its rule is planned, so a relation keeps one hash index per set of columns a join
+ *        looks it up by, listing the tuples newest first: a lookup restricted to the delta stops as soon as it
+ *        reaches an old tuple. Evaluation can be run a bounded number of rounds at a time and resumed.
  *
  *        Syntax is Prolog's (see `parser.hpp`): `edge(a, b).`, `path(X, Y) :- edge(X, Z), path(Z, Y).`,
  *        `?- path(a, X).`. A body is a conjunction of positive literals, negated ones (`\+ p(X)` or `not(p(X))`)
@@ -27,6 +28,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -79,7 +81,7 @@ namespace logical::logic {
         }
       }
       store_.truncate(start); // the compiled clauses keep constant and relation ids, not terms
-      evaluated_ = false;
+      invalidate();
     }
 
     /*!
@@ -89,15 +91,48 @@ namespace logical::logic {
      */
     constexpr void evaluate()
     {
+      // Unbounded rounds always reach the fixpoint, so the answer is always true.
+      static_cast<void>(evaluate(std::numeric_limits<std::size_t>::max()));
+    }
+
+    /*!
+     * \brief Advances the computation of the perfect model by at most `max_rounds` rounds of semi-naive iteration
+     *        (one round runs every rule of a recursive component once), resuming where the previous call stopped.
+     * \param max_rounds The rounds allowed in this call; 0 only reports.
+     * \return Whether the model is complete. While it is not, queries finish it first.
+     * \throws std::invalid_argument As `evaluate()`.
+     */
+    constexpr bool evaluate(std::size_t max_rounds)
+    {
       if (evaluated_) {
-        return;
+        return true;
       }
-      const std::vector<std::vector<std::uint32_t>> order {stratify()};
-      model_ = base_;
-      for (const std::vector<std::uint32_t>& component : order) {
-        evaluate_component(component);
+      if (!progress_.started) {
+        progress_         = {};
+        progress_.order   = stratify();
+        progress_.started = true;
+        model_            = base_;
+      }
+      std::size_t rounds {0};
+      while (progress_.component < progress_.order.size()) {
+        if (rounds == max_rounds) {
+          return false;
+        }
+        if (evaluate_round()) {
+          ++progress_.component;
+          progress_.round = 0;
+        }
+        ++rounds;
       }
       evaluated_ = true;
+      progress_  = {};
+      return true;
+    }
+
+    //! \brief Whether the model is up to date with the clauses.
+    [[nodiscard]] constexpr bool evaluated() const noexcept
+    {
+      return evaluated_;
     }
 
     /*!
@@ -145,15 +180,13 @@ namespace logical::logic {
                                        std::size_t      arity)
     {
       evaluate();
-      const std::uint32_t                     r {find_relation(name, arity)};
-      std::vector<std::vector<std::uint32_t>> rows;
-      if (r != no_id) {
-        const relation& rel {model_[r]};
-        for (std::size_t t {0}; t < rel.count; ++t) {
-          rows.emplace_back(rel.row(t).begin(), rel.row(t).end());
-        }
+      const std::uint32_t r {find_relation(name, arity)};
+      if (r == no_id) {
+        return {};
       }
-      return render(std::move(rows));
+      const relation& rel {model_[r]};
+      // A relation holds no duplicate; a zero-arity one holds at most the empty tuple.
+      return render(rel.data, arity, rel.count);
     }
 
     /*!
@@ -215,10 +248,11 @@ namespace logical::logic {
     };
     struct literal
     {
-      literal_kind          kind     {literal_kind::positive};
-      std::uint32_t         relation {no_id};
-      compare_op            op       {compare_op::unify};
-      std::vector<argument> args;
+      literal_kind               kind     {literal_kind::positive};
+      std::uint32_t              relation {no_id};
+      compare_op                 op       {compare_op::unify};
+      std::vector<argument>      args;
+      std::vector<std::uint32_t> key; //!< A positive literal's columns bound when it is reached, in order.
     };
     struct rule
     {
@@ -237,31 +271,149 @@ namespace logical::logic {
       std::string  name;
     };
 
-    //! \brief A set of tuples in insertion order, with a hash set, and per column the tuples holding each value
-    //!        chained newest first (constant ids are dense, so a column's chain heads are indexed by the value).
-    struct relation
+    //! \brief Mixes a sequence of 32-bit values into a 64-bit hash (never 0, which marks an empty slot).
+    [[nodiscard]] static constexpr std::uint64_t mix(std::uint64_t h,
+                                                     std::uint32_t v) noexcept
     {
-      std::size_t                             arity {0};
-      std::size_t                             count {0};
-      std::vector<std::uint32_t>              data;
-      std::vector<std::uint32_t>              slots; //!< Tuple index + 1, or 0 for an empty slot.
-      std::vector<std::vector<std::uint32_t>> heads; //!< Per column, per value: the newest tuple + 1, or 0.
-      std::vector<std::vector<std::uint32_t>> next;  //!< Per column, per tuple: the next older tuple + 1, or 0.
+      h  = (h ^ v) * 0x9E3779B97F4A7C15ULL;
+      h ^= h >> 32U;
+      return h;
+    }
 
-      [[nodiscard]] constexpr std::span<const std::uint32_t> row(std::size_t t) const
+    //! \brief The tuples of a relation that agree on some columns, newest first, found by hashing those columns.
+    struct column_index
+    {
+      std::vector<std::uint32_t> columns;    //!< The columns hashed, in order.
+      std::vector<std::uint64_t> keys;       //!< Per slot: the hash of the columns' values, or 0 for an empty slot.
+      std::vector<std::uint32_t> heads;      //!< Per slot: the newest tuple + 1 with that hash.
+      std::vector<std::uint32_t> next;       //!< Per tuple: the next older tuple + 1 with the same hash, or 0.
+      std::size_t                used {0};   //!< The slots in use.
+
+      //! \brief The newest tuple + 1 whose columns hash to `key`, or 0.
+      [[nodiscard]] constexpr std::uint32_t newest(std::uint64_t key) const
       {
-        return std::span<const std::uint32_t> {data}.subspan(t * arity, arity);
+        if (keys.empty()) {
+          return 0;
+        }
+        const std::size_t mask {keys.size() - 1};
+        std::size_t       s    {static_cast<std::size_t>(key) & mask};
+        while (keys[s] != 0 && keys[s] != key) {
+          s = (s + 1) & mask;
+        }
+        return keys[s] == key ? heads[s] : 0;
       }
 
-      [[nodiscard]] static constexpr std::uint64_t hash(std::span<const std::uint32_t> values) noexcept
+      //! \brief Files tuple `t` (0-based) under `key`, the newest of its chain.
+      constexpr void link(std::uint64_t key,
+                          std::size_t   t)
       {
+        if (2 * (used + 1) > keys.size()) {
+          grow();
+        }
+        const std::size_t mask {keys.size() - 1};
+        std::size_t       s    {static_cast<std::size_t>(key) & mask};
+        while (keys[s] != 0 && keys[s] != key) {
+          s = (s + 1) & mask;
+        }
+        if (keys[s] == 0) {
+          keys[s] = key;
+          ++used;
+        }
+        next.push_back(heads[s]);
+        heads[s] = static_cast<std::uint32_t>(t + 1);
+      }
+
+      constexpr void grow()
+      {
+        const std::vector<std::uint64_t> old_keys  {std::move(keys)};
+        const std::vector<std::uint32_t> old_heads {std::move(heads)};
+        keys.assign(std::max<std::size_t>(16, 2 * old_keys.size()), 0);
+        heads.assign(keys.size(), 0);
+        const std::size_t mask {keys.size() - 1};
+        for (std::size_t k {0}; k < old_keys.size(); ++k) {
+          if (old_keys[k] != 0) {
+            std::size_t s {static_cast<std::size_t>(old_keys[k]) & mask};
+            while (keys[s] != 0) {
+              s = (s + 1) & mask;
+            }
+            keys[s]  = old_keys[k];
+            heads[s] = old_heads[k];
+          }
+        }
+      }
+    };
+
+    //! \brief A set of tuples in insertion order, with a hash set and the indexes its joins use.
+    //!
+    //!        For one or two columns a slot is the tuple itself, packed in 64 bits (a lookup never reads the tuples;
+    //!        no constant id is `no_id`, so all ones marks an empty slot); for more, a hash beside the tuple's index,
+    //!        confirmed against the tuple.
+    struct relation
+    {
+      struct slot
+      {
+        std::uint64_t key   {0};
+        std::uint32_t tuple {0}; //!< Tuple index + 1, or 0 for an empty slot.
+      };
+
+      std::size_t                arity {0};
+      std::size_t                count {0};
+      std::vector<std::uint32_t> data;
+      std::vector<slot>          slots;   //!< The set, for more than two columns.
+      std::vector<std::uint64_t> packed;  //!< The set, for one or two columns.
+      std::vector<column_index>  indexes;
+
+      //! \brief The key of `values`: exact for one or two columns, a hash otherwise.
+      [[nodiscard]] constexpr std::uint64_t key(std::span<const std::uint32_t> values) const noexcept
+      {
+        if (arity == 1) {
+          return values[0];
+        }
+        if (arity == 2) {
+          return (std::uint64_t {values[0]} << 32U) | values[1];
+        }
         std::uint64_t h {0xCBF29CE484222325ULL};
         for (const std::uint32_t v : values) {
-          h ^= v;
-          h *= 0x100000001B3ULL;
-          h ^= h >> 29U;
+          h = mix(h, v);
         }
         return h;
+      }
+
+      [[nodiscard]] constexpr bool same(std::size_t                    t,
+                                        std::span<const std::uint32_t> values) const
+      {
+        const std::size_t base {t * arity};
+        for (std::size_t c {0}; c < arity; ++c) {
+          if (data[base + c] != values[c]) {
+            return false;
+          }
+        }
+        return true;
+      }
+
+      static constexpr std::uint64_t empty_key {~std::uint64_t {0}};
+
+      //! \brief The packed slot holding `k`, or the empty one where it would go.
+      [[nodiscard]] constexpr std::size_t find_packed(std::uint64_t k) const
+      {
+        const std::size_t mask {packed.size() - 1};
+        std::size_t       s    {static_cast<std::size_t>(mix(k, 0x5BD1E995U)) & mask};
+        while (packed[s] != empty_key && packed[s] != k) {
+          s = (s + 1) & mask;
+        }
+        return s;
+      }
+
+      //! \brief The slot holding `values` (whose key is `k`), or the empty slot where they would go.
+      [[nodiscard]] constexpr std::size_t probe(std::span<const std::uint32_t> values,
+                                                std::uint64_t                  k) const
+      {
+        const std::size_t mask {slots.size() - 1};
+        std::size_t       s    {static_cast<std::size_t>(mix(k, 0x5BD1E995U)) & mask};
+        while (slots[s].tuple != 0 && !same(slots[s].tuple - 1, values)) {
+          s = (s + 1) & mask;
+        }
+        return s;
       }
 
       [[nodiscard]] constexpr bool contains(std::span<const std::uint32_t> values) const
@@ -269,62 +421,93 @@ namespace logical::logic {
         if (arity == 0 || count == 0) {
           return count != 0;
         }
-        const std::size_t mask {slots.size() - 1};
-        std::size_t       s    {static_cast<std::size_t>(hash(values)) & mask};
-        while (slots[s] != 0) {
-          const auto stored {row(slots[s] - 1)};
-          if (std::equal(stored.begin(), stored.end(), values.begin())) {
-            return true;
-          }
-          s = (s + 1) & mask;
+        if (arity <= 2) {
+          return packed[find_packed(key(values))] != empty_key;
         }
-        return false;
+        return slots[probe(values, key(values))].tuple != 0;
       }
 
-      //! \brief The newest tuple + 1 whose column `c` holds `value`, or 0.
-      [[nodiscard]] constexpr std::uint32_t newest(std::size_t   c,
-                                                   std::uint32_t value) const
+      //! \brief The hash of the values of tuple `t`, or of a binding, at the columns of `ix`.
+      template <typename Value>
+      [[nodiscard]] static constexpr std::uint64_t key_of(const column_index& ix,
+                                                          Value               value)
       {
-        return value < heads[c].size() ? heads[c][value] : 0;
+        std::uint64_t h {0x84222325CBF29CE4ULL};
+        for (const std::uint32_t c : ix.columns) {
+          h = mix(h, value(c));
+        }
+        return h | 1U;
+      }
+
+      //! \brief The position of the index on `columns`, built from the tuples present when it is new.
+      constexpr std::size_t index_on(const std::vector<std::uint32_t>& columns)
+      {
+        for (std::size_t k {0}; k < indexes.size(); ++k) {
+          if (indexes[k].columns == columns) {
+            return k;
+          }
+        }
+        column_index ix;
+        ix.columns = columns;
+        for (std::size_t t {0}; t < count; ++t) {
+          ix.link(key_of(ix, [&](std::uint32_t c) { return data[(t * arity) + c]; }), t);
+        }
+        indexes.push_back(std::move(ix));
+        return indexes.size() - 1;
       }
 
       //! \brief Adds a tuple unless present; returns whether it was new.
       constexpr bool insert(std::span<const std::uint32_t> values)
       {
-        if (contains(values)) {
-          return false;
-        }
-        ++count;
         if (arity == 0) {
-          return true;
+          const bool added {count == 0};
+          count = 1;
+          return added;
+        }
+        const std::uint64_t k {key(values)};
+        if (arity <= 2) {
+          if (2 * (count + 1) > packed.size()) {
+            const std::vector<std::uint64_t> old {std::move(packed)};
+            packed.assign(std::max<std::size_t>(16, 2 * old.size()), empty_key);
+            for (const std::uint64_t o : old) {
+              if (o != empty_key) {
+                packed[find_packed(o)] = o;
+              }
+            }
+          }
+          const std::size_t s {find_packed(k)};
+          if (packed[s] != empty_key) {
+            return false;
+          }
+          packed[s] = k;
+        }
+        else {
+          if (2 * (count + 1) > slots.size()) {
+            const std::vector<slot> old {std::move(slots)};
+            slots.assign(std::max<std::size_t>(16, 2 * old.size()), slot {});
+            const std::size_t mask      {slots.size() - 1};
+            for (const slot& o : old) {
+              if (o.tuple != 0) {
+                std::size_t s {static_cast<std::size_t>(mix(o.key, 0x5BD1E995U)) & mask};
+                while (slots[s].tuple != 0) {
+                  s = (s + 1) & mask;
+                }
+                slots[s] = o;
+              }
+            }
+          }
+          const std::size_t s {probe(values, k)};
+          if (slots[s].tuple != 0) {
+            return false;
+          }
+          slots[s] = {.key = k, .tuple = static_cast<std::uint32_t>(count + 1)};
         }
         data.insert(data.end(), values.begin(), values.end());
-        if (2 * count > slots.size()) {
-          slots.assign(std::max<std::size_t>(16, std::bit_ceil(4 * count)), 0);
-          for (std::size_t t {0}; t + 1 < count; ++t) {
-            place(t);
-          }
+        for (column_index& ix : indexes) {
+          ix.link(key_of(ix, [&](std::uint32_t c) { return values[c]; }), count);
         }
-        place(count - 1);
-        for (std::size_t c {0}; c < arity; ++c) {
-          const std::uint32_t v {values[c]};
-          if (heads[c].size() <= v) {
-            heads[c].resize(static_cast<std::size_t>(v) + 1 + (heads[c].size() / 2), 0);
-          }
-          next[c].push_back(heads[c][v]);
-          heads[c][v] = static_cast<std::uint32_t>(count);
-        }
+        ++count;
         return true;
-      }
-
-      constexpr void place(std::size_t t)
-      {
-        const std::size_t mask {slots.size() - 1};
-        std::size_t       s    {static_cast<std::size_t>(hash(row(t))) & mask};
-        while (slots[s] != 0) {
-          s = (s + 1) & mask;
-        }
-        slots[s] = static_cast<std::uint32_t>(t + 1);
       }
     };
 
@@ -371,11 +554,9 @@ namespace logical::logic {
         return found;
       }
       relations_.emplace_back(std::string {name}, arity);
-      evaluated_ = false; // the model has no room for it yet
+      invalidate(); // the model has no room for it yet
       relation r;
       r.arity = arity;
-      r.heads.resize(arity);
-      r.next.resize(arity);
       base_.push_back(r);
       return static_cast<std::uint32_t>(relations_.size() - 1);
     }
@@ -533,6 +714,11 @@ namespace logical::logic {
                                       };
       for (literal& l : body) {
         if (l.kind == literal_kind::positive) {
+          for (std::size_t c {0}; c < l.args.size(); ++c) {
+            if (is_bound(l.args[c])) {
+              l.key.push_back(static_cast<std::uint32_t>(c));
+            }
+          }
           for (const argument& a : l.args) {
             if (a.variable) {
               bound[a.id] = true;
@@ -686,9 +872,10 @@ namespace logical::logic {
     //! \brief Where a join's results go.
     struct sink
     {
-      const literal*                           head {nullptr}; //!< The tuple built from each binding.
-      std::vector<std::vector<std::uint32_t>>* rows {nullptr}; //!< Collected here, or else added to the relation.
-      std::vector<std::uint32_t>               values;
+      const literal*              head     {nullptr}; //!< The tuple built from each binding.
+      std::vector<std::uint32_t>* rows     {nullptr}; //!< Appended here, flat, or else added to the head's relation.
+      std::vector<std::uint32_t>  values;
+      std::size_t                 produced {0};       //!< The rows appended.
     };
     struct range
     {
@@ -696,18 +883,34 @@ namespace logical::logic {
       std::size_t high {0};
     };
 
+    //! \brief Where an evaluation stands between two calls of `evaluate(max_rounds)`.
+    struct evaluation
+    {
+      bool                                    started   {false};
+      std::vector<std::vector<std::uint32_t>> order;            //!< The components, bodies before heads.
+      std::size_t                             component {0};    //!< The component being evaluated.
+      std::size_t                             round     {0};    //!< Its rounds done.
+      std::vector<std::size_t>                old_end;          //!< Per relation: the tuples before the delta.
+      std::vector<std::size_t>                new_end;          //!< Per relation: the tuples up to the delta's end.
+    };
+
+    constexpr void invalidate() noexcept
+    {
+      evaluated_ = false;
+      progress_  = {};
+    }
+
     //! \brief Whether the test `l` holds under `binding` (binding a variable for `=`).
     [[nodiscard]] constexpr bool test(const literal&              l,
-                                      std::vector<std::uint32_t>& binding) const
+                                      std::vector<std::uint32_t>& binding)
     {
       auto value = [&](const argument& a) { return a.variable ? binding[a.id] : a.id; };
       if (l.kind == literal_kind::negative) {
-        std::vector<std::uint32_t> values;
-        values.reserve(l.args.size());
+        scratch_.clear();
         for (const argument& a : l.args) {
-          values.push_back(value(a));
+          scratch_.push_back(value(a));
         }
-        return !model_[l.relation].contains(values);
+        return !model_[l.relation].contains(scratch_);
       }
       const std::uint32_t x {value(l.args[0])};
       const std::uint32_t y {value(l.args[1])};
@@ -750,10 +953,57 @@ namespace logical::logic {
       }
     }
 
+    //! \brief Builds the indexes the positive literals of `body` are looked up by, before a join runs: a join
+    //!        never creates one, which would move the indexes an outer level is walking.
+    constexpr void prepare(const std::vector<literal>& body)
+    {
+      for (const literal& l : body) {
+        if (l.kind == literal_kind::positive && !l.key.empty()) {
+          (void)model_[l.relation].index_on(l.key);
+        }
+      }
+    }
+
+    //! \brief Matches tuple `t` of `rel` against `l` under `binding` and, when it fits, joins the rest of the body.
+    constexpr void try_tuple(const std::vector<literal>& body,
+                             std::size_t                 level,
+                             std::vector<std::uint32_t>& binding,
+                             const std::vector<range>&   ranges,
+                             sink&                       out,
+                             std::size_t                 t)
+    {
+      const literal&    l    {body[level]};
+      const relation&   rel  {model_[l.relation]};
+      const std::size_t mark {trail_.size()};
+      const std::size_t base {t * rel.arity};
+      bool              ok   {true};
+      for (std::size_t c {0}; c < rel.arity && ok; ++c) {
+        const argument&     a {l.args[c]};
+        const std::uint32_t v {rel.data[base + c]};
+        if (!a.variable) {
+          ok = v == a.id;
+        }
+        else if (binding[a.id] == no_id) {
+          binding[a.id] = v;
+          trail_.push_back(a.id);
+        }
+        else {
+          ok = binding[a.id] == v;
+        }
+      }
+      if (ok) {
+        join(body, level + 1, binding, ranges, out);
+      }
+      while (trail_.size() > mark) {
+        binding[trail_.back()] = no_id;
+        trail_.pop_back();
+      }
+    }
+
     /*!
      * \brief Enumerates the bindings satisfying `body[level…]` given `binding`, each positive literal `k` read from
-     *        the tuples in `ranges[k]`; at each complete binding, the tuple of `out.head` is added to `out.rows`, or
-     *        without rows to the head's relation.
+     *        the tuples in `ranges[k]`; at each complete binding, the tuple of `out.head` is appended to `out.rows`,
+     *        or without rows added to the head's relation.
      */
     constexpr void join(const std::vector<literal>& body,
                         std::size_t                 level,
@@ -767,7 +1017,8 @@ namespace logical::logic {
           out.values.push_back(a.variable ? binding[a.id] : a.id);
         }
         if (out.rows != nullptr) {
-          out.rows->push_back(out.values);
+          out.rows->insert(out.rows->end(), out.values.begin(), out.values.end());
+          ++out.produced;
         }
         else {
           model_[out.head->relation].insert(out.values);
@@ -791,174 +1042,210 @@ namespace logical::logic {
         }
         return;
       }
-      const relation& rel {model_[l.relation]};
-      const range     rg  {ranges[level]};
+      relation&   rel {model_[l.relation]};
+      const range rg  {ranges[level]};
       if (rel.arity == 0) {
         if (rg.low < rg.high) {
           join(body, level + 1, binding, ranges, out);
         }
         return;
       }
-      std::size_t   key_column {rel.arity};
-      std::uint32_t key_value  {0};
-      for (std::size_t c {0}; c < rel.arity; ++c) {
-        const argument&     a {l.args[c]};
-        const std::uint32_t v {a.variable ? binding[a.id] : a.id};
-        if (v != no_id) {
-          key_column = c;
-          key_value  = v;
-          break;
-        }
-      }
-      std::vector<std::uint32_t> fresh;
-      auto                       try_tuple = [&](std::size_t t) {
-                                               const auto row {rel.row(t)};
-                                               fresh.clear();
-                                               bool ok        {true};
-                                               for (std::size_t c {0}; c < rel.arity && ok; ++c) {
-                                                 const argument& a {l.args[c]};
-                                                 if (!a.variable) {
-                                                   ok = row[c] == a.id;
-                                                 }
-                                                 else if (binding[a.id] == no_id) {
-                                                   binding[a.id] = row[c];
-                                                   fresh.push_back(a.id);
-                                                 }
-                                                 else {
-                                                   ok = binding[a.id] == row[c];
-                                                 }
-                                               }
-                                               if (ok) {
-                                                 join(body, level + 1, binding, ranges, out);
-                                               }
-                                               for (const std::uint32_t v : fresh) {
-                                                 binding[v] = no_id;
-                                               }
-                                             };
-      if (key_column == rel.arity) {
+      if (l.key.empty()) {
         for (std::size_t t {rg.low}; t < rg.high; ++t) {
-          try_tuple(t);
+          try_tuple(body, level, binding, ranges, out, t);
         }
         return;
       }
-      for (std::uint32_t t {rel.newest(key_column, key_value)}; t != 0; t = rel.next[key_column][t - 1]) {
+      const std::size_t   k   {rel.index_on(l.key)};
+      const std::uint64_t key {relation::key_of(rel.indexes[k], [&](std::uint32_t c) {
+                                                  const argument& a {l.args[c]};
+                                                  return a.variable ? binding[a.id] : a.id;
+                                                })};
+      for (std::uint32_t t {rel.indexes[k].newest(key)}; t != 0; t = rel.indexes[k].next[t - 1]) {
         if (t - 1 < rg.low) {
           break; // the chain runs newest first
         }
         if (t - 1 < rg.high) {
-          try_tuple(t - 1);
+          try_tuple(body, level, binding, ranges, out, t - 1);
         }
       }
     }
 
-    //! \brief Runs the rules of one component of the dependency graph to their fixpoint, semi-naively.
-    constexpr void evaluate_component(const std::vector<std::uint32_t>& component)
+    /*!
+     * \brief One round of the component `progress_` stands at: every rule once on the full relations in the first
+     *        round, then once per recursive literal on its delta.
+     * \return Whether the component has reached its fixpoint.
+     */
+    constexpr bool evaluate_round()
     {
-      std::vector<const rule*> rules;
+      const std::vector<std::uint32_t>& component {progress_.order[progress_.component]};
+      std::vector<const rule*>          rules;
       for (const rule& r : rules_) {
         if (contains(component, r.head.relation)) {
           rules.push_back(&r);
         }
       }
       if (rules.empty()) {
-        return;
+        return true;
       }
-      std::vector<std::size_t> old_end(model_.size(), 0);
-      std::vector<std::size_t> new_end(model_.size(), 0);
-      for (std::size_t r {0}; r < model_.size(); ++r) {
-        new_end[r] = model_[r].count;
-      }
-      bool first_round {true};
-      while (true) {
-        for (const std::uint32_t r : component) {
+      std::vector<std::size_t>& old_end {progress_.old_end};
+      std::vector<std::size_t>& new_end {progress_.new_end};
+      const bool                first   {progress_.round == 0};
+      if (first) {
+        old_end.assign(model_.size(), 0);
+        new_end.assign(model_.size(), 0);
+        for (std::size_t r {0}; r < model_.size(); ++r) {
           new_end[r] = model_[r].count;
         }
         for (const rule* r : rules) {
-          sink                       emit {.head = &r->head, .rows = nullptr, .values = {}};
-          std::vector<std::uint32_t> binding(r->variables, no_id);
-          std::vector<range>         ranges(r->body.size());
-          for (std::size_t k {0}; k < r->body.size(); ++k) {
-            const literal& l {r->body[k]};
-            ranges[k] = {.low = 0, .high = l.kind == literal_kind::positive ? new_end[l.relation] : 0};
-          }
-          if (first_round) {
-            join(r->body, 0, binding, ranges, emit);
+          prepare(r->body);
+        }
+      }
+      for (const std::uint32_t r : component) {
+        new_end[r] = model_[r].count;
+      }
+      for (const rule* r : rules) {
+        sink                       emit {.head = &r->head, .rows = nullptr, .values = {}, .produced = 0};
+        std::vector<std::uint32_t> binding(r->variables, no_id);
+        std::vector<range>         ranges(r->body.size());
+        for (std::size_t k {0}; k < r->body.size(); ++k) {
+          const literal& l {r->body[k]};
+          ranges[k] = {.low = 0, .high = l.kind == literal_kind::positive ? new_end[l.relation] : 0};
+        }
+        if (first) {
+          join(r->body, 0, binding, ranges, emit);
+          continue;
+        }
+        for (std::size_t d {0}; d < r->body.size(); ++d) {
+          const literal& l {r->body[d]};
+          if (l.kind != literal_kind::positive || !contains(component, l.relation)) {
             continue;
           }
-          for (std::size_t d {0}; d < r->body.size(); ++d) {
-            const literal& l {r->body[d]};
-            if (l.kind != literal_kind::positive || !contains(component, l.relation)) {
+          for (std::size_t k {0}; k < r->body.size(); ++k) {
+            const std::uint32_t rel       {r->body[k].relation};
+            const bool          recursive {r->body[k].kind == literal_kind::positive && contains(component, rel)};
+            if (!recursive) {
               continue;
             }
-            for (std::size_t k {0}; k < r->body.size(); ++k) {
-              const std::uint32_t rel       {r->body[k].relation};
-              const bool          recursive {r->body[k].kind == literal_kind::positive && contains(component, rel)};
-              if (!recursive) {
-                continue;
-              }
-              if (k < d) {
-                ranges[k] = {.low = 0, .high = old_end[rel]};
-              }
-              else if (k == d) {
-                ranges[k] = {.low = old_end[rel], .high = new_end[rel]};
-              }
-              else {
-                ranges[k] = {.low = 0, .high = new_end[rel]};
-              }
+            if (k < d) {
+              ranges[k] = {.low = 0, .high = old_end[rel]};
             }
-            if (ranges[d].low < ranges[d].high) {
-              join(r->body, 0, binding, ranges, emit);
+            else if (k == d) {
+              ranges[k] = {.low = old_end[rel], .high = new_end[rel]};
+            }
+            else {
+              ranges[k] = {.low = 0, .high = new_end[rel]};
             }
           }
+          if (ranges[d].low < ranges[d].high) {
+            join(r->body, 0, binding, ranges, emit);
+          }
         }
-        first_round = false;
-        bool grew {false};
-        for (const std::uint32_t r : component) {
-          old_end[r] = new_end[r];
-          grew       = grew || model_[r].count > new_end[r];
+      }
+      ++progress_.round;
+      bool grew {false};
+      for (const std::uint32_t r : component) {
+        old_end[r] = new_end[r];
+        grew       = grew || model_[r].count > new_end[r];
+      }
+      return !grew;
+    }
+
+    //! \brief Ranks the constants in the order answers are sorted by (integers by value, then atoms by name) and
+    //!        writes each once; both are kept until a constant is added.
+    constexpr void rank_constants()
+    {
+      if (rank_.size() == constants_.size()) {
+        return;
+      }
+      std::vector<std::uint32_t> order(constants_.size());
+      for (std::size_t c {0}; c < order.size(); ++c) {
+        order[c] = static_cast<std::uint32_t>(c);
+      }
+      std::ranges::sort(order, [this](std::uint32_t a, std::uint32_t b) {
+                          const constant& x {constants_[a]};
+                          const constant& y {constants_[b]};
+                          if (x.integer != y.integer) {
+                            return x.integer;
+                          }
+                          return x.integer ? x.value < y.value : x.name < y.name;
+                        });
+      rank_.assign(order.size(), 0);
+      for (std::size_t r {0}; r < order.size(); ++r) {
+        rank_[order[r]] = static_cast<std::uint32_t>(r);
+      }
+      by_rank_ = std::move(order);
+      text_.clear();
+      for (const constant& c : constants_) {
+        std::string text;
+        if (c.integer) {
+          detail::append_integer(text, c.value);
         }
-        if (!grew) {
-          return;
+        else {
+          detail::append_atom(text, c.name);
         }
+        text_.push_back(std::move(text));
       }
     }
 
-    //! \brief Whether constant `a` comes before constant `b`: integers by value, then atoms by name.
-    [[nodiscard]] constexpr bool before(std::uint32_t a,
-                                        std::uint32_t b) const
+    /*!
+     * \brief The `rows` tuples of `width` constants stored flat in `values`, sorted, written, and without repeats when
+     *        `distinct` is asked for.
+     */
+    constexpr std::vector<tuple> render(const std::vector<std::uint32_t>& values,
+                                        std::size_t                       width,
+                                        std::size_t                       rows)
     {
-      const constant& x {constants_[a]};
-      const constant& y {constants_[b]};
-      if (x.integer != y.integer) {
-        return x.integer;
+      if (width == 0) {
+        return std::vector<tuple>(std::min<std::size_t>(rows, 1));
       }
-      return x.integer ? x.value < y.value : x.name < y.name;
-    }
-
-    [[nodiscard]] constexpr std::vector<tuple> render(std::vector<std::vector<std::uint32_t>> rows) const
-    {
-      auto less = [this](const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b) {
-                    for (std::size_t k {0}; k < a.size(); ++k) {
-                      if (a[k] != b[k]) {
-                        return before(a[k], b[k]);
-                      }
-                    }
-                    return false;
-                  };
-      std::ranges::sort(rows, less);
-      rows.erase(std::ranges::unique(rows).begin(), rows.end());
-      std::vector<tuple> out;
-      for (const std::vector<std::uint32_t>& row : rows) {
-        tuple t;
-        for (const std::uint32_t c : row) {
-          std::string text;
-          if (constants_[c].integer) {
-            detail::append_integer(text, constants_[c].value);
+      rank_constants();
+      // Each row as its constants' ranks: sorting ranks sorts in the answers' order. One or two columns pack into a
+      // 64-bit key; wider rows sort a permutation.
+      std::vector<std::uint32_t> ranked(values.size());
+      for (std::size_t k {0}; k < values.size(); ++k) {
+        ranked[k] = rank_[values[k]];
+      }
+      std::vector<std::size_t> order(rows);
+      if (width <= 2) {
+        std::vector<std::uint64_t> keys(rows);
+        for (std::size_t r {0}; r < rows; ++r) {
+          keys[r] = width == 1 ? ranked[r] : (std::uint64_t {ranked[2 * r]} << 32U) | ranked[(2 * r) + 1];
+        }
+        std::ranges::sort(keys);
+        keys.erase(std::ranges::unique(keys).begin(), keys.end());
+        order.resize(keys.size());
+        ranked.resize(keys.size() * width);
+        for (std::size_t r {0}; r < keys.size(); ++r) {
+          order[r] = r;
+          if (width == 1) {
+            ranked[r] = static_cast<std::uint32_t>(keys[r]);
           }
           else {
-            detail::append_atom(text, constants_[c].name);
+            ranked[2 * r]       = static_cast<std::uint32_t>(keys[r] >> 32U);
+            ranked[(2 * r) + 1] = static_cast<std::uint32_t>(keys[r]);
           }
-          t.push_back(std::move(text));
+        }
+      }
+      else {
+        for (std::size_t r {0}; r < rows; ++r) {
+          order[r] = r;
+        }
+        const auto row = [&](std::size_t r) {
+                           return std::span<const std::uint32_t> {ranked}.subspan(r * width, width);
+                         };
+        std::ranges::sort(order, [&](std::size_t a, std::size_t b) { return std::ranges::lexicographical_compare(row(a), row(b)); });
+        order.erase(std::ranges::unique(order, [&](std::size_t a, std::size_t b) { return std::ranges::equal(row(a), row(b)); })
+                    .begin(),
+                    order.end());
+      }
+      std::vector<tuple> out;
+      out.reserve(order.size());
+      for (const std::size_t r : order) {
+        tuple t;
+        t.reserve(width);
+        for (std::size_t c {0}; c < width; ++c) {
+          t.push_back(text_[by_rank_[ranked[(r * width) + c]]]);
         }
         out.push_back(std::move(t));
       }
@@ -968,16 +1255,17 @@ namespace logical::logic {
     constexpr std::vector<tuple> run_query(const compiled_query& q)
     {
       evaluate();
-      std::vector<std::vector<std::uint32_t>> rows;
-      sink                                    emit {.head = &q.body.head, .rows = &rows, .values = {}};
-      std::vector<std::uint32_t>              binding(q.body.variables, no_id);
-      std::vector<range>                      ranges;
+      prepare(q.body.body);
+      std::vector<std::uint32_t> rows;
+      sink                       emit {.head = &q.body.head, .rows = &rows, .values = {}, .produced = 0};
+      std::vector<std::uint32_t> binding(q.body.variables, no_id);
+      std::vector<range>         ranges;
       ranges.reserve(q.body.body.size());
       for (const literal& l : q.body.body) {
-        ranges.push_back({0, l.kind == literal_kind::positive ? model_[l.relation].count : 0});
+        ranges.push_back({.low = 0, .high = l.kind == literal_kind::positive ? model_[l.relation].count : 0});
       }
       join(q.body.body, 0, binding, ranges, emit);
-      return render(std::move(rows));
+      return render(rows, q.body.head.args.size(), emit.produced);
     }
 
     term_store                                       store_;
@@ -989,6 +1277,12 @@ namespace logical::logic {
     std::vector<rule>                                rules_;
     std::vector<compiled_query>                      queries_;
     bool                                             evaluated_ {false};
+    evaluation                                       progress_;
+    std::vector<std::uint32_t>                       trail_;   //!< The variables a join bound, to unbind.
+    std::vector<std::uint32_t>                       scratch_; //!< A negated literal's values.
+    std::vector<std::uint32_t>                       rank_;    //!< Per constant: its rank in the answers' order.
+    std::vector<std::uint32_t>                       by_rank_; //!< Per rank: the constant.
+    std::vector<std::string>                         text_;    //!< Per constant: its text.
   };
 } // namespace logical::logic
 

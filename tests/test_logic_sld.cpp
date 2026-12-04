@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -366,4 +367,90 @@ TEST(logic_sld_arithmetic_edges)
   EXPECT(program {none}.solve("X = f(X), Y = f(Y), X \\= Y", sld_options {.occurs_check = false, .max_term_work = 100})
          .status
          == sld_status::error);
+}
+
+TEST(logic_sld_structured_answers)
+{
+  const program     p          {lists};
+  const sld_options with_terms {.structured = true};
+  const sld_result  r          {p.solve("append(X, Y, [a, 1]), Z = f(X, W, W)", with_terms)};
+  EXPECT_EQ(r.answers.size(), 3U);
+  for (const sld_answer& a : r.answers) {
+    EXPECT(a.structured.has_value());
+    EXPECT_EQ(a.structured->values.size(), a.bindings.size());
+    // The terms print as the text does.
+    for (std::size_t k {0}; k < a.bindings.size(); ++k) {
+      EXPECT_EQ(a.structured->store.to_string(a.structured->values[k]), a.bindings[k].value);
+    }
+  }
+  // The free variable W is one variable of the answer's store, shared by its two occurrences.
+  const auto&                    last {r.answers.back().structured};
+  const logical::logic::term_id  z    {last->values[2]};
+  EXPECT(last->store.is_compound(z));
+  EXPECT_EQ(last->store.arg(z, 1), last->store.arg(z, 2));
+  EXPECT(last->store.is_variable(last->store.arg(z, 1)));
+  EXPECT_EQ(last->store.name(last->store.arg(z, 1)), std::string_view {"_0"});
+  // A free variable shared by two answer values is one variable of the store.
+  const sld_result shared {p.solve("X = f(W), Y = g(W)", with_terms)};
+  const auto&      both   {shared.answers.front().structured};
+  EXPECT_EQ(both->values.size(), 3U); // X, W, Y
+  EXPECT_EQ(both->store.arg(both->values[0], 0), both->store.arg(both->values[2], 0));
+  // Two distinct free variables stay two variables.
+  const sld_result two {p.solve("X = f(A, B)", with_terms)};
+  const auto&      ab  {two.answers.front().structured};
+  EXPECT(ab->store.arg(ab->values[0], 0) != ab->store.arg(ab->values[0], 1));
+  EXPECT_EQ(last->store.to_string(last->values[0]), std::string {"[a,1]"});
+  // Without the option, no terms; answers compare by their text.
+  const sld_result plain {p.solve("append(X, Y, [a, 1]), Z = f(X, W, W)")};
+  EXPECT(!plain.answers.front().structured.has_value());
+  EXPECT(plain.answers == r.answers);
+  // A cyclic value, possible without the occurs check, closes on '...'.
+  const sld_result cyclic {p.solve("X = f(X, a)", sld_options {.occurs_check = false, .structured = true})};
+  const auto&      c      {cyclic.answers.front().structured};
+  EXPECT_EQ(c->store.to_string(c->values[0]), std::string {"f(...,a)"});
+  EXPECT_EQ(cyclic.answers.front().bindings[0].value, std::string {"f(...,a)"});
+  // Integers, atoms and lists.
+  const sld_result mixed {p.solve("X = [1, -2, 'A b' | T]", with_terms)};
+  const auto&      m     {mixed.answers.front().structured};
+  EXPECT_EQ(m->store.to_string(m->values[0]), std::string {"[1,-2,'A b'|_0]"});
+  EXPECT_EQ(m->store.to_string(m->values[1]), std::string {"_0"});
+}
+
+TEST(logic_sld_pausable_search)
+{
+  const program p                  {lists};
+  // nrev of 30 elements takes 496 inferences: in steps of 50, it pauses and resumes without redoing anything.
+  sld_engine                e      {p, "nrev([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30], R)"};
+  std::size_t               pauses {0};
+  std::optional<sld_answer> a;
+  while (!(a = e.next(50))) {
+    EXPECT(e.status() == sld_status::paused);
+    EXPECT_EQ(e.inferences(), 50 * (pauses + 1));
+    ++pauses;
+  }
+  EXPECT_EQ(pauses, 10U);
+  EXPECT(e.status() == sld_status::running);
+  const sld_result whole {p.solve("nrev([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30], R)")};
+  EXPECT(*a == whole.answers.front());
+  EXPECT_EQ(e.inferences(), whole.inferences);
+  EXPECT(!e.next(1000).has_value());
+  EXPECT(e.status() == sld_status::exhausted);
+  // Enumeration resumes between answers too, and the overall budget still ends the search.
+  sld_engine  splits {p, "append(X, Y, [a, b, c])"};
+  std::size_t found  {0};
+  for (int call {0}; call < 100 && splits.status() != sld_status::exhausted; ++call) {
+    found += splits.next(1).has_value() ? 1U : 0U;
+  }
+  EXPECT_EQ(found, 4U);
+  const program loop    {"loop :- loop."};
+  sld_engine    looping {loop, "loop", sld_options {.max_inferences = 120}};
+  EXPECT(!looping.next(100).has_value());
+  EXPECT(looping.status() == sld_status::paused);
+  EXPECT(!looping.next(100).has_value());
+  EXPECT(looping.status() == sld_status::inference_limit);
+  EXPECT_EQ(looping.inferences(), 120U);
+  EXPECT(!looping.next(100).has_value());
+  // A budget past the counter's range is no limit.
+  sld_engine huge {p, "append(X, [], [a])"};
+  EXPECT(huge.next(std::numeric_limits<std::size_t>::max()).has_value());
 }

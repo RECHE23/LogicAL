@@ -859,6 +859,9 @@ class SldCase:
     def line(self):
         return f"sld 300000 50 1 {self.program}{SEP}{self.goal}"
 
+    def stepped_line(self, step):
+        return f"sldx {step} 300000 50 1 {self.program}{SEP}{self.goal}"
+
     def shrinks(self):
         clauses = [c.strip() + "." for c in self.program.split(". ") if c.strip()]
         clauses = [c[:-1] if c.endswith("..") else c for c in clauses]
@@ -1042,10 +1045,17 @@ def main():
 
     for k in range(args.iterations):
         roll = rng.random()
-        if have_swipl and roll < 0.3:
+        if roll < 0.3:
             program, goal = gen_list_case(rng) if rng.random() < 0.6 else gen_datalog_like(rng)
-            sld_cases.append((k, SldCase(program, goal)))
+            case = SldCase(program, goal)
+            # The search paused every few inferences and resumed, its answers as terms, must say what it says at once.
+            step = rng.choice([1, 2, 7, 50])
+            if driver.ask(case.stepped_line(step)) != driver.ask(case.line()):
+                report(k, case, f"sldx {step} differs from sld; sldx said {driver.ask(case.stepped_line(step))!r}",
+                       lambda c: driver.ask(c.stepped_line(step)) != driver.ask(c.line()))
             counts["sld"] += 1
+            if have_swipl:
+                sld_cases.append((k, case))
             continue
         if roll < 0.5:
             case, key = gen_term_case(rng), "unify"
@@ -1056,6 +1066,11 @@ def main():
         counts[key] += 1
         got = driver.ask(case.line())
         why = case.check(got)
+        if why is None and key == "datalog":
+            # The model computed a few rounds at a time must be the same.
+            rounds = rng.choice([1, 2, 3])
+            stepped = driver.ask(case.line().replace("datalog ", f"datalog_rounds {rounds} ", 1))
+            why = None if stepped == got else f"datalog_rounds {rounds} said {stepped!r}"
         if why is not None:
             report(k, case, f"{why}, driver said {got!r}", lambda c: c.check(driver.ask(c.line())) is not None)
 

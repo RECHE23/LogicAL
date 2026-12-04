@@ -3,6 +3,8 @@
 - Naive reverse of lists of 30 to 400 elements by SLD resolution: fuzz/logic_driver.cpp's `sld` command against
   `swipl` running the same program and query (when `swipl` is on the path). Both are timed as whole processes (start-up
   and reading included), and SWI-Prolog also reports the CPU time of the query alone; the answers must agree.
+- The closure of a random graph of 1000 vertices and 3000 edges, read, computed and listed sorted (timed inside the
+  driver, as the binding's `Datalog(text).facts`), against a semi-naive closure written with Python sets.
 - The transitive closure of chains and random graphs: the driver's `datalog` command against networkx's
   `transitive_closure` (the pair count must be the reachable pairs') and, when present, SWI-Prolog with the closure
   predicate tabled.
@@ -76,6 +78,20 @@ def reachable_pairs(edges):
     return total
 
 
+def python_closure(edges):
+    """Semi-naive transitive closure in Python sets: the reference a Python program would write."""
+    successors = {}
+    for a, b in edges:
+        successors.setdefault(a, set()).add(b)
+    reach = set(edges)
+    delta = set(edges)
+    while delta:
+        new = {(a, c) for a, b in delta for c in successors.get(b, ())} - reach
+        reach |= new
+        delta = new
+    return reach
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--driver", required=True)
@@ -114,6 +130,19 @@ def main():
                 assert count == pairs, (count, pairs)
                 line += f"; swipl tabled {swi:.4f} s (query alone {cpu:.4f} s)"
             print(line)
+        # The closure of a random graph of 1000 vertices and 3000 edges, read, computed and listed sorted (timed
+        # inside the driver), against a semi-naive closure written with Python sets.
+        rng4 = random.Random(4)
+        edges = {(rng4.randrange(1000), rng4.randrange(1000)) for _ in range(3000)}
+        program = " ".join(f"e({a}, {b})." for a, b in edges) + " " + CLOSURE
+        best = None
+        for _ in range(args.repeats):
+            count, seconds = driver(args.driver, f"datalog_timed {program} @@ p 2").split()
+            best = float(seconds) if best is None or float(seconds) < best else best
+        theirs, reach = timed(lambda: python_closure(edges), args.repeats)
+        assert int(count) == len(reach), (count, len(reach))
+        print(f"{'closure random 1000 (sets)':28s} {best:12.4f} {theirs:14.4f}  Python sets ({theirs / best:.1f}x), "
+              f"{len(reach)} facts")
 
 
 if __name__ == "__main__":

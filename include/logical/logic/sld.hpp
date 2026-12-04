@@ -44,7 +44,8 @@ namespace logical::logic {
     exhausted,       //!< The search space is exhausted: every answer has been produced.
     solution_limit,  //!< Stopped after the number of answers asked for; others may exist.
     inference_limit, //!< The inference budget ran out: whether more answers exist is unknown.
-    error            //!< A run-time error ended the query (see the message), as an uncaught Prolog exception.
+    error,           //!< A run-time error ended the query (see the message), as an uncaught Prolog exception.
+    paused           //!< The work allowed to one call of `sld_engine::next` ran out; the next call resumes it.
   };
 
   //! \brief The limits and options of an SLD search.
@@ -56,6 +57,8 @@ namespace logical::logic {
     //! \brief The nodes one unification, comparison or evaluation may visit before the query stops with an error
     //!        (reached only by cyclic terms, built without the occurs check, or by huge ones).
     std::size_t max_term_work {std::size_t {1} << 26U};
+    //! \brief Whether each answer also carries its values as terms (`sld_answer::structured`), besides their text.
+    bool structured           {false};
   };
 
   //! \brief A query variable and its value in an answer.
@@ -72,7 +75,17 @@ namespace logical::logic {
   //!        occurrence in the query.
   struct sld_answer
   {
-    std::vector<sld_binding> bindings; //!< The values.
+    //! \brief An answer's values as terms of a small store of their own, free variables shared across the answer
+    //!        and named `_0`, `_1`, … as in the text; a cycle (possible without the occurs check) closes on the atom
+    //!        `...`.
+    struct terms
+    {
+      term_store           store;  //!< The values' cells, and nothing else.
+      std::vector<term_id> values; //!< Per binding, in the order of `bindings`, its value in `store`.
+    };
+
+    std::vector<sld_binding> bindings;   //!< The values, as text.
+    std::optional<terms>     structured; //!< The values as terms, when `sld_options::structured` asked for them.
 
     //! \brief The answer as `X = a, Y = [b]`, or `true` when the query has no named variable.
     [[nodiscard]] constexpr std::string to_string() const
@@ -92,8 +105,12 @@ namespace logical::logic {
       return out;
     }
 
-    [[nodiscard]] friend constexpr bool operator==(const sld_answer&,
-                                                   const sld_answer&) = default;
+    //! \brief Whether the two answers bind the same variables to the same values (their text, canonical, decides).
+    [[nodiscard]] friend constexpr bool operator==(const sld_answer& a,
+                                                   const sld_answer& b)
+    {
+      return a.bindings == b.bindings;
+    }
   };
 
   //! \brief The outcome of a query run to its end.
@@ -562,9 +579,27 @@ namespace logical::logic {
      */
     constexpr std::optional<sld_answer> next()
     {
+      return next(std::numeric_limits<std::size_t>::max());
+    }
+
+    /*!
+     * \brief The next answer, the search allowed at most `max_inferences` more inferences in this call: when they
+     *        run out first, nothing is returned and `status()` is `paused`, and the next call resumes the search
+     *        where it stopped (nothing is redone). The overall `sld_options::max_inferences` still applies.
+     * \param max_inferences The inferences this call may make.
+     * \return The answer, or nothing when the search has ended or paused (then `status()` tells which).
+     */
+    constexpr std::optional<sld_answer> next(std::size_t max_inferences)
+    {
+      if (status_ == sld_status::paused) {
+        status_ = sld_status::running;
+      }
       if (status_ != sld_status::running) {
         return std::nullopt;
       }
+      pause_at_ = max_inferences > std::numeric_limits<std::size_t>::max() - inferences_
+                    ? std::numeric_limits<std::size_t>::max()
+                    : inferences_ + max_inferences;
       if (answers_ >= options_.max_solutions) {
         status_ = sld_status::solution_limit;
         return std::nullopt;
@@ -587,7 +622,7 @@ namespace logical::logic {
       return answer();
     }
 
-    //! \brief `running` while answers may remain, then why the search ended.
+    //! \brief `running` while answers may remain, `paused` when a call's work ran out, then why the search ended.
     [[nodiscard]] constexpr sld_status status() const noexcept
     {
       return status_;
@@ -702,8 +737,8 @@ namespace logical::logic {
           return true;
         }
         const frame f {frames_[goals_]};
-        goals_ = f.next;
         if (f.cut_marker) {
+          goals_ = f.next;
           cut(f.barrier);
           continue;
         }
@@ -711,6 +746,11 @@ namespace logical::logic {
           status_ = sld_status::inference_limit;
           return false;
         }
+        if (inferences_ >= pause_at_) {
+          status_ = sld_status::paused; // the goal stays first, to be called when the search resumes
+          return false;
+        }
+        goals_ = f.next;
         ++inferences_;
         const outcome o {step(f)};
         if (o == outcome::error) {
@@ -1195,7 +1235,83 @@ namespace logical::logic {
         out.bindings.push_back(
           {name, detail::write_term(store_, id, &binds_, &naming)});
       }
+      if (options_.structured) {
+        out.structured.emplace();
+        std::vector<std::pair<term_id, term_id>> variables;
+        for (const auto& [name, id] : query_vars_) {
+          out.structured->values.push_back(copy_out(id, out.structured->store, variables));
+        }
+      }
       return out;
+    }
+
+    /*!
+     * \brief A copy of `t` as bound, into `into`: each free variable copied once (in `variables`, from the engine's
+     *        to the copy's), named `_0`, `_1`, … by first occurrence; a cycle closes on the atom `...`.
+     */
+    [[nodiscard]] constexpr term_id copy_out(term_id                                   t,
+                                             term_store&                               into,
+                                             std::vector<std::pair<term_id, term_id>>& variables) const
+    {
+      struct item
+      {
+        term_id t;
+        bool    expanded;
+      };
+      std::vector<item>    pending {{t, false}};
+      std::vector<term_id> results;
+      std::vector<bool>    open;
+      while (!pending.empty()) {
+        const item it {pending.back()};
+        pending.pop_back();
+        if (it.expanded) {
+          open[it.t] = false;
+          const std::size_t n     {store_.arity(it.t)};
+          const std::size_t first {results.size() - n};
+          const term_id     c     {into.compound(store_.name(it.t), std::span<const term_id> {results}.subspan(first))};
+          results.resize(first);
+          results.push_back(c);
+          continue;
+        }
+        const term_id x {binds_.deref(it.t)};
+        switch (store_.kind(x)) {
+          case term_kind::atom:
+            results.push_back(into.atom(store_.name(x)));
+            break;
+          case term_kind::integer:
+            results.push_back(into.integer(store_.value(x)));
+            break;
+          case term_kind::variable: {
+              term_id copy {no_id};
+              for (const auto& [from, to] : variables) {
+                copy = from == x ? to : copy;
+              }
+              if (copy == no_id) {
+                copy = into.variable("_" + detail::integer_string(static_cast<std::int64_t>(variables.size())));
+                variables.emplace_back(x, copy);
+              }
+              results.push_back(copy);
+            }
+            break;
+          default: { // compound
+              if (open.size() <= x) {
+                open.resize(static_cast<std::size_t>(x) + 1, false);
+              }
+              if (open[x]) {
+                results.push_back(into.atom("..."));
+                break;
+              }
+              open[x] = true;
+              pending.push_back({x, true});
+              const auto xs {store_.args(x)};
+              for (std::size_t k {xs.size()}; k > 0; --k) {
+                pending.push_back({xs[k - 1], false});
+              }
+              break;
+            }
+        }
+      }
+      return results.back();
     }
 
     const program*                               program_;
@@ -1209,6 +1325,7 @@ namespace logical::logic {
     term_id                                      fail_goal_  {no_id};
     std::uint32_t                                goals_      {no_id};
     sld_status                                   status_     {sld_status::running};
+    std::size_t                                  pause_at_   {std::numeric_limits<std::size_t>::max()}; //!< This call's limit.
     std::size_t                                  inferences_ {0};
     std::size_t                                  answers_    {0};
     bool                                         answered_   {false};

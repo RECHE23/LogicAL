@@ -226,3 +226,146 @@ TEST(logic_datalog_edges)
   datalog atoms {"v(3). w(zed). c(X) :- v(X), w(Y), X > Y."};
   EXPECT_THROWS(atoms.evaluate(), std::invalid_argument);
 }
+
+TEST(logic_datalog_resumable_evaluation)
+{
+  // A chain of 50 edges: its closure takes about 50 rounds, run a few at a time.
+  std::string text;
+  for (int k {0}; k < 50; ++k) {
+    text += "e(" + std::to_string(k) + ", " + std::to_string(k + 1) + ").\n";
+  }
+  text += "p(X, Y) :- e(X, Y). p(X, Y) :- p(X, Z), e(Z, Y). q(X) :- e(X, _), \\+ p(X, 50). r :- q(_).";
+  datalog     d     {text};
+  std::size_t calls {0};
+  EXPECT(!d.evaluate(0));
+  EXPECT(!d.evaluated());
+  while (!d.evaluate(5)) {
+    ++calls;
+  }
+  EXPECT(calls >= 9 && calls <= 12);
+  EXPECT(d.evaluated());
+  EXPECT(d.evaluate(0));
+  EXPECT_EQ(d.facts("p", 2).size(), 50U * 51U / 2U);
+  EXPECT(d.query("q(X)").empty());
+  EXPECT_EQ(d.query("r").size(), 0U);
+  // The same model as an evaluation in one go; consulting more starts over.
+  datalog whole {text};
+  EXPECT_EQ(whole.fact_count(), d.fact_count());
+  d.consult("e(50, 51).");
+  EXPECT(!d.evaluated());
+  EXPECT_EQ(d.facts("p", 2).size(), 51U * 52U / 2U);
+  EXPECT_EQ(d.query("q(X)").size(), 1U); // only 50 has no path to 50
+}
+
+TEST(logic_datalog_hash_table_rehash_and_sorting)
+{
+  // Large 3-column relation to trigger hash table rehashing (line 494-506).
+  // For arity > 2, uses slots (not packed). Rehashing at 2*(count+1) > size (starts at 16).
+  // Need > 7 tuples to trigger first rehash from 16 -> 32.
+  std::string large;
+  for (int i = 1; i <= 50; ++i) {
+    large += "fact3(" + std::to_string(i) + ", " + std::to_string(i * 2) + ", " + std::to_string(i * 3) + "). ";
+  }
+  large += "query(X, Y, Z) :- fact3(X, Y, Z).";
+  datalog d {large};
+  EXPECT_EQ(d.query("query(X, Y, Z)").size(), 50U);
+  // Test sorting and distinct (line 1235-1248): query with ORDER BY and distinct sorting.
+  // This tests the branch that sorts multi-column results.
+  datalog    dup     {R"(
+    t(1, 2, 3). t(2, 1, 3). t(1, 2, 3). t(3, 2, 1).
+    q(X, Y, Z) :- t(X, Y, Z).
+  )"};
+  const auto results {dup.query("q(X, Y, Z)")};
+  EXPECT_EQ(results.size(), 3U); // duplicates handled by relation
+  // A multi-column query that exercises the render/sort path.
+  datalog    multi  {R"(
+    facts(a, 1). facts(c, 3). facts(b, 2).
+    query(X, N) :- facts(X, N).
+  )"};
+  const auto sorted {multi.query("query(X, N)")};
+  EXPECT_EQ(sorted.size(), 3U);
+  // Test zero-arity relations
+  datalog zero_arity {R"(
+    f. g :- f. h :- g.
+  )"};
+  EXPECT_EQ(zero_arity.query("f").size(), 1U);
+  EXPECT_EQ(zero_arity.query("g").size(), 1U);
+  EXPECT_EQ(zero_arity.query("h").size(), 1U);
+  // Test contains check in hash table (line 431: arity <= 2)
+  datalog bin {R"(
+    b(1). b(2). b(3).
+    has(X) :- b(X).
+  )"};
+  EXPECT_EQ(bin.query("has(2)").size(), 1U);
+  EXPECT_EQ(bin.query("has(5)").size(), 0U);
+  // Test 3-column relations (uses slots, not packed)
+  datalog ternary {R"(
+    t(1, 2, 3). t(2, 3, 4). t(3, 4, 5).
+    q(X, Y, Z) :- t(X, Y, Z).
+  )"};
+  EXPECT_EQ(ternary.query("q(X, 2, 3)").size(), 1U);
+  EXPECT_EQ(ternary.query("q(X, _, Z)").size(), 3U);
+  // Test complex joins with multiple literals: exercises semi-naive eval and join logic
+  datalog complex {R"(
+    edge(1, 2). edge(2, 3). edge(3, 4).
+    node(1). node(2). node(3). node(4).
+    path(X, Y) :- edge(X, Y).
+    path(X, Y) :- edge(X, Z), path(Z, Y).
+    connected(X, Y) :- path(X, Y), node(X), node(Y), X < Y.
+  )"};
+  EXPECT_EQ(complex.query("connected(X, Y)").size(), 6U); // 1-2, 1-3, 1-4, 2-3, 2-4, 3-4
+  // Single-argument unary relations (arity 1)
+  datalog unary {R"(
+    u(a). u(b). u(c).
+    q(X) :- u(X).
+  )"};
+  EXPECT_EQ(unary.query("q(b)").size(), 1U);
+  EXPECT_EQ(unary.query("q(X)").size(), 3U);
+  // Test 3+ column query with duplicates to trigger deduplication branch (line 1240-1245)
+  datalog    dup3 {R"(
+    t(1, 2, 3). t(1, 2, 3). t(2, 3, 4). t(2, 3, 4).
+    q(X, Y, Z) :- t(X, Y, Z).
+  )"};
+  const auto res3 {dup3.query("q(X, Y, Z)")};
+  EXPECT_EQ(res3.size(), 2U);  // Duplicates deduplicated by relation storage
+  // Test 4-column query to exercise width > 2 rendering
+  datalog    quad {R"(
+    q(1, 2, 3, 4). q(2, 3, 4, 5).
+    r(A, B, C, D) :- q(A, B, C, D).
+  )"};
+  const auto res4 {quad.query("r(X, Y, Z, W)")};
+  EXPECT_EQ(res4.size(), 2U);
+  // Test negation with specific facts
+  datalog    neg    {R"(
+    p(1). p(2). p(3).
+    q(X) :- p(X), \+ p(10).
+  )"};
+  const auto negres {neg.query("q(X)")};
+  EXPECT_EQ(negres.size(), 3U);  // All p(X) where p(10) doesn't exist
+  // Test multiple join conditions (Cartesian product with shared variables)
+  datalog    join_test {R"(
+    r(1, 2). r(2, 3).
+    s(2, a). s(3, b).
+    t(X, Y, Z) :- r(X, Y), s(Y, Z).
+  )"};
+  const auto joinres   {join_test.query("t(X, Y, Z)")};
+  EXPECT_EQ(joinres.size(), 2U);  // 1,2,a and 2,3,b
+}
+
+// Negation on relations of three columns (hashed, not packed): an empty one, a small one, and one large enough that
+// its open-addressing table probes past other tuples.
+TEST(logic_datalog_negation_on_wide_relations)
+{
+  datalog small {"t(1, 1, 1). e(1). e(2). u(X, X, X) :- e(X), X > 10. n(X) :- e(X), \\+ t(X, X, X). m(X) :- e(X), \\+ u(X, X, X)."};
+  EXPECT_EQ(flat(small.query("n(X)")), std::string {"2"});
+  EXPECT_EQ(flat(small.query("m(X)")), std::string {"1 | 2"});
+  std::string text;
+  for (int i {0}; i < 30; ++i) {
+    text += "v(" + std::to_string(i) + "). ";
+  }
+  text += "big(X, Y, Z) :- v(X), v(Y), v(Z), X < Y, Y < Z. w(X) :- v(X), \\+ big(X, X, X). s(X) :- v(X), \\+ big(0, 1, X).";
+  datalog large {text};
+  EXPECT_EQ(large.query("big(X, Y, Z)").size(), 4060U);
+  EXPECT_EQ(large.query("w(X)").size(), 30U);
+  EXPECT_EQ(large.query("s(X)").size(), 2U);
+}

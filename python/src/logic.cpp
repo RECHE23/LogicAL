@@ -22,6 +22,10 @@
 #include <vector>
 
 #if defined(_WIN32)
+// windows.h defines min and max as macros unless told not to; they would take std::numeric_limits<T>::max().
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <process.h>
 #include <windows.h>
 #else

@@ -88,12 +88,14 @@ namespace logical::csp {
     constexpr linear_expr() = default;
 
     //! \brief The constant expression `c`. \throws std::out_of_range if `|c|` exceeds `linear_limit`.
+    // NOLINTNEXTLINE(hicpp-explicit-conversions,google-explicit-constructor): implicit, so that `x + 1` reads as written
     constexpr linear_expr(std::int64_t c) : constant {detail::checked_linear(c)}
-    {}                                                                              // NOLINT(hicpp-explicit-conversions): `x + 1`
+    {}
 
     //! \brief The expression `x`.
+    // NOLINTNEXTLINE(hicpp-explicit-conversions,google-explicit-constructor): implicit, so that `2 * x` reads as written
     constexpr linear_expr(var x) : terms {term {.coef = 1, .x = x}}
-    {}                                                                 // NOLINT(hicpp-explicit-conversions): `2 * x`
+    {}
 
     //! \brief This expression, every coefficient and the constant checked against `linear_limit`.
     //! \throws std::out_of_range if one exceeds it (possible only for an expression whose fields were set directly).
@@ -217,6 +219,7 @@ namespace logical::csp {
   {
     value,  //!< A fixed variable's value is removed from the others' domains: cheap, weak.
     domain, //!< Every value without a support is removed (Régin's matching-based algorithm).
+    bounds, //!< Every bound without a support among the others' intervals moves (Hall intervals): between the two.
   };
 
   //! \brief How a Boolean variable is tied to a linear constraint.
@@ -344,7 +347,7 @@ namespace logical::csp {
     /*!
      * \brief Posts that the variables of \p xs take pairwise distinct values.
      * \param xs    The variables.
-     * \param level `domain` (Régin's filtering) or `value` (removal of fixed values).
+     * \param level `domain` (Régin's filtering), `bounds` (Hall intervals) or `value` (removal of fixed values).
      * \throws std::out_of_range if a variable is not of this model.
      */
     constexpr void all_different(const std::vector<var>& xs,

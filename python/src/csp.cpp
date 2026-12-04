@@ -7,6 +7,7 @@
 #include <logical/csp/csp.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -370,11 +371,15 @@ namespace logical_binding {
       return box.model;
     }
 
+    //! The largest count a budget or a scale takes: a C++ int64's largest, or a 32-bit size_t's where that is smaller.
+    constexpr std::size_t largest_count {
+      static_cast<std::size_t>(std::min<std::uint64_t>(LLONG_MAX, std::numeric_limits<std::size_t>::max()))};
+
     //! A budget: None for none, else a non-negative integer.
     std::uint64_t read_budget(PyObject  * object,
                               const char* what)
     {
-      return object == Py_None ? lc::unlimited : std::uint64_t {read_count(object, what, std::size_t {LLONG_MAX})};
+      return object == Py_None ? lc::unlimited : std::uint64_t {read_count(object, what, largest_count)};
     }
 
     lc::solve_options read_options(PyObject* variables,
@@ -401,7 +406,7 @@ namespace logical_binding {
       }
       o.seed          = sb::caster<std::uint64_t>::from_python(seed);
       o.restarts      = sb::caster<bool>::from_python(restarts);
-      o.restart_scale = read_count(restart_scale, "restart_scale", std::size_t {LLONG_MAX});
+      o.restart_scale = read_count(restart_scale, "restart_scale", largest_count);
       if (o.restart_scale == 0) {
         raise(PyExc_ValueError, "restart_scale must be positive");
       }

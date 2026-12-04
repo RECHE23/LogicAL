@@ -59,11 +59,11 @@ namespace logical::graph {
     if (source == sink) {
       throw std::invalid_argument("logical::graph::max_flow: the source is the sink");
     }
-    const std::vector<edge>& edges  {g.edges()};
-    const std::size_t        n      {g.vertex_count()};
-    const std::size_t        arcs   {2 * edges.size()};
+    const std::vector<edge>& edges     {g.edges()};
+    const std::size_t        n         {g.vertex_count()};
+    const std::size_t        arcs      {2 * edges.size()};
     detail::check_count(arcs, "logical::graph::max_flow: too many edges for their residual arcs");
-    constexpr std::int64_t     most {std::numeric_limits<std::int64_t>::max()};
+    constexpr std::int64_t     ceiling {std::numeric_limits<std::int64_t>::max()};
     std::vector<std::uint32_t> head(arcs, 0);
     std::vector<std::int64_t>  carried(edges.size(), 0); // per edge, the flow from its source to its target
     std::vector<std::size_t>   offsets(n + 1, 0);
@@ -92,13 +92,13 @@ namespace logical::graph {
                             const std::int64_t c {edges[a / 2].weight};
                             const std::int64_t f {carried[a / 2]};
                             if ((a & 1U) == 0) {
-                              return f < 0 && c > most + f ? most : c - f;
+                              return f < 0 && c > ceiling + f ? ceiling : c - f;
                             }
                             if constexpr (Directed) {
                               return f;
                             }
                             else {
-                              return f > 0 && c > most - f ? most : c + f;
+                              return f > 0 && c > ceiling - f ? ceiling : c + f;
                             }
                           };
     flow_result                result;

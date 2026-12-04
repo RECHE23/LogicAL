@@ -19,6 +19,7 @@
 #include <sciforge/binding/module.hpp>
 
 #include <atomic>
+#include <algorithm>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
@@ -402,6 +403,11 @@ namespace logical_binding {
   {
     return work >= std::size_t {4096};
   }
+
+  //! The largest count a budget, a limit or a scale takes from Python: a C++ int64's largest, or a 32-bit size_t's where
+  //! that is smaller (a 32-bit Windows wheel).
+  inline constexpr std::size_t largest_count {
+    static_cast<std::size_t>(std::min<std::uint64_t>(LLONG_MAX, std::numeric_limits<std::size_t>::max()))};
 
   //! Runs `body` without the GIL when `release` holds (restored on every exit, a throw included).
   template <class F>

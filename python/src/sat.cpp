@@ -258,7 +258,7 @@ namespace logical_binding {
                           read_clause(assumptions, assumed, "the assumptions");
                           std::uint64_t left {ls::unlimited};
                           if (conflict_limit != Py_None) {
-                            left = read_count(conflict_limit, "conflict_limit", std::size_t {LLONG_MAX});
+                            left = read_count(conflict_limit, "conflict_limit", largest_count);
                           }
                           ++self.solves;
                           self.last = answer::unknown;

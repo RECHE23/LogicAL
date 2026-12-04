@@ -371,10 +371,6 @@ namespace logical_binding {
       return box.model;
     }
 
-    //! The largest count a budget or a scale takes: a C++ int64's largest, or a 32-bit size_t's where that is smaller.
-    constexpr std::size_t largest_count {
-      static_cast<std::size_t>(std::min<std::uint64_t>(LLONG_MAX, std::numeric_limits<std::size_t>::max()))};
-
     //! A budget: None for none, else a non-negative integer.
     std::uint64_t read_budget(PyObject  * object,
                               const char* what)

@@ -483,7 +483,7 @@ namespace logical_binding {
                           const lg::graph& g {undirected(graph, "max_clique")};
                           std::uint64_t    limit {std::numeric_limits<std::uint64_t>::max()};
                           if (node_limit != Py_None) {
-                            limit = read_count(node_limit, "node_limit", std::size_t {LLONG_MAX});
+                            limit = read_count(node_limit, "node_limit", largest_count);
                           }
                           const lg::clique_result r {without_gil(g.vertex_count() >= 32 || releases_gil(size_of(g)),
                                                                  [&] { return lg::maximum_clique(g, limit); })};

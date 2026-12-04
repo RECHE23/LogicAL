@@ -113,8 +113,8 @@ int main()
 }
 ```
 
-Python: the package carries the headers and the compiled extension, and binds the `sat`, `graph` and `sets`
-layers (the `logic` and `csp` layers will follow). The names follow PySAT and networkx, so that code written for them
+Python: the package carries the headers and the compiled extension, and binds the `sat`, `graph`, `sets` and `csp`
+layers (the `logic` layer will follow). The names follow PySAT and networkx, so that code written for them
 moves over with few changes; results are plain lists, dicts, sets and tuples.
 
 ```python
@@ -122,7 +122,7 @@ import logical
 logical.__version__      # "2026.12.0"
 logical.get_include()    # the directory holding <logical/logical.hpp>, for a C++ build
 
-from logical import sat, graph, sets
+from logical import csp, sat, graph, sets
 
 with sat.Solver(bootstrap_with=[[1, 2], [-1, 2], [-2, 3]]) as s:   # PySAT's Solver interface
     s.solve()                      # True
@@ -140,6 +140,13 @@ order = sets.Relation(4, [(0, 1), (1, 2)]).reflexive_transitive_closure()
 sets.hasse_diagram(order).pairs()                   # [(0, 1), (1, 2)]
 sets.bell(30)                                       # 846749014511809332450147, exact past 64 bits
 list(sets.set_partitions("abc"))                    # enumerators are iterators, as itertools'
+
+m = csp.Model()
+x, y = m.int_var(0, 9, "x"), m.int_var(0, 9, "y")
+m.add(2 * x + 3 * y <= 20)                          # linear constraints from Python's operators
+m.add(x != y)
+m.maximize(x + y)
+r = csp.solve(m)                                    # r.status == "optimal", r[x] == 9, r.objective == 9
 ```
 
 - **`logical.sat`**: `Solver` (`add_clause`, `add_clauses`/`append_formula`, `new_var`, `solve(assumptions,
@@ -157,9 +164,16 @@ list(sets.set_partitions("abc"))                    # enumerators are iterators,
   `equivalence_classes`, `hasse_diagram`, the order functions (extremal elements, bounds, suprema, chains,
   antichains, linear extension, Dilworth); `binomial`, `factorial`, `stirling2`, `bell`; the iterators `power_set`,
   `combinations`, `permutations`, `set_partitions`, `product`.
+- **`logical.csp`**: `Model` with `int_var(lo, hi)` / `int_var(values)` / `bool_var()`, variables combining into
+  linear expressions and constraints with `+ - * <= >= < > == !=`; `add`, `reify`, `imply`, `all_different`
+  (Régin's filtering or value elimination, with offsets), `element`, `table`, `clause`, `minimum`, `maximum`, `abs`,
+  `times`, `count`, `minimize`/`maximize`; `solve` (first-fail, dom/wdeg or input order; min, max, split or random
+  values; Luby restarts; node and failure budgets) returning a `Result` (`status`, `values`, `objective`, `stats`,
+  `result[x]`), `solve_all` (an iterator), `propagate` (the root domains). A search runs without the GIL and answers
+  Ctrl-C and `Model.interrupt()`.
 
 Wrong types raise `TypeError`, bad values `ValueError`, vertices or elements out of range `IndexError`; a mutable
-object used by two threads at once raises `RuntimeError`. Timings against PySAT and networkx are in
+object used by two threads at once raises `RuntimeError`. Timings against PySAT, networkx and OR-Tools CP-SAT are in
 [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Computing during compilation

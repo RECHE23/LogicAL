@@ -1,20 +1,23 @@
-"""Informational timings of LogicAL's Python binding against PySAT (CaDiCaL 1.5.3, MiniSat 2.2) and networkx, in
-process, on the same instances; every answer is checked against the others. Prints a markdown table.
+"""Informational timings of LogicAL's Python binding against PySAT (CaDiCaL 1.5.3, MiniSat 2.2), networkx and OR-Tools
+CP-SAT, in process, on the same instances; every answer is checked against the others. Prints markdown tables.
 
 SAT: uniform random 3-SAT at the threshold ratio 4.26 (several seeds per size, satisfiable and not), pigeonhole
 formulas, and a sequence of incremental solves under assumptions; the time counts loading the clauses and solving.
 Graphs: a random G(n, m) with m = 4n and weights in [1, 100]; logical.graph is timed on its own graph type and
 networkx on its own (both built beforehand, the conversion timed apart). Matching and cliques run on smaller graphs,
-networkx's blossom being cubic. Benchmarks inform; nothing here gates.
+networkx's blossom being cubic. Constraints: N-queens (a first solution, and every solution), SEND+MORE=MONEY, a hard
+sudoku and Golomb rulers (optimisation), each modelled the same way in logical.csp and CP-SAT, CP-SAT on one worker;
+the time counts building the model and solving. Benchmarks inform; nothing here gates.
 
-    python3 benchmarks/py_bench_compare.py [--quick]
+    python3 benchmarks/py_bench_compare.py [--quick] [--only sat|graph|csp]
 """
 import argparse
+import itertools
 import random
 import sys
 import time
 
-from logical import graph, sat
+from logical import csp, graph, sat
 
 try:
     from pysat.solvers import Cadical153, Minisat22
@@ -24,6 +27,10 @@ try:
     import networkx as nx
 except ImportError:  # pragma: no cover
     nx = None
+try:
+    from ortools.sat.python import cp_model
+except ImportError:  # pragma: no cover
+    cp_model = None
 
 
 def best_of(repeat, call):
@@ -185,10 +192,207 @@ def graph_rows(quick):
     return rows
 
 
+# -- constraints ---------------------------------------------------------------------------------------------------
+
+def queens_ours(n):
+    m = csp.Model()
+    q = m.int_vars(n, 0, n - 1, "q")
+    m.all_different(q)
+    m.all_different(q, offsets=range(n))
+    m.all_different(q, offsets=[-i for i in range(n)])
+    return m, q
+
+
+def queens_theirs(n):
+    m = cp_model.CpModel()
+    q = [m.NewIntVar(0, n - 1, f"q{i}") for i in range(n)]
+    m.AddAllDifferent(q)
+    m.AddAllDifferent([q[i] + i for i in range(n)])
+    m.AddAllDifferent([q[i] - i for i in range(n)])
+    return m, q
+
+
+def cp_solver(enumerate_all=False):
+    solver = cp_model.CpSolver()
+    solver.parameters.num_workers = 1
+    if enumerate_all:
+        solver.parameters.enumerate_all_solutions = True
+    return solver
+
+
+def check_queens(cols):
+    n = len(cols)
+    assert len(set(cols)) == n and len({c + i for i, c in enumerate(cols)}) == n
+    assert len({c - i for i, c in enumerate(cols)}) == n
+
+
+def send_more(build):
+    letters = "SENDMORY"
+    weights = [1000, 100, 10, 1, 1000, 100, 10, 1, -10000, -1000, -100, -10, -1]
+    word = "SENDMOREMONEY"
+    if build == "ours":
+        m = csp.Model()
+        v = {c: m.int_var(0, 9, c) for c in letters}
+        m.all_different(list(v.values()))
+        m.add(sum(w * v[c] for w, c in zip(weights, word)) == 0)
+        m.add(v["S"] >= 1)
+        m.add(v["M"] >= 1)
+        r = csp.solve(m)
+        return {c: r[x] for c, x in v.items()}
+    m = cp_model.CpModel()
+    v = {c: m.NewIntVar(0, 9, c) for c in letters}
+    m.AddAllDifferent(list(v.values()))
+    m.Add(sum(w * v[c] for w, c in zip(weights, word)) == 0)
+    m.Add(v["S"] >= 1)
+    m.Add(v["M"] >= 1)
+    solver = cp_solver()
+    solver.Solve(m)
+    return {c: solver.Value(x) for c, x in v.items()}
+
+
+# "AI Escargot", a sudoku built to be hard for human solving.
+SUDOKU = ("1....7.9..3..2...8..96..5....53..9...1..8...26....4...3......1..4......7..7...3..")
+
+
+def sudoku(build):
+    givens = [(i // 9, i % 9, int(c)) for i, c in enumerate(SUDOKU) if c != "."]
+    if build == "ours":
+        m = csp.Model()
+        cell = [[m.int_var(1, 9) for _ in range(9)] for _ in range(9)]
+        add_all_different = m.all_different
+    else:
+        m = cp_model.CpModel()
+        cell = [[m.NewIntVar(1, 9, f"c{r}{c}") for c in range(9)] for r in range(9)]
+        add_all_different = m.AddAllDifferent
+    for r, c, v in givens:
+        (m.add if build == "ours" else m.Add)(cell[r][c] == v)
+    for i in range(9):
+        add_all_different(cell[i])
+        add_all_different([cell[r][i] for r in range(9)])
+        add_all_different([cell[3 * (i // 3) + r][3 * (i % 3) + c] for r in range(3) for c in range(3)])
+    if build == "ours":
+        r = csp.solve(m)
+        grid = [[r[x] for x in row] for row in cell]
+    else:
+        solver = cp_solver()
+        solver.Solve(m)
+        grid = [[solver.Value(x) for x in row] for row in cell]
+    for i in range(9):
+        assert sorted(grid[i]) == list(range(1, 10)) and sorted(grid[r][i] for r in range(9)) == list(range(1, 10))
+    return grid
+
+
+def golomb(n, build):
+    top = n * n
+    if build == "ours":
+        m = csp.Model()
+        marks = m.int_vars(n, 0, top, "m")
+        m.add(marks[0] == 0)
+        m.add(marks[i] < marks[i + 1] for i in range(n - 1))
+        diffs = []
+        for i, j in itertools.combinations(range(n), 2):
+            d = m.int_var(1, top)
+            m.add(d == marks[j] - marks[i])
+            diffs.append(d)
+        m.all_different(diffs)
+        m.add(diffs[0] < diffs[-1])  # symmetry: first gap below the last
+        m.minimize(marks[-1])
+        r = csp.solve(m)
+        assert r.status == "optimal"
+        return r.objective
+    m = cp_model.CpModel()
+    marks = [m.NewIntVar(0, top, f"m{i}") for i in range(n)]
+    m.Add(marks[0] == 0)
+    for i in range(n - 1):
+        m.Add(marks[i] < marks[i + 1])
+    diffs = []
+    for i, j in itertools.combinations(range(n), 2):
+        d = m.NewIntVar(1, top, f"d{i}{j}")
+        m.Add(d == marks[j] - marks[i])
+        diffs.append(d)
+    m.AddAllDifferent(diffs)
+    m.Add(diffs[0] < diffs[-1])
+    m.Minimize(marks[-1])
+    solver = cp_solver()
+    assert solver.Solve(m) == cp_model.OPTIMAL
+    return round(solver.ObjectiveValue())
+
+
+def csp_rows(quick):
+    rows = []
+    if cp_model is None:
+        print("OR-Tools is not importable: the constraint rows are skipped", file=sys.stderr)
+        return rows
+    for n in ([20, 50] if quick else [20, 50, 100]):
+        def ours(n=n):
+            m, q = queens_ours(n)
+            r = csp.solve(m)
+            cols = [r[x] for x in q]
+            check_queens(cols)
+            return True
+
+        def theirs(n=n):
+            m, q = queens_theirs(n)
+            solver = cp_solver()
+            solver.Solve(m)
+            check_queens([solver.Value(x) for x in q])
+            return True
+
+        t_ours, _ = best_of(3, ours)
+        t_theirs, _ = best_of(3, theirs)
+        rows.append((f"{n}-queens, a first solution", t_ours, t_theirs))
+    for n, count in ([(8, 92), (10, 724)] if quick else [(8, 92), (10, 724), (11, 2680)]):
+        def ours_all(n=n):
+            m, _ = queens_ours(n)
+            return sum(1 for _ in csp.solve_all(m))
+
+        class Counter(cp_model.CpSolverSolutionCallback):
+            def __init__(self):
+                super().__init__()
+                self.count = 0
+
+            def on_solution_callback(self):
+                self.count += 1
+
+        def theirs_all(n=n):
+            m, _ = queens_theirs(n)
+            counter = Counter()
+            cp_solver(True).Solve(m, counter)
+            return counter.count
+
+        t_ours, a = best_of(3, ours_all)
+        t_theirs, b = best_of(1, theirs_all)
+        assert a == b == count
+        rows.append((f"{n}-queens, all {count} solutions", t_ours, t_theirs))
+    t_ours, a = best_of(3, lambda: send_more("ours"))
+    t_theirs, b = best_of(3, lambda: send_more("theirs"))
+    assert a == b
+    rows.append(("SEND+MORE=MONEY", t_ours, t_theirs))
+    t_ours, a = best_of(3, lambda: sudoku("ours"))
+    t_theirs, b = best_of(3, lambda: sudoku("theirs"))
+    assert a == b
+    rows.append(("sudoku (AI Escargot)", t_ours, t_theirs))
+    for n, length in ([(7, 25), (8, 34)] if quick else [(7, 25), (8, 34), (9, 44)]):
+        t_ours, a = best_of(1, lambda n=n: golomb(n, "ours"))
+        t_theirs, b = best_of(1, lambda n=n: golomb(n, "theirs"))
+        assert a == b == length, (a, b)
+        rows.append((f"Golomb ruler, {n} marks (optimal length {length})", t_ours, t_theirs))
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--quick", action="store_true", help="smaller instances")
+    parser.add_argument("--only", choices=["sat", "graph", "csp"], help="one family of workloads")
     args = parser.parse_args()
+    if args.only in (None, "csp"):
+        print("| Constraint workload | LogicAL | CP-SAT (1 worker) | speed-up |")
+        print("| --- | ---: | ---: | ---: |")
+        for name, ours, theirs in csp_rows(args.quick):
+            print(f"| {name} | {fmt(ours)} | {fmt(theirs)} | {theirs / ours:.2f}x |", flush=True)
+        print()
+        if args.only == "csp":
+            return
     print("| SAT workload | LogicAL | PySAT CaDiCaL 1.5.3 | PySAT MiniSat 2.2 |")
     print("| --- | ---: | ---: | ---: |")
     for name, ours, cad, mini in sat_rows(args.quick):

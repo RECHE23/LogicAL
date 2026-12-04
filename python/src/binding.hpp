@@ -43,6 +43,7 @@ namespace logical_binding {
   void register_sat(module& m);
   void register_graph(module& m);
   void register_sets(module& m);
+  void register_csp(module& m);
 
   // ------------------------------------------------------------------------------------------------------------------
   // Errors. No C++ exception crosses the C API: every entry point ends in set_python_error, which names the Python

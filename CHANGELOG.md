@@ -28,6 +28,11 @@ layer. A change that can break code is listed under **Breaking** and held for a 
     transitive closure, under networkx's names.
   - `logical.sets`: immutable, hashable `Relation` with its properties and closures; equivalence classes; the
     partial-order functions; the counting functions, exact past 64 bits; the enumerators as Python iterators.
-  - Their test suites (`python/tests/test_{sat,graph,sets}.py`, compared with PySAT, networkx and itertools when
-    importable), binding-level fuzz campaigns (`fuzz/py_{sat,graph,sets}.py`) and in-process timings against PySAT and
-    networkx (`benchmarks/py_bench_compare.py`, `BENCHMARKS.md`).
+  - `logical.csp`: `Model`, its variables combining into linear constraints with Python's operators, every
+    constraint of the layer (reified, `all_different` at both levels, `element`, `table`, clauses, `minimum`,
+    `maximum`, `abs`, `times`, `count`), an objective; `solve` with its heuristics, restarts and budgets, answering
+    Ctrl-C and `Model.interrupt()` (a search without a node budget runs in runs of doubling budgets, the best
+    objective carried over); `solve_all` as an iterator; `propagate`.
+  - Their test suites (`python/tests/test_{sat,graph,sets,csp}.py`, compared with PySAT, networkx, itertools, OR-Tools
+    CP-SAT and python-constraint when importable), binding-level fuzz campaigns (`fuzz/py_{sat,graph,sets,csp}.py`)
+    and in-process timings against PySAT, networkx and CP-SAT (`benchmarks/py_bench_compare.py`, `BENCHMARKS.md`).

@@ -408,7 +408,7 @@ class TestSurface(unittest.TestCase):
 
     def test_typed_package(self):
         here = os.path.dirname(logical.__file__)
-        for name in ("py.typed", "__init__.pyi", "_logical.pyi", "sat.pyi", "graph.pyi", "sets.pyi"):
+        for name in ("py.typed", "__init__.pyi", "_logical.pyi", "sat.pyi", "graph.pyi", "sets.pyi", "csp.pyi"):
             self.assertTrue(os.path.isfile(os.path.join(here, name)), name)
 
     def test_docstring_example(self):

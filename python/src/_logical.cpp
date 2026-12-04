@@ -1,6 +1,6 @@
 // LogicAL: the Python extension module (CPython Limited API, abi3), logical._logical: its version and the
-// registration of the layers bound so far, each in its own unit (sat.cpp, graph.cpp, sets.cpp). The package's
-// pure-Python modules (logical.sat, logical.graph, logical.sets) are the public surface; this module is their engine.
+// registration of the layers bound so far, each in its own unit (sat.cpp, graph.cpp, sets.cpp, csp.cpp). The package's
+// pure-Python modules (logical.sat, logical.graph, logical.sets, logical.csp) are the public surface; this module is their engine.
 #include "binding.hpp"
 
 #include <string>
@@ -32,4 +32,5 @@ SCIFORGE_MODULE(_logical, "logical.error", m)
   logical_binding::register_sat(m);
   logical_binding::register_graph(m);
   logical_binding::register_sets(m);
+  logical_binding::register_csp(m);
 }

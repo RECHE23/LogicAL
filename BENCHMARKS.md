@@ -1,6 +1,6 @@
 # Benchmarks
 
-Timings of LogicAL's Python binding against PySAT and networkx, measured in one process on the same instances, every
+Timings of LogicAL's Python binding against PySAT, networkx and OR-Tools CP-SAT, measured in one process on the same instances, every
 answer checked against the others (`benchmarks/py_bench_compare.py`). They inform; they never gate. The C++ benchmarks
 (`make bench`) and the driver-based comparisons (`make bench-compare`) are separate.
 
@@ -8,9 +8,11 @@ answer checked against the others (`benchmarks/py_bench_compare.py`). They infor
 - **Machine:** AMD Ryzen 5 2600 (6 cores, 12 threads), 16 GB, Ubuntu 26.04, Linux 7.0; other builds were running on
   the machine during the measurement, so single numbers can be off by tens of percent.
 - **Compiler:** GCC 15.2 (`-O2`, the flags of `setup.py`), the abi3 extension built by `make python`.
-- **Python:** CPython 3.14.4; PySAT 1.9.dev25 (CaDiCaL 1.5.3, MiniSat 2.2), networkx 3.7.
+- **Python:** CPython 3.14.4; PySAT 1.9.dev25 (CaDiCaL 1.5.3, MiniSat 2.2), networkx 3.7, OR-Tools CP-SAT (one
+  worker).
 
-Reproduce with `PYTHONPATH=python .venv/bin/python benchmarks/py_bench_compare.py` (`--quick` for smaller instances).
+Reproduce with `PYTHONPATH=python .venv/bin/python benchmarks/py_bench_compare.py` (`--quick` for smaller instances,
+`--only sat|graph|csp` for one family).
 
 ## Satisfiability
 
@@ -57,3 +59,29 @@ LogicAL's best of three runs, networkx's one run.
 The algorithm times include turning the answer into Python objects (a dict of 100 000 distances, say). Passing a
 networkx graph to a `logical.graph` function converts it on every call, which costs more than most algorithms: build a
 `Graph` once (`Graph(nx_graph)`) and reuse it.
+
+## Constraints
+
+Each model is written the same way in `logical.csp` and CP-SAT (the N-queens diagonals as `all_different` with
+offsets, SEND+MORE as one linear equality, the sudoku as 27 `all_different`, the Golomb ruler with one difference
+variable per pair, `all_different` over them and one symmetry-breaking constraint); CP-SAT on one worker. Each time
+counts building the model and solving; LogicAL's best of three runs.
+
+| Constraint workload | LogicAL | CP-SAT (1 worker) | speed-up |
+| --- | ---: | ---: | ---: |
+| 20-queens, a first solution | 2.3 ms | 21.0 ms | 8.97x |
+| 50-queens, a first solution | 26.2 ms | 152.8 ms | 5.84x |
+| 100-queens, a first solution | 95.5 ms | 874.0 ms | 9.15x |
+| 8-queens, all 92 solutions | 9.1 ms | 36.9 ms | 4.03x |
+| 10-queens, all 724 solutions | 151.4 ms | 403.3 ms | 2.66x |
+| 11-queens, all 2680 solutions | 673.0 ms | 1.76 s | 2.62x |
+| SEND+MORE=MONEY | 0.1 ms | 1.1 ms | 9.38x |
+| sudoku (AI Escargot) | 2.0 ms | 15.2 ms | 7.78x |
+| Golomb ruler, 7 marks (optimal length 25) | 7.2 ms | 17.8 ms | 2.46x |
+| Golomb ruler, 8 marks (optimal length 34) | 80.4 ms | 59.7 ms | 0.74x |
+| Golomb ruler, 9 marks (optimal length 44) | 876.3 ms | 470.8 ms | 0.54x |
+
+On satisfaction problems that propagation solves almost alone, LogicAL's light search beats CP-SAT's start-up
+(presolve, encoding to its SAT core). On optimisation, where CP-SAT's clause learning and lower bounds count, it is
+ahead from Golomb 8 on, and the gap grows with the instance: LogicAL has no learning, no lazy clause generation and
+no LP relaxation.

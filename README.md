@@ -39,7 +39,7 @@ Python, and no release has been cut yet. The table below says what each holds; t
 | `csp` | `logical::csp` | `logical.csp` | finite-domain variables, propagators, search, optimisation | OR-Tools CP-SAT, python-constraint | available in C++ and Python |
 
 "Available" means held at 100 % coverage and against its oracles by the fuzz campaigns; the API may still change
-before the first release (see [CHANGELOG](CHANGELOG.md)).
+before the first release (see [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md)).
 
 A layer includes only the layers below it. Each has one umbrella header, `<logical/<layer>/<layer>.hpp>`;
 `<logical/logical.hpp>` includes them all.
@@ -189,7 +189,7 @@ sat.solve(cnf)                                      # None: unsatisfiable
 
 Wrong types raise `TypeError`, bad values `ValueError`, vertices or elements out of range `IndexError`; a mutable
 object used by two threads at once raises `RuntimeError`. Timings against PySAT, networkx, OR-Tools CP-SAT and Python are in
-[BENCHMARKS.md](BENCHMARKS.md).
+[BENCHMARKS.md](https://github.com/RECHE23/LogicAL/blob/main/BENCHMARKS.md).
 
 ## Computing during compilation
 

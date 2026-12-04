@@ -390,8 +390,8 @@ namespace logical::logic {
     /*!
      * \brief A new list `[e1, …, en | tail]`, built of `'.'/2` cells.
      * \param elements Its elements, terms of this store.
-     * \param tail Its tail; `no_id` (the default) for `[]`.
-     * \return Its id (a new `[]` when both are empty).
+     * \param tail Its tail; `no_id` (the default) for the empty list.
+     * \return Its id (a new empty list when both are empty).
      * \throws std::out_of_range When an element or the tail is not a term of this store.
      */
     constexpr term_id list(std::span<const term_id> elements,

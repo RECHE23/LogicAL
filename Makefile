@@ -213,11 +213,15 @@ doc:
 	doxygen Doxyfile
 	@echo "API reference: $(BUILD)/doc/html/index.html"
 
-# The same under the exact Doxygen CI runs (1.9.8, in Docker; SciForge's tools/doxygen-check.sh), which a newer local
-# Doxygen can be more lenient than. Skipped with a warning without Docker: visible, never a false green; the Docs
-# workflow is the backstop.
+# The same under the exact Doxygen CI runs (1.9.8), which a newer local Doxygen can be more lenient than: a local
+# 1.9.8 binary when DOXYGEN_CI names one (the release tarball, unpacked), else Docker (SciForge's
+# tools/doxygen-check.sh). Skipped with a warning without either: visible, never a false green; the Docs workflow is
+# the backstop.
+DOXYGEN_CI ?= $(HOME)/.local/opt/doxygen-1.9.8/bin/doxygen
 doc-check:
-	@if command -v docker >/dev/null 2>&1 && test -x $(SCIFORGE_TOOLS)/doxygen-check.sh; then \
+	@if test -x "$(DOXYGEN_CI)" && "$(DOXYGEN_CI)" --version | grep -q '^1\.9\.8'; then \
+	   mkdir -p $(BUILD)/doc && "$(DOXYGEN_CI)" Doxyfile && echo "doc-check: clean under Doxygen 1.9.8 ($(DOXYGEN_CI))"; \
+	 elif command -v docker >/dev/null 2>&1 && test -x $(SCIFORGE_TOOLS)/doxygen-check.sh; then \
 	   $(SCIFORGE_TOOLS)/doxygen-check.sh "$(CURDIR)" Doxyfile; \
 	 else \
 	   echo "doc-check: WARN — Docker or $(SCIFORGE_TOOLS)/doxygen-check.sh absent, CI-Doxygen check skipped (the Docs workflow is the backstop)"; \

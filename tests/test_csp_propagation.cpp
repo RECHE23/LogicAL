@@ -287,6 +287,61 @@ TEST(csp_propagate_all_different_domain)
   }
 }
 
+TEST(csp_propagate_all_different_bounds)
+{
+  {
+    // x, y in [1, 2] form the Hall interval [1, 2]: z and w leave it; w's upper bound stays.
+    csp::model m;
+    const var  x {m.int_var(1, 2)};
+    const var  y {m.int_var(1, 2)};
+    const var  z {m.int_var(1, 4)};
+    const var  w {m.int_var(0, 5)};
+    m.all_different({x, y, z, w}, csp::consistency::bounds);
+    // w: its lower bound 0 is outside [1, 2], so it keeps 0; holes are not this level's business.
+    EXPECT_EQ(root(m), (domains {{1, 2}, {1, 2}, {3, 4}, {0, 1, 2, 3, 4, 5}}));
+  }
+  {
+    // Upper bounds inside a Hall interval move down; offsets shift the intervals.
+    csp::model m;
+    const var  x {m.int_var(4, 5)};
+    const var  y {m.int_var(3, 4)};
+    const var  z {m.int_var(0, 5)};
+    m.all_different({x, y, z}, {0, 1, 0}, csp::consistency::bounds); // x in [4, 5], y + 1 in [4, 5]: z <= 3
+    EXPECT_EQ(root(m), (domains {{4, 5}, {3, 4}, {0, 1, 2, 3}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 1)};
+    const var  y {m.int_var(0, 1)};
+    const var  z {m.int_var(0, 1)};
+    m.all_different({x, y, z}, csp::consistency::bounds);
+    EXPECT_EQ(root(m), failed);
+  }
+  {
+    // Two Hall intervals, [1, 2] and [4, 5], squeeze w in {2, 4} from both sides: the second move empties it, whichever
+    // interval comes first.
+    for (const bool low_first : {true, false}) {
+      csp::model       m;
+      std::vector<var> xs;
+      const var        w {m.int_var(values {2, 4})};
+      for (int k {0}; k < 2; ++k) {
+        const bool low {(k == 0) == low_first};
+        xs.push_back(m.int_var(low ? 1 : 4, low ? 2 : 5));
+        xs.push_back(m.int_var(low ? 1 : 4, low ? 2 : 5));
+      }
+      xs.push_back(w);
+      m.all_different(xs, csp::consistency::bounds);
+      EXPECT_EQ(root(m), failed);
+    }
+    csp::model up;
+    const var  a {up.int_var(1, 2)};
+    const var  b {up.int_var(1, 2)};
+    const var  c {up.int_var(2, 2)};
+    up.all_different({a, b, c}, csp::consistency::bounds);
+    EXPECT_EQ(root(up), failed);
+  }
+}
+
 TEST(csp_propagate_element)
 {
   {

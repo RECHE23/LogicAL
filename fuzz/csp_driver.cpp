@@ -8,7 +8,7 @@
 //   V <k> <v1> … <vk>                   an integer variable over {v1, …, vk}
 //   lin <rel> <c> <k> <a1> <x1> … <ak> <xk>
 //   reif <eq|imp> <b> <rel> <c> <k> <a1> <x1> …       b ↔ (Σ a·x rel c), or b → (…)
-//   alldiff <dom|val> <k> <x1> <o1> … <xk> <ok>      the x_i + o_i pairwise distinct
+//   alldiff <dom|bnd|val> <k> <x1> <o1> … <xk> <ok>      the x_i + o_i pairwise distinct
 //   element <x> <y> <k> <v1> … <vk>                  y = v[x], x from 0
 //   table <arity> <count> <x1> … <x_arity> <tuple values, laid end to end>
 //   clause <k> <l1> … <lk>              a literal is +(x+1) for x = 1, -(x+1) for x = 0
@@ -18,6 +18,8 @@
 //   minimize <k> <a1> <x1> … [<c>] | maximize <k> <a1> <x1> … [<c>]   (c: the constant, 0 by default)
 //   search <input_order|first_fail|dom_wdeg> <min|max|split|random> <seed> <restarts 0|1> [<max_nodes>]
 //   mode <solve|all <limit>|root>       default solve
+//   slice <n>                           run the search in slices of n decisions (csp::searcher), as a caller that
+//                                       polls between slices does; the answers must not change
 //   time                                report the solve's time
 //   e
 //
@@ -118,6 +120,7 @@ namespace {
     std::string        mode  {"solve"};
     std::uint64_t      limit {csp::unlimited};
     bool               timed {false};
+    std::uint64_t      slice {0}; // 0: one call
   };
 
   void parse_line(problem&           p,
@@ -165,7 +168,10 @@ namespace {
         xs.push_back(read_var(in));
         offsets.push_back(read_int(in));
       }
-      p.m.all_different(xs, offsets, level == "dom" ? csp::consistency::domain : csp::consistency::value);
+      p.m.all_different(xs, offsets,
+                        level == "dom"   ? csp::consistency::domain
+                        : level == "bnd" ? csp::consistency::bounds
+                                         : csp::consistency::value);
     }
     else if (tag == "element") {
       const csp::var            x {read_var(in)};
@@ -262,6 +268,9 @@ namespace {
         p.limit = static_cast<std::uint64_t>(read_int(in));
       }
     }
+    else if (tag == "slice") {
+      p.slice = static_cast<std::uint64_t>(read_int(in));
+    }
     else if (tag == "time") {
       p.timed = true;
     }
@@ -282,6 +291,28 @@ namespace {
     out += '\n';
   }
 
+  csp::result sliced_solve(const problem& p)
+  {
+    csp::searcher s {p.m, p.options};
+    while (!s.finished()) {
+      (void)s.run(p.slice);
+    }
+    return s.best();
+  }
+
+  csp::enumeration sliced_all(const problem& p)
+  {
+    csp::searcher    s {p.m, p.options, csp::search_goal::enumerate};
+    csp::enumeration e;
+    while (!s.finished()) {
+      if (s.next_solution(p.slice) == csp::status::satisfiable) {
+        e.solutions.push_back(s.solution());
+      }
+    }
+    e.exhausted = s.exhausted();
+    return e;
+  }
+
   std::string run(problem& p)
   {
     std::string out;
@@ -299,14 +330,14 @@ namespace {
     }
     else if (p.mode == "all") {
       p.options.max_solutions = p.limit;
-      const csp::enumeration e {csp::solve_all(p.m, p.options)};
+      const csp::enumeration e {p.slice == 0 ? csp::solve_all(p.m, p.options) : sliced_all(p)};
       out += "n " + std::to_string(e.solutions.size()) + (e.exhausted ? " 1\n" : " 0\n");
       for (const auto& s : e.solutions) {
         print_values(out, 'v', s);
       }
     }
     else {
-      const csp::result r {csp::solve(p.m, p.options)};
+      const csp::result r {p.slice == 0 ? csp::solve(p.m, p.options) : sliced_solve(p)};
       switch (r.status) {
         case csp::status::satisfiable:
           out += "s SAT\n";

@@ -1,6 +1,7 @@
 // logical::csp benchmarks, collected by <sciforge/bench.hpp> and written as one sciforge.bench run (JSON) on standard
 // output: N-queens (first solution for growing n, every solution of 8- and 10-queens), SEND + MORE = MONEY, three hard
-// 9×9 sudokus (Régin's all_different), Golomb rulers proven optimal (branch and bound) and random binary CSPs near the phase transition (table
+// 9×9 sudokus (Régin's all_different), Golomb rulers proven optimal (branch and bound; all_different on the differences by Régin, and for 8 and 9
+// marks by Hall intervals too) and random binary CSPs near the phase transition (table
 // constraints). Instances are deterministic (logical::splitmix64 seeds), so runs compare.
 //
 //   bench_csp [samples]      default 10 samples per case
@@ -79,8 +80,9 @@ namespace {
   }
 
   // Marks 0 = m_0 < m_1 < … < m_{n-1}, every difference distinct, the length minimised.
-  csp::model golomb(int          n,
-                    std::int64_t length)
+  csp::model golomb(int              n,
+                    std::int64_t     length,
+                    csp::consistency level = csp::consistency::domain)
   {
     csp::model            m;
     std::vector<csp::var> mark;
@@ -97,7 +99,7 @@ namespace {
         m.add(mark[i] < mark[i + 1]);
       }
     }
-    m.all_different(diffs);
+    m.all_different(diffs, level);
     m.add(diffs.front() < diffs.back()); // symmetry: first gap below last
     m.minimize(mark.back());
     return m;
@@ -190,11 +192,17 @@ int main(int    argc,
     add_case(cases, "sudoku_" + std::string {g.name}, samples, [&] { return csp::solve(m).stats.nodes; },
              fields {{"nodes", bench::json_integer(r.stats.nodes)}, {"fails", bench::json_integer(r.stats.fails)}});
   }
-  for (const int n : {5, 6, 7}) {
-    const csp::model  m {golomb(n, static_cast<std::int64_t>(n) * n)};
-    const csp::result r {csp::solve(m)};
-    add_case(cases, "golomb_" + std::to_string(n), samples, [&] { return csp::solve(m).objective; },
-             fields {{"length", bench::json_integer(r.objective)}, {"nodes", bench::json_integer(r.stats.nodes)}});
+  for (const int n : {5, 6, 7, 8, 9}) {
+    for (const auto level : {csp::consistency::domain, csp::consistency::bounds}) {
+      if (level == csp::consistency::bounds && n < 8) {
+        continue;
+      }
+      const csp::model  m {golomb(n, static_cast<std::int64_t>(n) * n, level)};
+      const csp::result r {csp::solve(m)};
+      add_case(cases, "golomb_" + std::to_string(n) + (level == csp::consistency::bounds ? "_bounds" : ""), samples,
+               [&] { return csp::solve(m).objective; },
+               fields {{"length", bench::json_integer(r.objective)}, {"nodes", bench::json_integer(r.stats.nodes)}});
+    }
   }
   {
     std::vector<csp::model> models;

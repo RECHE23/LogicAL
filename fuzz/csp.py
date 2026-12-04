@@ -48,7 +48,7 @@ except ImportError:  # pragma: no cover - a second oracle, optional
 
 BATCH = 50
 BRUTE_LIMIT = 60000
-COUNTS = {"oracle_crash": 0, "sat": 0, "unsat": 0, "optimal": 0, "unknown": 0, "all": 0, "root": 0, "dc": 0, "pyconstraint": 0}
+COUNTS = {"bounds": 0, "oracle_crash": 0, "sat": 0, "unsat": 0, "optimal": 0, "unknown": 0, "all": 0, "root": 0, "dc": 0, "pyconstraint": 0}
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -94,7 +94,7 @@ def random_constraint(rng, n, bools):
     if kind == "alldiff":
         xs = pick(rng, n, rng.randint(2, min(n, 5)))
         offs = [rng.choice([0, 0, rng.randint(-3, 3)]) for _ in xs]
-        return ("alldiff", rng.choice(["dom", "val"]), list(zip(xs, offs)))
+        return ("alldiff", rng.choice(["dom", "bnd", "val"]), list(zip(xs, offs)))
     if kind == "element":
         x, y = pick(rng, n, 2)
         return ("element", x, y, [rng.randint(-4, 6) for _ in range(rng.randint(1, 8))])
@@ -169,7 +169,7 @@ def adversarial_model(rng):
         n = rng.randint(2, 7)
         k = n + rng.choice([-1, 0, 0, 1])
         doms = [sorted(rng.sample(range(k + 2), max(1, k))) for _ in range(n)]
-        cons = [("alldiff", rng.choice(["dom", "val"]), [(x, 0) for x in range(n)])]
+        cons = [("alldiff", rng.choice(["dom", "bnd", "val"]), [(x, 0) for x in range(n)])]
         return {"doms": doms, "cons": cons, "obj": None}
     if pick == 1:
         n = rng.randint(2, 6)
@@ -403,7 +403,7 @@ def oracle_all(model):
 # The driver.
 # ----------------------------------------------------------------------------------------------------------------
 
-def encode(model, mode, search):
+def encode(model, mode, search, slice_nodes=0):
     lines = []
     for d in model["doms"]:
         lines.append("V " + " ".join(map(str, [len(d)] + d)))
@@ -435,12 +435,14 @@ def encode(model, mode, search):
         lines.append(f"{sense} " + " ".join(map(str, [len(ts)] + [v for t in ts for v in t] + [constant])))
     lines.append("search " + search)
     lines.append("mode " + mode)
+    if slice_nodes:
+        lines.append(f"slice {slice_nodes}")
     lines.append("e")
     return "\n".join(lines) + "\n"
 
 
 def run_driver(driver, problems):
-    text = "".join(encode(m, mode, search) for m, mode, search in problems)
+    text = "".join(encode(m, mode, search, slice_nodes) for m, mode, search, slice_nodes in problems)
     out = subprocess.run([driver], input=text, capture_output=True, text=True, check=True).stdout
     answers, current = [], []
     for line in out.splitlines():
@@ -461,6 +463,31 @@ def ints(line):
 # ----------------------------------------------------------------------------------------------------------------
 # Checking one answer.
 # ----------------------------------------------------------------------------------------------------------------
+
+def check_bounds_claim(model, doms):
+    """For a one-constraint model of all_different by Hall intervals over distinct variables: each variable's root
+    bounds have a support with the others anywhere in their root intervals (bounds consistency). None if it holds
+    or does not apply."""
+    if len(model["cons"]) != 1 or model["cons"][0][0] != "alldiff" or model["cons"][0][1] != "bnd":
+        return None
+    pairs = model["cons"][0][2]
+    if len({x for x, _ in pairs}) != len(pairs) or not all(doms[x] for x, _ in pairs):
+        return None
+    intervals = {x: range(min(doms[x]), max(doms[x]) + 1) for x, _ in pairs}
+    size = 1
+    for r in intervals.values():
+        size *= len(r)
+    if size > BRUTE_LIMIT:
+        return None
+    COUNTS["bounds"] += 1
+    for x, offset in pairs:
+        for bound in (min(doms[x]), max(doms[x])):
+            others = [(y, o) for y, o in pairs if y != x]
+            if not any(len({bound + offset} | {v + o for (y, o), v in zip(others, vals)}) == len(pairs)
+                       for vals in itertools.product(*(intervals[y] for y, _ in others))):
+                return f"not bounds consistent: x{x} = {bound} has no support within the intervals {intervals}"
+    return None
+
 
 def single_dc_claim(model):
     """For a one-constraint model whose propagator claims domain consistency: the supported values per variable."""
@@ -502,6 +529,9 @@ def check(model, mode, answer, rng_case):
             for i, v in enumerate(s):
                 if v not in doms[i]:
                     return f"root propagation removed {v} from x{i}, used by solution {s}"
+        bounds_message = check_bounds_claim(model, doms)
+        if bounds_message is not None:
+            return bounds_message
         claim = single_dc_claim(model)
         if claim is not None:
             COUNTS["dc"] += 1
@@ -572,9 +602,9 @@ def random_search(rng):
     return s
 
 
-def shrink(driver, model, mode, search, rng):
+def shrink(driver, model, mode, search, slice_nodes, rng):
     def fails(m):
-        return check(m, mode, run_driver(driver, [(m, mode, search)])[0], rng) is not None
+        return check(m, mode, run_driver(driver, [(m, mode, search, slice_nodes)])[0], rng) is not None
     current = model
     changed = True
     while changed:
@@ -626,18 +656,20 @@ def main():
                 while c is None or c[0] not in ("element", "table", "abs", "alldiff"):
                     c = random_constraint(rng, n, [])
                 if c[0] == "alldiff":
-                    c = ("alldiff", "dom", c[2])
+                    c = ("alldiff", rng.choice(["dom", "bnd"]), c[2])
                 model = dict(model, cons=[c], obj=None)
-            batch.append((model, mode, search, mode_tag))
-        answers = run_driver(args.driver, [(m, mode, s) for m, mode, s, _ in batch])
-        for k, ((model, mode, search, tag), answer) in enumerate(zip(batch, answers)):
+            # A quarter of the searches run in slices of a few decisions (csp::searcher): same answers expected.
+            slice_nodes = rng.randint(1, 5) if rng.random() < 0.25 else 0
+            batch.append((model, mode, search, mode_tag, slice_nodes))
+        answers = run_driver(args.driver, [(m, mode, s, sl) for m, mode, s, _, sl in batch])
+        for k, ((model, mode, search, tag, slice_nodes), answer) in enumerate(zip(batch, answers)):
             message = check(model, tag, answer, rng)
             if message is not None:
                 print(f"fuzz/csp.py: DISAGREEMENT, seed {args.seed}, case {done + k}: {message}")
-                print(f"  search {search}, mode {mode}")
-                small = shrink(args.driver, model, mode, search, rng) if "budget" not in tag else model
+                print(f"  search {search}, mode {mode}, slice {slice_nodes}")
+                small = shrink(args.driver, model, mode, search, slice_nodes, rng) if "budget" not in tag else model
                 print("  shrunk model:")
-                print("    " + encode(small, mode, search).replace("\n", "\n    "))
+                print("    " + encode(small, mode, search, slice_nodes).replace("\n", "\n    "))
                 sys.exit(1)
         done += len(batch)
     print(f"fuzz/csp.py: seed {args.seed}, {done} cases agree ({COUNTS})")

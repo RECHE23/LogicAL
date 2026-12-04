@@ -15,6 +15,9 @@
  *        consistency (Régin, on the matching and strongly connected components of `logical::graph`) or value
  *        elimination; `element`, `table` (compact-table), `abs`: domain consistency; `clause`: unit propagation;
  *        `minimum`, `maximum`, `times`: bounds consistency.
+ *        The domain-consistency claims hold for a constraint over distinct variables. A variable in several
+ *        positions is filtered soundly but through a relaxation (each position taken as its own variable), and its
+ *        propagator is then rerun until nothing changes rather than trusted to be its own fixed point.
  */
 #ifndef LOGICAL_CSP_ENGINE_HPP
 #define LOGICAL_CSP_ENGINE_HPP
@@ -228,7 +231,7 @@ namespace logical::csp::detail {
       p.rel        = c.rel;
       p.mode       = c.mode;
       p.band       = band;
-      p.idempotent = idempotent;
+      p.idempotent = idempotent && !aliased(c.vars);
       p.b          = c.b;
       p.rhs        = c.rhs;
       p.vars_begin = vars_.size();
@@ -241,6 +244,14 @@ namespace logical::csp::detail {
       props_.push_back(p);
       queue_[band].push_back(id);
       return id;
+    }
+
+    // Whether a variable appears twice: filtering one position can then remove support from another, so one run of
+    // a domain-consistent propagator is no longer its own fixed point.
+    [[nodiscard]] static constexpr bool aliased(std::vector<std::uint32_t> vars)
+    {
+      std::ranges::sort(vars);
+      return std::ranges::adjacent_find(vars) != vars.end();
     }
 
     constexpr void watch_all(std::uint32_t p, std::uint8_t events)
@@ -642,8 +653,10 @@ namespace logical::csp::detail {
       }
       for (std::size_t i {0}; i < n; ++i) {
         for (const std::uint32_t j : adjacency[i]) {
-          if (matching.left_mate[i] != j && !reached[j] && scc.label[i] != scc.label[n + j]) {
-            (void)remove(var_at(p, i), values_[j] - data_at(p, i));
+          // A variable in several positions loses a value for all of them: possibly a mate, possibly its last.
+          if (matching.left_mate[i] != j && !reached[j] && scc.label[i] != scc.label[n + j]
+              && !remove(var_at(p, i), values_[j] - data_at(p, i))) {
+            return false;
           }
         }
       }
@@ -675,8 +688,9 @@ namespace logical::csp::detail {
       }
       std::ranges::sort(values_);
       for (std::int64_t v {store_.min(y)}; v <= store_.max(y); v = store_.next(y, v)) {
-        if (!std::ranges::binary_search(values_, v)) {
-          (void)remove(y, v);
+        // With y the index variable itself, this removal can empty the domain.
+        if (!std::ranges::binary_search(values_, v) && !remove(y, v)) {
+          return false;
         }
       }
       return true;
@@ -714,8 +728,9 @@ namespace logical::csp::detail {
           for (std::size_t w {0}; w < d.words && !supported; ++w) {
             supported = (d.supports[row + w] & store_.state(d.live_begin + w)) != 0;
           }
-          if (!supported) {
-            (void)remove(x, v);
+          // A variable in several columns can lose, through one column, the values its other columns need.
+          if (!supported && !remove(x, v)) {
+            return false;
           }
         }
       }

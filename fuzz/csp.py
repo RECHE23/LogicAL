@@ -17,6 +17,10 @@ objective; then a mode:
 CP-SAT runs in a forked child: a crash of the oracle itself (an internal CHECK abort, seen on a count whose counter is
 also counted) is counted as `oracle_crash` and the case falls back to brute force, never reported as a disagreement.
 
+A quarter of the constraints alias their variables (one variable in several positions: element's index as its
+result, repeated table columns, all_different, linear terms, minimum/maximum, abs, times and count), and some models
+have no variable at all or an objective without a term.
+
 Search heuristics, value orders, seeds and restarts are drawn at random. The driver (fuzz/csp_driver.cpp, built
 beforehand) reads the models on standard input. A disagreement prints the seed, the case number and a shrunk model
 (constraints removed while the disagreement persists), then the campaign exits non-zero. Without OR-Tools it skips
@@ -60,9 +64,19 @@ def random_domain(rng):
     return values
 
 
+def pick(rng, n, k):
+    """k variables of n: distinct, or, one time in four, drawn with replacement (aliased: one variable in several
+    positions of a constraint)."""
+    if n == 0:
+        return []
+    if rng.random() < 0.25:
+        return [rng.randrange(n) for _ in range(k)]
+    return rng.sample(range(n), min(k, n))
+
+
 def random_terms(rng, n, k):
-    xs = rng.sample(range(n), min(k, n))
-    if rng.random() < 0.1:
+    xs = pick(rng, n, k)
+    if xs and rng.random() < 0.1:
         xs.append(rng.choice(xs))  # a repeated variable: like terms merge
     return [(rng.choice([-3, -2, -1, 1, 1, 2, 3]), x) for x in xs]
 
@@ -78,35 +92,45 @@ def random_constraint(rng, n, bools):
         return ("reif", rng.choice(["eq", "imp"]), rng.choice(bools), rng.choice(["le", "eq", "ne"]),
                 rng.randint(-5, 5), random_terms(rng, n, rng.randint(1, 3)))
     if kind == "alldiff":
-        xs = rng.sample(range(n), rng.randint(2, min(n, 5)))
+        xs = pick(rng, n, rng.randint(2, min(n, 5)))
         offs = [rng.choice([0, 0, rng.randint(-3, 3)]) for _ in xs]
         return ("alldiff", rng.choice(["dom", "val"]), list(zip(xs, offs)))
     if kind == "element":
-        x, y = rng.sample(range(n), 2)
+        x, y = pick(rng, n, 2)
         return ("element", x, y, [rng.randint(-4, 6) for _ in range(rng.randint(1, 8))])
     if kind == "table":
-        xs = rng.sample(range(n), rng.randint(1, min(n, 3)))
+        xs = pick(rng, n, rng.randint(1, min(n, 3)))
         tuples = [[rng.randint(-3, 6) for _ in xs] for _ in range(rng.randint(0, 12))]
         return ("table", xs, tuples)
     if kind == "clause":
         if not bools:
             return None
-        lits = [(b, rng.random() < 0.5) for b in rng.sample(bools, rng.randint(1, min(len(bools), 4)))]
+        lits = [(bools[i], rng.random() < 0.5) for i in pick(rng, len(bools), rng.randint(1, min(len(bools), 4)))]
         return ("clause", lits)
     if kind in ("min", "max"):
-        xs = rng.sample(range(n), rng.randint(2, min(n, 4)))
+        xs = pick(rng, n, rng.randint(2, min(n, 4)))
         return (kind, xs[0], xs[1:])
     if kind == "abs":
-        y, x = rng.sample(range(n), 2)
+        y, x = pick(rng, n, 2)
         return ("abs", y, x)
     if kind == "times":
-        if n < 3:
-            return None
-        z, x, y = rng.sample(range(n), 3)
+        z, x, y = [rng.randrange(n) for _ in range(3)] if n < 3 or rng.random() < 0.25 else rng.sample(range(n), 3)
         return ("times", z, x, y)
-    xs = rng.sample(range(n), rng.randint(1, min(n, 4)))
-    cnt = rng.choice([x for x in range(n) if x not in xs] or [xs[0]])
+    xs = pick(rng, n, rng.randint(1, min(n, 4)))
+    cnt = rng.choice([x for x in range(n) if x not in xs] or [xs[0]]) if rng.random() < 0.75 else rng.choice(xs)
     return ("count", cnt, rng.randint(-1, 3), xs)
+
+
+def constant_model(rng):
+    """No variable at all, or an objective without a term: only constants decide."""
+    if rng.random() < 0.5:
+        cons = [("lin", rng.choice(["le", "eq", "ne"]), rng.randint(-2, 2), []) for _ in range(rng.randint(0, 2))]
+        obj = (rng.choice(["minimize", "maximize"]), [], rng.randint(-9, 9)) if rng.random() < 0.7 else None
+        return {"doms": [], "cons": cons, "obj": obj}
+    model = random_model(rng, objective_chance=0.0)
+    x = rng.randrange(len(model["doms"]))
+    model["obj"] = (rng.choice(["minimize", "maximize"]), rng.choice([[], [(1, x), (-1, x)]]), rng.randint(-9, 9))
+    return model
 
 
 def random_model(rng, objective_chance=0.3):
@@ -133,7 +157,7 @@ def random_model(rng, objective_chance=0.3):
             cons.append(c)
     obj = None
     if rng.random() < objective_chance:
-        obj = (rng.choice(["minimize", "maximize"]), random_terms(rng, n, rng.randint(1, n)))
+        obj = (rng.choice(["minimize", "maximize"]), random_terms(rng, n, rng.randint(1, n)), rng.randint(-5, 5))
     return {"doms": doms, "cons": cons, "obj": obj}
 
 
@@ -152,7 +176,7 @@ def adversarial_model(rng):
         doms = [list(range(0, rng.randint(1, 9))) for _ in range(n)]
         cons = [("lin", "eq", rng.randint(0, 3 * n), [(rng.choice([1, 2, 3]), x) for x in range(n)])]
         cons.append(("lin", "ne", rng.randint(0, 5), [(1, x) for x in range(n)]))
-        return {"doms": doms, "cons": cons, "obj": ("maximize", [(rng.randint(-2, 3), x) for x in range(n)])}
+        return {"doms": doms, "cons": cons, "obj": ("maximize", [(rng.randint(-2, 3), x) for x in range(n)], 0)}
     if pick == 2:
         doms = [[0, 1] for _ in range(rng.randint(2, 6))]
         n = len(doms)
@@ -212,7 +236,7 @@ def valid(model, a):
 
 
 def objective(model, a):
-    return sum(k * a[x] for k, x in model["obj"][1])
+    return sum(k * a[x] for k, x in model["obj"][1]) + model["obj"][2]
 
 
 def space(model):
@@ -277,7 +301,7 @@ def cp_solve(model, with_objective=True):
     """(status, objective) with status in sat / unsat / optimal."""
     m, xs = cp_build(model)
     if with_objective and model["obj"]:
-        expr = sum(k * xs[x] for k, x in model["obj"][1])
+        expr = sum(k * xs[x] for k, x in model["obj"][1]) + model["obj"][2]
         (m.Minimize if model["obj"][0] == "minimize" else m.Maximize)(expr)
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 1
@@ -360,6 +384,8 @@ def brute_solve(model):
 
 
 def oracle_solve(model):
+    if not model["doms"]:
+        return brute_solve(model)  # nothing for CP-SAT to decide: the constants alone
     result = guarded(cp_solve, model)
     if result is None and space(model) <= BRUTE_LIMIT:
         result = brute_solve(model)
@@ -405,8 +431,8 @@ def encode(model, mode, search):
         elif kind == "count":
             lines.append(f"count {c[1]} {c[2]} " + " ".join(map(str, [len(c[3])] + c[3])))
     if model["obj"]:
-        sense, ts = model["obj"]
-        lines.append(f"{sense} " + " ".join(map(str, [len(ts)] + [v for t in ts for v in t])))
+        sense, ts, constant = model["obj"]
+        lines.append(f"{sense} " + " ".join(map(str, [len(ts)] + [v for t in ts for v in t] + [constant])))
     lines.append("search " + search)
     lines.append("mode " + mode)
     lines.append("e")
@@ -443,6 +469,10 @@ def single_dc_claim(model):
     c = model["cons"][0]
     if c[0] not in ("element", "table", "abs") and not (c[0] == "alldiff" and c[1] == "dom"):
         return None
+    scope = {"element": lambda: [c[1], c[2]], "table": lambda: c[1], "abs": lambda: [c[1], c[2]],
+             "alldiff": lambda: [x for x, _ in c[2]]}[c[0]]()
+    if len(set(scope)) != len(scope):
+        return None  # the claim is for distinct variables; aliased, the propagators filter a sound relaxation
     if space(model) > BRUTE_LIMIT:
         return None
     sols = brute_solutions(model)
@@ -493,7 +523,7 @@ def check(model, mode, answer, rng_case):
             return None
         if space(model) <= BRUTE_LIMIT:
             expected = brute_solutions(model)
-            if python_constraint is not None and rng_case.random() < 0.2:
+            if python_constraint is not None and model["doms"] and rng_case.random() < 0.2:
                 COUNTS["pyconstraint"] += 1
                 other = pyconstraint_all(model)
                 if sorted(other) != sorted(expected):
@@ -506,7 +536,7 @@ def check(model, mode, answer, rng_case):
             return f"{len(got)} solutions, expected {len(expected)}"
         return None
     status = answer[0][2:]
-    values = next((ints(line) for line in answer if line.startswith("v ")), None)
+    values = next((ints(line) for line in answer if line == "v" or line.startswith("v ")), None)
     obj = next((int(line[2:]) for line in answer if line.startswith("o ")), None)
     if status == "UNKNOWN":
         COUNTS["unknown"] += 1
@@ -572,7 +602,8 @@ def main():
     while done < args.iterations:
         batch = []
         for _ in range(min(BATCH, args.iterations - done)):
-            model = adversarial_model(rng) if rng.random() < 0.15 else random_model(rng)
+            r = rng.random()
+            model = adversarial_model(rng) if r < 0.15 else constant_model(rng) if r < 0.2 else random_model(rng)
             r = rng.random()
             if r < 0.45:
                 mode = "solve"
@@ -588,7 +619,7 @@ def main():
                 mode_tag = "solve budget"
             else:
                 mode_tag = mode
-            if mode_tag.startswith("root") and rng.random() < 0.5:
+            if mode_tag.startswith("root") and model["doms"] and rng.random() < 0.5:
                 # A single domain-consistent constraint, to test the claim.
                 n = len(model["doms"])
                 c = None

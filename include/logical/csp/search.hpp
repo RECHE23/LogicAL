@@ -376,12 +376,14 @@ namespace logical::csp {
   {
     detail::searcher search {m, options, true};
     result           out;
+    bool             incumbent {false}; // a model without variables has an empty solution
     while (true) {
       const detail::step s {search.next()};
       if (s == detail::step::solution) {
         search.found();
         out.values = search.values();
         out.status = status::satisfiable;
+        incumbent  = true;
         if (!m.has_objective()) {
           break;
         }
@@ -391,10 +393,10 @@ namespace logical::csp {
         continue;
       }
       if (s == detail::step::exhausted) {
-        out.status = out.values.empty() ? status::unsatisfiable : status::optimal; // a satisfaction search stops at
-                                                                                   // its first solution
+        out.status = incumbent ? status::optimal : status::unsatisfiable; // a satisfaction search stops at its
+                                                                          // first solution
       } else {
-        out.status = out.values.empty() ? status::unknown : status::satisfiable;
+        out.status = incumbent ? status::satisfiable : status::unknown;
       }
       break;
     }

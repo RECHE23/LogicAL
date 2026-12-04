@@ -37,6 +37,10 @@ namespace logical::csp {
     std::uint32_t id {0}; //!< The index.
   };
 
+  //! \brief The largest magnitude of a coefficient, and of the sum of the terms' magnitudes over the initial domains,
+  //!        in a linear constraint or objective, after like terms are merged.
+  inline constexpr std::int64_t linear_limit {std::int64_t {2'305'843'009'213'693'952}}; // 2^61
+
   //! \brief One term `coef * x` of a linear expression.
   struct term
   {
@@ -44,11 +48,36 @@ namespace logical::csp {
     var          x {};     //!< The variable.
   };
 
+  namespace detail {
+
+    //! \brief `v`, checked against `linear_limit`. \throws std::out_of_range if its magnitude exceeds it.
+    constexpr std::int64_t checked_linear(std::int64_t v)
+    {
+      if (v > linear_limit || v < -linear_limit) {
+        throw std::out_of_range("logical::csp: a coefficient or constant exceeds linear_limit");
+      }
+      return v;
+    }
+
+    //! \brief `a · k`, `a` within `linear_limit`. \throws std::out_of_range if the product exceeds it.
+    constexpr std::int64_t checked_product(std::int64_t a, std::int64_t k)
+    {
+      const std::int64_t magnitude {a < 0 ? -a : a}; // `a` is within linear_limit, its negation exact
+      if (magnitude != 0 && (k > linear_limit / magnitude || k < -(linear_limit / magnitude))) {
+        throw std::out_of_range("logical::csp: a product of coefficients exceeds linear_limit");
+      }
+      return a * k;
+    }
+
+  } // namespace detail
+
   /*!
    * \brief A linear expression `Σ coef·x + constant`.
    *
    *        Built implicitly from a variable or an integer, and combined with `+`, `-` and multiplication by an
-   *        integer; the product of two expressions is not linear (post `model::times` instead).
+   *        integer; the product of two expressions is not linear (post `model::times` instead). Every operator checks
+   *        its operands and its result against `linear_limit` (throwing `std::out_of_range`), so no arithmetic on an
+   *        expression overflows.
    */
   struct linear_expr
   {
@@ -58,24 +87,38 @@ namespace logical::csp {
     //! \brief The expression `0`.
     constexpr linear_expr() = default;
 
-    //! \brief The constant expression `c`.
-    constexpr linear_expr(std::int64_t c) : constant {c} {} // NOLINT(hicpp-explicit-conversions): `x + 1`
+    //! \brief The constant expression `c`. \throws std::out_of_range if `|c|` exceeds `linear_limit`.
+    constexpr linear_expr(std::int64_t c) : constant {detail::checked_linear(c)} {} // NOLINT(hicpp-explicit-conversions): `x + 1`
 
     //! \brief The expression `x`.
     constexpr linear_expr(var x) : terms {term {.coef = 1, .x = x}} {} // NOLINT(hicpp-explicit-conversions): `2 * x`
+
+    //! \brief This expression, every coefficient and the constant checked against `linear_limit`.
+    //! \throws std::out_of_range if one exceeds it (possible only for an expression whose fields were set directly).
+    [[nodiscard]] constexpr const linear_expr& checked() const
+    {
+      for (const term& t : terms) {
+        (void)detail::checked_linear(t.coef);
+      }
+      (void)detail::checked_linear(constant);
+      return *this;
+    }
   };
 
-  //! \brief `a + b`.
+  //! \brief `a + b`. \throws std::out_of_range if an operand or the constant exceeds `linear_limit`.
   [[nodiscard]] constexpr linear_expr operator+(linear_expr a, const linear_expr& b)
   {
+    (void)a.checked();
+    (void)b.checked();
     a.terms.insert(a.terms.end(), b.terms.begin(), b.terms.end());
-    a.constant += b.constant;
+    a.constant = detail::checked_linear(a.constant + b.constant);
     return a;
   }
 
-  //! \brief `-a`.
+  //! \brief `-a`. \throws std::out_of_range if a coefficient or the constant exceeds `linear_limit`.
   [[nodiscard]] constexpr linear_expr operator-(linear_expr a)
   {
+    (void)a.checked();
     for (term& t : a.terms) {
       t.coef = -t.coef;
     }
@@ -83,20 +126,21 @@ namespace logical::csp {
     return a;
   }
 
-  //! \brief `a - b`.
+  //! \brief `a - b`. \throws std::out_of_range as `+` does.
   [[nodiscard]] constexpr linear_expr operator-(linear_expr a, const linear_expr& b) { return std::move(a) + -b; }
 
-  //! \brief `k * a`.
+  //! \brief `k * a`. \throws std::out_of_range if a coefficient, the constant or a product exceeds `linear_limit`.
   [[nodiscard]] constexpr linear_expr operator*(std::int64_t k, linear_expr a)
   {
+    (void)a.checked();
     for (term& t : a.terms) {
-      t.coef *= k;
+      t.coef = detail::checked_product(t.coef, k);
     }
-    a.constant *= k;
+    a.constant = detail::checked_product(a.constant, k);
     return a;
   }
 
-  //! \brief `a * k`.
+  //! \brief `a * k`. \throws std::out_of_range as `k * a` does.
   [[nodiscard]] constexpr linear_expr operator*(linear_expr a, std::int64_t k) { return k * std::move(a); }
 
   //! \brief How a linear constraint compares its expression with zero.
@@ -191,10 +235,6 @@ namespace logical::csp {
     std::vector<std::uint32_t> vars;                              //!< The variables.
     std::vector<std::int64_t>  data;                              //!< Coefficients, offsets, values or tuples.
   };
-
-  //! \brief The largest magnitude of a coefficient, and of the sum of the terms' magnitudes over the initial domains,
-  //!        in a linear constraint or objective, after like terms are merged.
-  inline constexpr std::int64_t linear_limit {std::int64_t {2'305'843'009'213'693'952}}; // 2^61
 
   /*!
    * \brief A constraint model: variables with their initial domains, constraints, and an optional objective.

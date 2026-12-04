@@ -15,7 +15,7 @@
 //   min <y> <k> <x1> … | max <y> <k> <x1> …
 //   abs <y> <x> | times <z> <x> <y>
 //   count <n> <value> <k> <x1> …       n = |{i : x_i = value}|
-//   minimize <k> <a1> <x1> … | maximize <k> <a1> <x1> …   (constant 0)
+//   minimize <k> <a1> <x1> … [<c>] | maximize <k> <a1> <x1> … [<c>]   (c: the constant, 0 by default)
 //   search <input_order|first_fail|dom_wdeg> <min|max|split|random> <seed> <restarts 0|1> [<max_nodes>]
 //   mode <solve|all <limit>|root>       default solve
 //   time                                report the solve's time
@@ -206,10 +206,17 @@ namespace {
       const csp::var     n {read_var(in)};
       const std::int64_t value {read_int(in)};
       p.m.count(read_vars(in, read_int(in)), value, n);
-    } else if (tag == "minimize") {
-      p.m.minimize(read_sum(in));
-    } else if (tag == "maximize") {
-      p.m.maximize(read_sum(in));
+    } else if (tag == "minimize" || tag == "maximize") {
+      csp::linear_expr e {read_sum(in)};
+      std::int64_t     constant {0};
+      if (in >> constant) {
+        e = std::move(e) + constant;
+      }
+      if (tag == "minimize") {
+        p.m.minimize(e);
+      } else {
+        p.m.maximize(e);
+      }
     } else if (tag == "search") {
       std::string vars;
       std::string values;
@@ -285,7 +292,7 @@ namespace {
           out += "s OPTIMAL\n";
           break;
       }
-      if (!r.values.empty()) {
+      if (r.status == csp::status::satisfiable || r.status == csp::status::optimal) { // values may be empty
         print_values(out, 'v', r.values);
         if (p.m.has_objective()) {
           out += "o " + std::to_string(r.objective) + "\n";

@@ -99,7 +99,9 @@ setup(
     ext_modules=[
         Extension(
             "logical._logical",
-            sources=[os.path.join("python", "src", "_logical.cpp")],
+            # One unit per layer (sat, graph, sets) beside the module's registration; binding.hpp is what they share.
+            sources=[os.path.join("python", "src", name + ".cpp") for name in ("_logical", "sat", "graph", "sets")],
+            depends=[os.path.join("python", "src", "binding.hpp")],
             include_dirs=["include", _sciforge_include()],
             extra_compile_args=compile_args,
             extra_link_args=link_args,

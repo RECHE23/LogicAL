@@ -2,12 +2,16 @@ r"""LogicAL — discrete and logical problems, exposed to Python.
 
 LogicAL is a header-only C++20 library whose every algorithm also runs during compilation: satisfiability (CDCL),
 graphs, finite sets and relations, first-order terms and resolution, and finite-domain constraints. This package
-carries the headers (:func:`get_include`) and the compiled extension, ``logical._logical``; the layers gain their
-Python functions as they are bound.
+carries the headers (:func:`get_include`) and the compiled extension, ``logical._logical``, under three modules:
+
+* :mod:`logical.sat` — the CDCL solver (PySAT's interface), DIMACS, cardinality encodings;
+* :mod:`logical.graph` — traversals, paths, flows, matchings, colourings, cliques… (networkx's names and inputs);
+* :mod:`logical.sets` — relations and their closures, partial orders, counting and enumerating.
 
     import logical
     logical.__version__      # the package's version, the extension's too
     logical.get_include()    # the directory to add to a C++ include path
+    logical.sat.solve([[1, 2], [-1]])   # [-1, 2]; the modules load on first use
 
 A failure inside the extension raises :class:`error`.
 """
@@ -23,6 +27,18 @@ __version__ = "2026.12.0"
 if _logical.version() != __version__:  # pragma: no cover - a stale in-place build
     raise ImportError(f"logical: the extension was built as {_logical.version()}, the package is {__version__}: "
                       "rebuild it (make python)")
+
+
+_SUBMODULES = ("sat", "graph", "sets")
+
+
+def __getattr__(name):
+    """Loads logical.sat, logical.graph and logical.sets on first use, so that ``import logical`` stays light."""
+    if name in _SUBMODULES:
+        import importlib  # pylint: disable=import-outside-toplevel
+
+        return importlib.import_module(f"logical.{name}")
+    raise AttributeError(f"module 'logical' has no attribute {name!r}")
 
 
 def get_include():

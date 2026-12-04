@@ -113,14 +113,54 @@ int main()
 }
 ```
 
-Python: the package carries the headers and the compiled extension; the layers' functions are **planned** and will
-be bound as each layer is completed.
+Python: the package carries the headers and the compiled extension, and binds the `sat`, `graph` and `sets`
+layers (the `logic` and `csp` layers will follow). The names follow PySAT and networkx, so that code written for them
+moves over with few changes; results are plain lists, dicts, sets and tuples.
 
 ```python
 import logical
 logical.__version__      # "2026.12.0"
 logical.get_include()    # the directory holding <logical/logical.hpp>, for a C++ build
+
+from logical import sat, graph, sets
+
+with sat.Solver(bootstrap_with=[[1, 2], [-1, 2], [-2, 3]]) as s:   # PySAT's Solver interface
+    s.solve()                      # True
+    s.model()                      # [-1, 2, 3]
+    s.solve(assumptions=[-3])      # False; s.core() == [-3]
+sat.at_most_k([1, 2, 3, 4], 2)     # clauses, auxiliary variables from 5
+sat.read_dimacs(open("f.cnf").read())
+
+g = graph.Graph(4, [(0, 1), (1, 2, 5), (2, 3)])     # or Graph(networkx_graph), Graph({u: [v, ...]})
+graph.shortest_path_lengths(g, 0)                   # {0: 0, 1: 1, 2: 6, 3: 7}
+graph.maximum_flow(g, 0, 3)                         # (1, {0: {1: 1}, ...})
+graph.greedy_color(networkx_graph)                  # networkx graphs are taken directly, labels kept
+
+order = sets.Relation(4, [(0, 1), (1, 2)]).reflexive_transitive_closure()
+sets.hasse_diagram(order).pairs()                   # [(0, 1), (1, 2)]
+sets.bell(30)                                       # 846749014511809332450147, exact past 64 bits
+list(sets.set_partitions("abc"))                    # enumerators are iterators, as itertools'
 ```
+
+- **`logical.sat`**: `Solver` (`add_clause`, `add_clauses`/`append_formula`, `new_var`, `solve(assumptions,
+  conflict_limit)` → `True`/`False`/`None`, `model`, `core`, `value`, `proof` (DRAT), `enum_models`, `stats`,
+  `interrupt`, the cardinality constraints, PySAT's `get_model`/`get_core`/`solve_limited`/`conf_budget`…, a context
+  manager); `solve(clauses)`; `read_dimacs`/`to_dimacs`; `at_most_one`, `exactly_one`, `at_most_k`, `at_least_k`,
+  `exactly_k`; `pigeonhole`, `random_k_cnf`; `check_proof`. A search runs without the GIL and stops on Ctrl-C.
+- **`logical.graph`**: immutable `Graph`/`DiGraph` (vertex count and edges, networkx graphs, adjacency dicts,
+  labelled edge lists); `bfs`, `dfs_preorder_nodes`, `connected_components`, `strongly_connected_components`,
+  `topological_sort`, `is_bipartite`, `shortest_path_lengths`/`shortest_path` (Dijkstra, Bellman–Ford, BFS),
+  `all_pairs_shortest_path_lengths`, `minimum_spanning_tree`, `maximum_flow`/`minimum_cut`,
+  `max_bipartite_matching`, `maximum_matching`, `greedy_color`, `max_clique`, `bridges`, `articulation_points`,
+  `eulerian_circuit`/`eulerian_path`, `transitive_closure`. Weights are exact 64-bit integers.
+- **`logical.sets`**: immutable, hashable `Relation` (properties, closures, composition, image, `|`, `&`),
+  `equivalence_classes`, `hasse_diagram`, the order functions (extremal elements, bounds, suprema, chains,
+  antichains, linear extension, Dilworth); `binomial`, `factorial`, `stirling2`, `bell`; the iterators `power_set`,
+  `combinations`, `permutations`, `set_partitions`, `product`.
+
+Wrong types raise `TypeError`, bad values `ValueError`, vertices or elements out of range `IndexError`; a mutable
+object used by two threads at once raises `RuntimeError`. Timings against PySAT and networkx are in
+[BENCHMARKS.md](BENCHMARKS.md).
 
 ## Computing during compilation
 

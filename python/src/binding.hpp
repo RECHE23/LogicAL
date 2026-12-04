@@ -1,0 +1,398 @@
+// LogicAL: the Python extension module (CPython Limited API, abi3), logical._logical. The helpers every unit shares,
+// each `inline` or a template: the reading of Python arguments (integers, iterables), the building of results (lists,
+// tuples), the translation of C++ exceptions into Python ones, the GIL policy and the guard that keeps a mutable
+// object to one thread at a time. The layers are bound in sat.cpp, graph.cpp and sets.cpp; the module and its
+// registration in _logical.cpp.
+#ifndef LOGICAL_PYTHON_BINDING_HPP
+#define LOGICAL_PYTHON_BINDING_HPP
+
+#define PY_SSIZE_T_CLEAN
+// Py_LIMITED_API (0x030B0000, abi3) comes from setup.py, which leaves it out for a free-threaded CPython: its headers
+// refuse the limited API, and that build is a wheel of its own.
+#include <Python.h>
+
+#include <sciforge/binding/class.hpp>
+#include <sciforge/binding/convert.hpp>
+#include <sciforge/binding/dispatch.hpp>
+#include <sciforge/binding/error.hpp>
+#include <sciforge/binding/gil.hpp>
+#include <sciforge/binding/module.hpp>
+
+#include <atomic>
+#include <climits>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <new>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+// The module error type (logical.error) is created by SCIFORGE_MODULE in _logical.cpp and reached through this
+// fixed-name getter.
+SCIFORGE_BINDING_ERROR_GETTER;
+
+namespace logical_binding {
+
+  namespace sb = sciforge::binding;
+
+  //! The module builder every unit registers its functions and types with.
+  using module = sb::module_builder<&sciforge_module_error>;
+
+  void register_sat(module& m);
+  void register_graph(module& m);
+  void register_sets(module& m);
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // Errors. No C++ exception crosses the C API: every entry point ends in set_python_error, which names the Python
+  // exception of the in-flight C++ one.
+  // ------------------------------------------------------------------------------------------------------------------
+
+  //! A Python exception decided in C++: its type (a PyExc_* object) and its message.
+  struct python_error : std::runtime_error
+  {
+    PyObject* type;
+
+    python_error(PyObject* kind, const std::string& message) : std::runtime_error {message}, type {kind} {}
+  };
+
+  //! Throws the Python exception `type(message)`.
+  [[noreturn]] inline void raise(PyObject* type, const std::string& message)
+  {
+    throw python_error {type, message};
+  }
+
+  /*!
+   * Sets the Python error of the in-flight C++ exception: a python_error as itself, a cast_error as TypeError,
+   * bad_alloc as MemoryError, invalid_argument and length_error (a size past a limit) as ValueError, out_of_range as
+   * IndexError, overflow_error as OverflowError, an error already set as it stands, anything else as logical.error.
+   * Called from a handler only.
+   */
+  inline void set_python_error()
+  {
+    try {
+      throw;
+    }
+    catch (const sb::error_already_set&) {
+      // The Python error stands.
+    }
+    catch (const python_error& raised) {
+      PyErr_SetString(raised.type, raised.what());
+    }
+    catch (const sb::cast_error& refused) {
+      PyErr_SetString(PyExc_TypeError, refused.what());
+    }
+    catch (const std::bad_alloc&) {
+      PyErr_NoMemory();
+    }
+    catch (const std::invalid_argument& refused) {
+      PyErr_SetString(PyExc_ValueError, refused.what());
+    }
+    catch (const std::length_error& refused) {
+      PyErr_SetString(PyExc_ValueError, refused.what());
+    }
+    catch (const std::out_of_range& refused) {
+      PyErr_SetString(PyExc_IndexError, refused.what());
+    }
+    catch (const std::overflow_error& refused) {
+      PyErr_SetString(PyExc_OverflowError, refused.what());
+    }
+    catch (...) {
+      sb::set_cpp_error(sciforge_module_error());
+    }
+  }
+
+  /*!
+   * Runs `body` and returns its value; a C++ exception becomes its Python error (set_python_error) and leaves as
+   * error_already_set, which the substrate's dispatch passes through untouched. The functions bound by `def` wrap their
+   * bodies in it, so that their errors carry the Python types above rather than the substrate's default.
+   */
+  template <class F>
+  decltype(auto) translated(F&& body)
+  {
+    try {
+      return std::forward<F>(body)();
+    }
+    catch (const sb::error_already_set&) {
+      throw;
+    }
+    catch (...) {
+      set_python_error();
+      throw sb::error_already_set {};
+    }
+  }
+
+  /*!
+   * Runs `body` with every std::out_of_range it throws read as an overflow: for the algorithms whose arguments were
+   * checked beforehand, where that exception can only mean a sum past `std::int64_t`.
+   */
+  template <class F>
+  decltype(auto) overflow_checked(F&& body)
+  {
+    try {
+      return std::forward<F>(body)();
+    }
+    catch (const std::out_of_range& overflow) {
+      raise(PyExc_OverflowError, overflow.what());
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // References.
+  // ------------------------------------------------------------------------------------------------------------------
+
+  //! An owned (strong) reference, released when it goes out of scope.
+  class ref
+  {
+  public:
+    ref() noexcept = default;
+
+    explicit ref(PyObject* owned) noexcept : object_ {owned} {}
+
+    ref(const ref&)            = delete;
+    ref& operator=(const ref&) = delete;
+
+    ref(ref&& other) noexcept : object_ {std::exchange(other.object_, nullptr)} {}
+
+    ref& operator=(ref&& other) noexcept
+    {
+      if (this != &other) {
+        Py_XDECREF(object_);
+        object_ = std::exchange(other.object_, nullptr);
+      }
+      return *this;
+    }
+
+    ~ref() { Py_XDECREF(object_); }
+
+    [[nodiscard]] PyObject* get() const noexcept { return object_; }
+
+    //! Hands the reference over to the caller.
+    [[nodiscard]] PyObject* release() noexcept { return std::exchange(object_, nullptr); }
+
+    explicit operator bool() const noexcept { return object_ != nullptr; }
+
+  private:
+    PyObject* object_ {nullptr};
+  };
+
+  //! `object` as an owned reference; a null one (a failed Python call, its error set) throws error_already_set.
+  inline ref checked(PyObject* object)
+  {
+    if (object == nullptr) {
+      throw sb::error_already_set {};
+    }
+    return ref {object};
+  }
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // Reading arguments.
+  // ------------------------------------------------------------------------------------------------------------------
+
+  /*!
+   * Calls `visit(item)` for each item of `iterable` (a borrowed reference, alive during the call), through the
+   * iterator protocol: any iterable is taken, and a list another thread changes meanwhile is read safely.
+   */
+  template <class F>
+  void for_each_item(PyObject* iterable, const char* what, F&& visit)
+  {
+    ref iterator {PyObject_GetIter(iterable)};
+    if (!iterator) {
+      if (PyErr_ExceptionMatches(PyExc_TypeError) != 0) {
+        PyErr_Clear();
+        raise(PyExc_TypeError, std::string {what} + " must be iterable, got " + sb::py_type_name(iterable));
+      }
+      throw sb::error_already_set {};
+    }
+    while (true) {
+      ref item {PyIter_Next(iterator.get())};
+      if (!item) {
+        if (PyErr_Occurred() != nullptr) {
+          throw sb::error_already_set {};
+        }
+        return;
+      }
+      visit(item.get());
+    }
+  }
+
+  /*!
+   * The integer `object` names: an int, or an object with `__index__` (a NumPy integer), but not a bool. A value past
+   * `long long` saturates to its bound, which every caller's range check then refuses with its own message;
+   * `overflowed`, when given, tells a saturated value from the bound itself.
+   */
+  inline long long read_integer(PyObject* object, const char* what, bool* overflowed = nullptr)
+  {
+    if (PyBool_Check(object)) {
+      raise(PyExc_TypeError, std::string {what} + " must be an int, got bool");
+    }
+    ref index;
+    PyObject* number {object};
+    if (!PyLong_Check(object)) {
+      index = ref {PyNumber_Index(object)};
+      if (!index) {
+        if (PyErr_ExceptionMatches(PyExc_TypeError) != 0) {
+          PyErr_Clear();
+          raise(PyExc_TypeError, std::string {what} + " must be an int, got " + sb::py_type_name(object));
+        }
+        throw sb::error_already_set {};
+      }
+      number = index.get();
+    }
+    int             overflow {0};
+    const long long value {PyLong_AsLongLongAndOverflow(number, &overflow)};
+    if (overflow != 0) {
+      if (overflowed != nullptr) {
+        *overflowed = true;
+      }
+      return overflow > 0 ? LLONG_MAX : LLONG_MIN;
+    }
+    if (value == -1 && PyErr_Occurred() != nullptr) {
+      throw sb::error_already_set {};
+    }
+    return value;
+  }
+
+  //! A count or a size: a non-negative integer up to `limit`; ValueError otherwise.
+  inline std::size_t read_count(PyObject* object, const char* what, std::size_t limit)
+  {
+    bool            overflowed {false};
+    const long long value {read_integer(object, what, &overflowed)};
+    if (value < 0) {
+      raise(PyExc_ValueError, std::string {what} + " must be non-negative, got " + std::to_string(value));
+    }
+    if (overflowed || std::cmp_greater(value, limit)) {
+      raise(PyExc_ValueError, std::string {what} + " is too large (at most " + std::to_string(limit) + ")");
+    }
+    return static_cast<std::size_t>(value);
+  }
+
+  //! An index below `count` (a vertex, an element): IndexError otherwise, negative indices included.
+  inline std::uint32_t read_index(PyObject* object, const char* what, std::size_t count)
+  {
+    const long long value {read_integer(object, what)};
+    if (value < 0 || std::cmp_greater_equal(value, count)) {
+      raise(PyExc_IndexError, std::string {what} + " " + std::to_string(value) + " is out of range (there are " +
+                                std::to_string(count) + ")");
+    }
+    return static_cast<std::uint32_t>(value);
+  }
+
+  //! A signed 64-bit integer (a weight): OverflowError past its range.
+  inline std::int64_t read_int64(PyObject* object, const char* what)
+  {
+    bool            overflowed {false};
+    const long long value {read_integer(object, what, &overflowed)};
+    if (overflowed) {
+      raise(PyExc_OverflowError, std::string {what} + " does not fit a signed 64-bit integer");
+    }
+    return static_cast<std::int64_t>(value);
+  }
+
+  //! Every item of `iterable` read by `read(item)`, in order.
+  template <class T, class Read>
+  std::vector<T> read_vector(PyObject* iterable, const char* what, Read&& read)
+  {
+    std::vector<T> out;
+    for_each_item(iterable, what, [&](PyObject* item) { out.push_back(read(item)); });
+    return out;
+  }
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // Building results.
+  // ------------------------------------------------------------------------------------------------------------------
+
+  inline ref new_int(long long value) { return checked(PyLong_FromLongLong(value)); }
+
+  inline ref new_uint(unsigned long long value) { return checked(PyLong_FromUnsignedLongLong(value)); }
+
+  inline ref new_bool(bool value) { return ref {PyBool_FromLong(value ? 1 : 0)}; }
+
+  inline ref new_none() { return ref {Py_NewRef(Py_None)}; }
+
+  //! A list of `convert(x)` (each an owned ref) for the items x of `items`.
+  template <class Range, class Convert>
+  ref new_list(const Range& items, Convert&& convert)
+  {
+    ref        list {checked(PyList_New(static_cast<Py_ssize_t>(std::size(items))))};
+    Py_ssize_t i {0};
+    for (const auto& item : items) {
+      ref element {convert(item)};
+      PyList_SetItem(list.get(), i, element.release()); // steals the element
+      ++i;
+    }
+    return list;
+  }
+
+  //! A list of Python ints.
+  template <class Range>
+  ref new_int_list(const Range& items)
+  {
+    return new_list(items, [](auto value) { return new_int(static_cast<long long>(value)); });
+  }
+
+  //! A list of Python ints, `absent` (`no_vertex`, say) read as -1.
+  template <class Range, class T>
+  ref new_index_list(const Range& items, T absent)
+  {
+    return new_list(items, [absent](auto value) { return new_int(value == absent ? -1 : static_cast<long long>(value)); });
+  }
+
+  //! The tuple of the given owned references.
+  template <class... Refs>
+  ref new_tuple(const Refs&... items)
+  {
+    return checked(PyTuple_Pack(static_cast<Py_ssize_t>(sizeof...(Refs)), items.get()...));
+  }
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // Threads.
+  // ------------------------------------------------------------------------------------------------------------------
+
+  /*!
+   * Whether a computation of `work` units (vertices plus arcs, clauses plus variables, elements…) releases the GIL. A
+   * release and the reacquisition cost a few microseconds and, when another thread holds the GIL, up to the switch
+   * interval: below a few thousand units the computation is faster than that, and keeps it.
+   */
+  inline bool releases_gil(std::size_t work) noexcept
+  {
+    return work >= std::size_t {4096};
+  }
+
+  //! Runs `body` without the GIL when `release` holds (restored on every exit, a throw included).
+  template <class F>
+  decltype(auto) without_gil(bool release, F&& body)
+  {
+    const sb::scoped_gil_release unlocked {release};
+    return std::forward<F>(body)();
+  }
+
+  /*!
+   * Keeps a mutable object (a solver, an enumerator) to one call at a time: the GIL does not, once released around a
+   * long call, nor does a free-threaded CPython. A second call while one runs raises RuntimeError instead of racing.
+   */
+  class exclusive
+  {
+  public:
+    exclusive(std::atomic<bool>& busy, const char* what) : busy_ {busy}
+    {
+      if (busy_.exchange(true, std::memory_order_acquire)) {
+        raise(PyExc_RuntimeError, std::string {what} + " is in use by another thread");
+      }
+    }
+
+    exclusive(const exclusive&)            = delete;
+    exclusive& operator=(const exclusive&) = delete;
+    exclusive(exclusive&&)                 = delete;
+    exclusive& operator=(exclusive&&)      = delete;
+
+    ~exclusive() { busy_.store(false, std::memory_order_release); }
+
+  private:
+    std::atomic<bool>& busy_;
+  };
+
+} // namespace logical_binding
+
+#endif // LOGICAL_PYTHON_BINDING_HPP

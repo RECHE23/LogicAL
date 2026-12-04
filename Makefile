@@ -171,8 +171,12 @@ always:
 # clang-tidy over the test sources and, through them, the headers (.clang-tidy's HeaderFilterRegex matches the absolute
 # include path, which a relative -Iinclude would not give).
 LINT_SOURCES = tests/main.cpp $(wildcard tests/$(TESTS))
+# The binding's units (python/src) too, against the interpreter's headers and the limited API setup.py compiles them for.
+PYTHON_INCLUDE = $(shell $(PYTHON) -c 'import sysconfig; print(sysconfig.get_paths()["include"])')
 lint:
 	@ls $(LINT_SOURCES) | xargs -P $(JOBS) -I{} clang-tidy --quiet {} -- $(CXXSTD) -I$(CURDIR)/include -I$(SCIFORGE_INCLUDE)
+	@ls python/src/*.cpp | xargs -P $(JOBS) -I{} clang-tidy --quiet {} -- $(CXXSTD) -I$(CURDIR)/include \
+	    -I$(abspath $(SCIFORGE_INCLUDE)) -I$(PYTHON_INCLUDE) -DLOGICAL_VERSION=0 -DPy_LIMITED_API=0x030B0000
 
 lint-gate:
 	@mkdir -p $(BUILD)

@@ -14,5 +14,20 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - **The build**: a header-only CMake package (`find_package(logical)`, target `logical::logical`), the test suite on
   SciForge's harness, fuzz drivers and benchmarks built from `fuzz/*_driver.cpp` and `benchmarks/bench_*.cpp`, and
   the Makefile's gates (`make check-commit`, `check-push`, `check-release`).
-- **The Python package** `logic-al` (module `logical`): an abi3 extension on SciForge's binding substrate, for now
-  `__version__` and `get_include()`.
+- **The Python package** `logic-al` (module `logical`): an abi3 extension on SciForge's binding substrate (and a
+  wheel per free-threaded CPython), with `__version__` and `get_include()`, and three typed modules (stubs and
+  `py.typed`):
+  - `logical.sat`: `Solver`, close to PySAT's (clauses as DIMACS integers, assumptions, cores, conflict budgets,
+    `interrupt()` from another thread, DRAT proofs, `enum_models`, cardinality constraints, PySAT's method names), a
+    search without the GIL that answers Ctrl-C; `solve`, `read_dimacs`, `to_dimacs`, the cardinality encodings,
+    `pigeonhole`, `random_k_cnf`, `check_proof`.
+  - `logical.graph`: immutable `Graph` and `DiGraph`, built from a vertex count and edges or from networkx's inputs
+    (networkx graphs, adjacency dicts, labelled edge lists), whose labels the results speak; traversals, components,
+    topological order, bipartiteness, shortest paths (with `NegativeCycle`), spanning trees, maximum flow and minimum
+    cut, bipartite and general matchings, colourings, maximum clique, bridges and articulation points, Euler walks,
+    transitive closure, under networkx's names.
+  - `logical.sets`: immutable, hashable `Relation` with its properties and closures; equivalence classes; the
+    partial-order functions; the counting functions, exact past 64 bits; the enumerators as Python iterators.
+  - Their test suites (`python/tests/test_{sat,graph,sets}.py`, compared with PySAT, networkx and itertools when
+    importable), binding-level fuzz campaigns (`fuzz/py_{sat,graph,sets}.py`) and in-process timings against PySAT and
+    networkx (`benchmarks/py_bench_compare.py`, `BENCHMARKS.md`).

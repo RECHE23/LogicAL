@@ -1006,6 +1006,11 @@ namespace logical::logic {
       if (k == term_kind::integer) {
         return raise("type error: callable expected, found " + store_.to_string(g));
       }
+      if (store_.kind(f.goal) == term_kind::variable) {
+        // A goal reached through a variable is called as call(G) is: a cut in it is local to it (ISO 7.6.2).
+        goals_ = push_frame(g, goals_, height());
+        return outcome::ok;
+      }
       const std::size_t arity {store_.arity(g)};
       auto              arg = [&](std::size_t i) { return store_.arg(g, i); };
       switch (program_->role(store_.symbol(g), arity)) {

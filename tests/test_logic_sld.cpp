@@ -150,6 +150,9 @@ TEST(logic_sld_control_constructs)
   EXPECT_EQ(answers(src, "t(X), !, t(Y)"), std::string {"X = 1, Y = 1 ; X = 1, Y = 2 ; X = 1, Y = 3"});
   EXPECT_EQ(answers(src, "G = t(X), call(G)"), std::string {"G = t(1), X = 1 ; G = t(2), X = 2 ; G = t(3), X = 3"});
   EXPECT_EQ(answers(src, "G = (t(X), !), G"), std::string {"G = ','(t(1),!), X = 1"});
+  // A goal reached through a variable is call(G): its cut is local, so the outer disjunction keeps its alternative.
+  EXPECT_EQ(answers(src, "( G = !, G, fail ; true )"), std::string {"G = _0"});
+  EXPECT_EQ(answers(src, "( G = !, call(G), fail ; true )"), std::string {"G = _0"});
   EXPECT_EQ(answers(src, "true, fail ; false ; true"), std::string {"true"});
   EXPECT_EQ(answers(src, "!"), std::string {"true"});
 }

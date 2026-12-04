@@ -13,6 +13,7 @@
 namespace {
 
   using logical::graph::digraph;
+  using logical::graph::edge;
   using logical::graph::graph;
   using logical::graph::no_vertex;
   using logical::graph::unreachable;
@@ -145,4 +146,20 @@ TEST(graph_floyd_warshall)
   EXPECT_EQ(logical::graph::floyd_warshall(graph {}).vertex_count, 0);
   const std::int64_t huge {std::numeric_limits<std::int64_t>::max() - 1};
   EXPECT_THROWS(logical::graph::floyd_warshall(digraph(3, {{0, 1, huge}, {1, 2, huge}})), std::out_of_range);
+}
+
+TEST(graph_path_to_long_path)
+{
+  // Reconstructing a shortest path of 50000 arcs walks the parent chain in a loop, not by recursion.
+  constexpr std::uint32_t n {50001};
+  std::vector<edge>       edges;
+  for (std::uint32_t v {1}; v < n; ++v) {
+    edges.emplace_back(v - 1, v);
+  }
+  const auto paths {logical::graph::unweighted_shortest_paths(digraph(n, edges), 0)};
+  EXPECT_EQ(paths.distance[n - 1], static_cast<std::int64_t>(n - 1));
+  const u32 route  {logical::graph::path_to(paths, n - 1)};
+  EXPECT_EQ(route.size(), n);
+  EXPECT_EQ(route.front(), 0);
+  EXPECT_EQ(route.back(), n - 1);
 }

@@ -109,3 +109,17 @@ TEST(graph_max_flow_refusals)
   EXPECT_THROWS(logical::graph::max_flow(digraph(2, {{0, 1, huge}, {0, 1, huge}}), 0, 1), std::out_of_range);
   EXPECT_THROWS(logical::graph::max_flow(graph(3, {{0, 1, huge}, {0, 2, huge}, {2, 1, 1}}), 0, 1), std::out_of_range);
 }
+
+TEST(graph_max_flow_long_path)
+{
+  // Dinic on a directed path of 50000 unit-capacity arcs: the blocking-flow walk uses an explicit path vector.
+  constexpr std::uint32_t n {50001};
+  std::vector<edge>       edges;
+  for (std::uint32_t v {1}; v < n; ++v) {
+    edges.emplace_back(v - 1, v, 1);
+  }
+  const digraph g(n, edges);
+  const auto    result {logical::graph::max_flow(g, 0, n - 1)};
+  EXPECT_EQ(result.value, 1);
+  EXPECT(certified(g, 0, n - 1, result));
+}

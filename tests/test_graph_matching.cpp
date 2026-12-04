@@ -221,3 +221,35 @@ TEST(graph_matching_random)
     EXPECT_EQ(hk.size, logical::graph::maximum_matching(graph(std::size_t {left} + right, joined)).size);
   }
 }
+
+TEST(graph_hopcroft_karp_long_augmenting_path)
+{
+  // A warm start that leaves one free left vertex and one free right vertex joined by an alternating path of length
+  // 2n − 1: a recursive DFS would nest n frames; the search keeps its path in vectors.
+  constexpr std::uint32_t    n {50000};
+  adjacency                  lists(n);
+  std::vector<std::uint32_t> warm(n, no_vertex);
+  for (std::uint32_t i {0}; i < n; ++i) {
+    lists[i].push_back(i);
+  }
+  for (std::uint32_t i {0}; i + 1 < n; ++i) {
+    warm[i + 1] = i;
+  }
+  const auto m {logical::graph::hopcroft_karp(n, n, lists, warm)};
+  EXPECT_EQ(m.size, n);
+  EXPECT(valid_bipartite(lists, m));
+}
+
+TEST(graph_maximum_matching_long_path)
+{
+  // A path of 50000 vertices: Edmonds' search walks parent and mate chains iteratively.
+  constexpr std::uint32_t n {50000};
+  std::vector<edge>       edges;
+  for (std::uint32_t v {1}; v < n; ++v) {
+    edges.emplace_back(v - 1, v);
+  }
+  const graph g(n, edges);
+  const auto  m {logical::graph::maximum_matching(g)};
+  EXPECT_EQ(m.size, n / 2);
+  EXPECT(valid_general(g, m));
+}

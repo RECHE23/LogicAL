@@ -510,3 +510,18 @@ TEST(copies_are_independent)
   EXPECT(original.okay());
   EXPECT(original.solve() != sat::status::unknown);
 }
+
+TEST(solver_long_implication_chain)
+{
+  // Unit-propagation and 1-UIP analysis along a chain of 50000 binary clauses: reason walking for clause
+  // minimisation uses an explicit stack, not native recursion.
+  constexpr std::uint32_t n {50000};
+  sat::solver             s;
+  s.add_clause({pos(0)});
+  for (std::uint32_t i {0}; i + 1 < n; ++i) {
+    s.add_clause({neg(i), pos(i + 1)});
+  }
+  s.add_clause({neg(n - 1)});
+  EXPECT(s.solve() == sat::status::unsatisfiable);
+  EXPECT(s.stats().propagations >= n);
+}

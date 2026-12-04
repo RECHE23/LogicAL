@@ -87,8 +87,8 @@ TEST(graph_dfs)
 
 TEST(graph_dfs_long_path)
 {
-  // A path of 300000 vertices: a recursive walk would exhaust the call stack.
-  constexpr std::uint32_t n {300000};
+  // A path of 50000 vertices: a recursive walk would exhaust a 1 MiB call stack far sooner.
+  constexpr std::uint32_t n {50000};
   std::vector<edge>       edges;
   for (std::uint32_t v {1}; v < n; ++v) {
     edges.emplace_back(v - 1, v);
@@ -171,4 +171,26 @@ TEST(graph_bipartition)
   const auto triangle {logical::graph::bipartition(graph(3, {{0, 1}, {1, 2}, {2, 0}}))};
   EXPECT_EQ(triangle.odd_cycle.size(), 3);
   EXPECT(logical::graph::bipartition(graph {}).bipartite);
+}
+
+TEST(graph_bipartition_and_topo_long_path)
+{
+  // A path of 50000 vertices: bipartition's BFS and Kahn's topological order stay on the heap.
+  constexpr std::uint32_t n {50000};
+  std::vector<edge>       edges;
+  for (std::uint32_t v {1}; v < n; ++v) {
+    edges.emplace_back(v - 1, v);
+  }
+  const graph   undirected(n, edges);
+  const digraph directed(n, edges);
+  const auto    parts {logical::graph::bipartition(undirected)};
+  EXPECT(parts.bipartite);
+  EXPECT_EQ(parts.side[0], 0);
+  EXPECT_EQ(parts.side[1], 1);
+  EXPECT_EQ(parts.side[n - 1], static_cast<std::uint8_t>((n - 1) % 2));
+  const auto order {logical::graph::topological_order(directed)};
+  EXPECT(order.has_value());
+  EXPECT_EQ(order->size(), n);
+  EXPECT_EQ(order->front(), 0);
+  EXPECT_EQ(order->back(), n - 1);
 }

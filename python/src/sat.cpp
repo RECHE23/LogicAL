@@ -305,6 +305,11 @@ namespace logical_binding {
       Py_RETURN_NONE;
     }
 
+    PyObject* solver_is_busy(sat_box& self)
+    {
+      return new_bool(self.busy.load(std::memory_order_acquire)).release();
+    }
+
     PyObject* solver_status(sat_box& self)
     {
       return translated([&] {
@@ -545,6 +550,7 @@ namespace logical_binding {
     .def<&solver_interrupt>("interrupt", "interrupt()\nStops a search running in another thread (solve returns None) "
                             "and every later one, until clear_interrupt().")
     .def<&solver_clear_interrupt>("clear_interrupt", "clear_interrupt()\nLets searches run again after interrupt().")
+    .def<&solver_is_busy>("is_busy", "is_busy() -> bool\nWhether a solve is running in another thread.")
     .def<&solver_status>("status", "status() -> bool | None\nThe last solve's answer.")
     .def<&solver_model>("model", "model() -> list[int]\nThe last model, one signed literal per variable; empty unless "
                         "the last solve answered True.")

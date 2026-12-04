@@ -187,8 +187,12 @@ sat.solve(cnf)                                      # None: unsatisfiable
   `truth_table`, `satisfiable`, `tautology`, `equivalent`, `nnf`, `simplify`, `to_cnf`, `tseitin` → a `CNF` that
   `logical.sat.Solver` takes as is). A syntax error raises `ParseError` (a `SyntaxError` with line and column).
 
-Wrong types raise `TypeError`, bad values `ValueError`, vertices or elements out of range `IndexError`; a mutable
-object used by two threads at once raises `RuntimeError`. Timings against PySAT, networkx, OR-Tools CP-SAT and Python are in
+Wrong types raise `TypeError`, bad values `ValueError`, vertices or elements out of range `IndexError`. Regarding
+threading: multiple threads may query a shared `Program` or solve a shared `Model` concurrently (each call snapshots
+the object, so searches run in parallel on independent copies); modifications (`consult`, `add_var`, `add` constraints)
+and mutation of a single `Solver` or query enumerator are single-threaded (a second concurrent call raises
+`RuntimeError`). A search may be stopped from another thread via `interrupt()`. On free-threaded CPython (3.14t+), the
+library works without the GIL. Timings against PySAT, networkx, OR-Tools CP-SAT and Python are in
 [BENCHMARKS.md](https://github.com/RECHE23/LogicAL/blob/main/BENCHMARKS.md).
 
 ## Computing during compilation

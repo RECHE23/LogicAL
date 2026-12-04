@@ -27,6 +27,7 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -439,6 +440,41 @@ namespace logical_binding {
     exclusive& operator=(exclusive&&)      = delete;
 
     ~exclusive()
+    {
+      busy_.store(false, std::memory_order_release);
+    }
+
+  private:
+
+    std::atomic<bool>& busy_;
+  };
+
+  /*!
+   * Holds the same flag as `exclusive` for a short critical section, a snapshot: a second caller waits for the holder
+   * instead of raising, so threads sharing a model or a program never fail one another. It waits without the GIL, so
+   * a holder that needs the GIL to finish always gets it.
+   */
+  class brief
+  {
+  public:
+
+    explicit brief(std::atomic<bool>& busy) : busy_ {busy}
+    {
+      if (busy_.exchange(true, std::memory_order_acquire)) {
+        PyThreadState* const state {PyEval_SaveThread()};
+        while (busy_.exchange(true, std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        PyEval_RestoreThread(state);
+      }
+    }
+
+    brief(const brief&)            = delete;
+    brief& operator=(const brief&) = delete;
+    brief(brief&&)                 = delete;
+    brief& operator=(brief&&)      = delete;
+
+    ~brief()
     {
       busy_.store(false, std::memory_order_release);
     }

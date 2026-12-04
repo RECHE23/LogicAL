@@ -191,6 +191,10 @@ class Solver:
         """Let searches run again after :meth:`interrupt`."""
         self._native.clear_interrupt()
 
+    def is_busy(self):
+        """Whether a search is running in another thread."""
+        return self._native.is_busy()
+
     @property
     def status(self):
         """The last :meth:`solve`'s answer: True, False, or None (none yet, or unknown)."""

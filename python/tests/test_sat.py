@@ -270,21 +270,23 @@ class TestBudgetsAndInterrupts(unittest.TestCase):
         self.assertEqual(s.get_status(), None)
 
     def test_a_busy_solver_refuses_a_second_caller(self):
-        s = Solver(bootstrap_with=sat.pigeonhole(13, 12)[1])
+        s = Solver(bootstrap_with=sat.pigeonhole(20, 19)[1])
         done = threading.Event()
         worker = threading.Thread(target=lambda: (s.solve(), done.set()))
         worker.start()
         try:
-            deadline = time.perf_counter() + 5
-            refused = False
-            while time.perf_counter() < deadline and not refused:
-                try:
-                    s.add_clause([1, 2])
-                except RuntimeError as error:
-                    self.assertIn("in use", str(error))
-                    refused = True
-                time.sleep(0.01)
-            self.assertTrue(refused)
+            deadline = time.perf_counter() + 10
+            while time.perf_counter() < deadline:
+                if s.is_busy():
+                    try:
+                        s.solve()
+                        self.fail("Expected RuntimeError when calling solve on busy solver")
+                    except RuntimeError as error:
+                        self.assertIn("in use", str(error))
+                        break
+                time.sleep(0.001)
+            else:
+                self.fail("Solver never became busy")
         finally:
             s.interrupt()
             worker.join()
@@ -655,7 +657,7 @@ class TestFreeThreading(unittest.TestCase):
         self.assertFalse(sys._is_gil_enabled())  # pylint: disable=protected-access
 
     def test_threads_share_a_graph_and_solve_apart(self):
-        g = logical.graph.Graph(500, [(i, (i * 7 + 1) % 500) for i in range(2000)])
+        g = logical.graph.Graph(500, [(i % 500, (i * 7 + 1) % 500) for i in range(2000)])
         expected = (logical.graph.shortest_path_lengths(g, 0), sat.solve(sat.random_k_cnf(80, 300, 3, 1)[1]))
         mismatches = []
 

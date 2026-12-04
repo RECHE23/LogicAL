@@ -367,7 +367,7 @@ namespace logical_binding {
     //! A copy of the model, taken under its lock: a search runs on it while the model stays free to change.
     lc::model snapshot(model_box& box)
     {
-      const exclusive lock {box.busy, "the model"};
+      const brief lock {box.busy};
       return box.model;
     }
 

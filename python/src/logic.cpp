@@ -591,7 +591,7 @@ namespace logical_binding {
                           options.occurs_check = occurs_check;
                           std::shared_ptr<ll::program> snapshot;
                           {
-                            const exclusive lock {box.busy, "the program"};
+                            const brief lock {box.busy};
                             snapshot = box.program;
                           }
                           box.interrupted.store(false, std::memory_order_release);

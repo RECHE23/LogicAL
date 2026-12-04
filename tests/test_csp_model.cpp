@@ -26,7 +26,6 @@ namespace {
   }
 
   static_assert(expression_algebra());
-
 } // namespace
 
 TEST(csp_model_variables)
@@ -66,7 +65,7 @@ TEST(csp_model_comparisons)
   EXPECT_EQ(c[0].rhs, 3);
   EXPECT_EQ(c[1].data, (values {-1, 1})); // y - x <= 0
   EXPECT_EQ(c[1].rhs, 0);
-  EXPECT_EQ(c[2].rhs, 1); // x + 1 - 2 <= 0
+  EXPECT_EQ(c[2].rhs, 1);                 // x + 1 - 2 <= 0
   EXPECT_EQ(c[3].data, (values {-1, 1})); // y + 1 - x + 1 <= 0
   EXPECT_EQ(c[3].rhs, -2);
   EXPECT(c[4].rel == csp::relation::equal);
@@ -137,8 +136,8 @@ TEST(csp_model_count_and_objective)
 TEST(csp_model_errors)
 {
   csp::model m;
-  const var  x {m.int_var(0, 3)};
-  const var  b {m.bool_var()};
+  const var  x     {m.int_var(0, 3)};
+  const var  b     {m.bool_var()};
   const var  ghost {7};
   EXPECT_THROWS(m.add(ghost <= 1), std::out_of_range);
   EXPECT_THROWS(m.add(x * (csp::linear_limit + 1) <= 0), std::out_of_range);
@@ -147,8 +146,8 @@ TEST(csp_model_errors)
   {
     // Each coefficient fits, the sum of the terms' magnitudes does not.
     csp::model big;
-    const var  u {big.int_var(std::vector<std::int64_t> {csp::value_limit})};
-    const var  v {big.int_var(std::vector<std::int64_t> {-csp::value_limit})};
+    const var  u            {big.int_var(std::vector<std::int64_t> {csp::value_limit})};
+    const var  v            {big.int_var(std::vector<std::int64_t> {-csp::value_limit})};
     EXPECT_THROWS(big.add((csp::linear_limit / 2) * u <= 0), std::out_of_range);
     const std::int64_t fits {std::int64_t {1} << 31}; // 2^31 · 2^30 = linear_limit: one term fits, two do not
     big.add(fits * u <= 0);

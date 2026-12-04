@@ -44,17 +44,18 @@ namespace {
     datalog d {cycle};
     return d.facts("path", 2).size();
   }
+
   static_assert(closure_size() == 20);
 
   // The nodes reachable from 1 and not from 5, frozen.
-  constexpr auto reach_counts {logical::freeze<[] {
-    datalog                  d {cycle};
-    std::vector<std::size_t> out;
-    for (const std::string_view q : {"path(1, X)", "path(5, X)", "path(X, X)"}) {
-      out.push_back(d.query(q).size());
-    }
-    return out;
-  }>()};
+  constexpr auto reach_counts {logical::freeze <[] {
+                                 datalog                  d {cycle};
+                                 std::vector<std::size_t> out;
+                                 for (const std::string_view q : {"path(1, X)", "path(5, X)", "path(X, X)"}) {
+                                   out.push_back(d.query(q).size());
+                                 }
+                                 return out;
+                               } > ()};
   static_assert(reach_counts[0] == 5 && reach_counts[1] == 0 && reach_counts[2] == 4);
 } // namespace
 
@@ -129,7 +130,7 @@ TEST(logic_datalog_comparisons_and_sorting)
   EXPECT_EQ(d.facts("w", 1), d.facts("v", 1));
   datalog atoms {"v(3). v(zed). num(X) :- v(X), X > 0."};
   EXPECT_THROWS(atoms.evaluate(), std::invalid_argument); // an atom compared arithmetically
-  datalog e {R"(
+  datalog e     {R"(
     v(3). v(-1). v(10).
     num(X) :- v(X), X >= -5, X =< 100, X > -2, X < 11, X =:= X, X =\= 7.
     pair(X, Y) :- v(X), v(Y), X < Y, Y = 10.

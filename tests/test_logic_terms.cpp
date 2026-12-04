@@ -28,14 +28,18 @@ using logical::logic::variant;
 
 namespace {
   // Reads `text` into `s` and returns the term.
-  constexpr term_id read(term_store& s, std::string_view text) { return parse_term(s, text).term; }
+  constexpr term_id read(term_store&      s,
+                         std::string_view text)
+  {
+    return parse_term(s, text).term;
+  }
 
   // The most general unifier of f(X, g(Y)) and f(a, g(b)), applied to the first, printed.
   constexpr bool unifies_f_g()
   {
-    term_store   s;
-    const term_id a {read(s, "f(X, g(Y))")};
-    const term_id b {read(s, "f(a, g(b))")};
+    term_store                        s;
+    const term_id                     a   {read(s, "f(X, g(Y))")};
+    const term_id                     b   {read(s, "f(a, g(b))")};
     const std::optional<substitution> mgu {unify(s, a, b)};
     return mgu.has_value() && mgu->size() == 2 && s.to_string(apply(s, *mgu, a)) == "f(a,g(b))"
            && s.to_string(apply(s, *mgu, b)) == "f(a,g(b))";
@@ -44,9 +48,9 @@ namespace {
   // The unifier of two terms sharing variables in a chain: idempotent, every value free of bound variables.
   constexpr bool chained_unifier_is_idempotent()
   {
-    term_store    s;
-    const term_id a {read(s, "p(X, Y, Z, W)")};
-    const term_id b {read(s, "p(Y, Z, W, h(V))")};
+    term_store                        s;
+    const term_id                     a   {read(s, "p(X, Y, Z, W)")};
+    const term_id                     b   {read(s, "p(Y, Z, W, h(V))")};
     const std::optional<substitution> mgu {unify(s, a, b)};
     if (!mgu) {
       return false;
@@ -90,12 +94,12 @@ TEST(logic_symbol_table_interns_densely)
 TEST(logic_store_builds_and_reads_terms)
 {
   term_store    s;
-  const term_id a {s.atom("a")};
-  const term_id n {s.integer(-42)};
-  const term_id x {s.variable("X")};
-  const term_id u {s.variable()};
+  const term_id a      {s.atom("a")};
+  const term_id n      {s.integer(-42)};
+  const term_id x      {s.variable("X")};
+  const term_id u      {s.variable()};
   const term_id args[] {a, n, x};
-  const term_id f {s.compound("f", args)};
+  const term_id f      {s.compound("f", args)};
   EXPECT(s.is_atom(a) && s.is_integer(n) && s.is_variable(x) && s.is_compound(f));
   EXPECT(s.kind(f) == term_kind::compound);
   EXPECT_EQ(s.name(a), std::string_view {"a"});
@@ -147,9 +151,9 @@ TEST(logic_store_list_and_equality)
 {
   term_store    s;
   const term_id e[] {s.atom("a"), s.integer(1)};
-  const term_id l {s.list(e)};
+  const term_id l   {s.list(e)};
   EXPECT_EQ(s.to_string(l), std::string {"[a,1]"});
-  const term_id t {s.variable("T")};
+  const term_id t   {s.variable("T")};
   EXPECT_EQ(s.to_string(s.list(e, t)), std::string {"[a,1|T]"});
   EXPECT_EQ(s.to_string(s.list(std::span<const term_id> {})), std::string {"[]"});
   EXPECT(s.equal(l, read(s, "[a, 1]")));
@@ -166,8 +170,8 @@ TEST(logic_store_list_and_equality)
 
 TEST(logic_store_variables_rename_relocate_truncate)
 {
-  term_store    s;
-  const term_id t {read(s, "f(X, g(Y, X), _, Z, [X|W])")};
+  term_store                 s;
+  const term_id              t    {read(s, "f(X, g(Y, X), _, Z, [X|W])")};
   const std::vector<term_id> vars {s.variables(t)};
   EXPECT_EQ(vars.size(), 5U);
   EXPECT_EQ(s.name(vars[0]), std::string_view {"X"});
@@ -177,8 +181,8 @@ TEST(logic_store_variables_rename_relocate_truncate)
   EXPECT(s.is_ground(read(s, "f(a, [1, 2])")));
 
   const term_store::mark before {s.top()};
-  const term_id          copy {s.rename(t)};
-  const term_store::mark after {s.top()};
+  const term_id          copy   {s.rename(t)};
+  const term_store::mark after  {s.top()};
   EXPECT(variant(s, t, copy));
   EXPECT(!s.equal(t, copy));
   EXPECT_EQ(s.to_string(copy).substr(0, 4), std::string {"f(X,"});
@@ -189,7 +193,7 @@ TEST(logic_store_variables_rename_relocate_truncate)
   }
   // A relocated copy of the block is again a variant with fresh variables.
   const term_id offset {s.relocate(before, after)};
-  const term_id moved {copy + offset};
+  const term_id moved  {copy + offset};
   EXPECT(variant(s, moved, t));
   EXPECT(!s.equal(moved, copy));
   EXPECT_THROWS((void)s.relocate(after, before), std::out_of_range);
@@ -254,12 +258,12 @@ TEST(logic_unify_most_general_unifier)
   EXPECT(same.has_value() && same->empty());
   EXPECT_EQ(same->lookup(0), no_id);
   // The occurs check.
-  const term_id x {read(s, "X")};
+  const term_id x  {read(s, "X")};
   const term_id fx {s.compound("f", std::span<const term_id> {&x, 1})};
   EXPECT(!unify(s, x, fx).has_value());
   EXPECT(!unify(s, fx, x).has_value());
   EXPECT_THROWS((void)unify(s, x, fx, false), std::invalid_argument); // cyclic: no substitution
-  const term_id y {read(s, "Y")};
+  const term_id y  {read(s, "Y")};
   const auto    xy {unify(s, x, y, false)};
   EXPECT(xy.has_value() && xy->size() == 1);
   EXPECT_THROWS((void)unify(s, x, 99999), std::out_of_range);
@@ -270,10 +274,10 @@ TEST(logic_unify_under_bindings)
 {
   term_store    s;
   bindings      b;
-  const term_id x {read(s, "X")};
+  const term_id x  {read(s, "X")};
   const term_id fx {s.compound("f", std::span<const term_id> {&x, 1})};
-  const term_id a {read(s, "g(Y, b)")};
-  const term_id c {read(s, "g(a, Z)")};
+  const term_id a  {read(s, "g(Y, b)")};
+  const term_id c  {read(s, "g(a, Z)")};
   EXPECT(unify(s, b, a, c));
   EXPECT_EQ(b.trail_size(), 2U);
   EXPECT_EQ(s.to_string(a, b), std::string {"g(a,b)"});
@@ -282,13 +286,13 @@ TEST(logic_unify_under_bindings)
   // Without the occurs check a cyclic term is built; printing closes the cycle with "...".
   EXPECT(unify(s, b, x, fx, false));
   EXPECT_EQ(s.to_string(x, b), std::string {"f(...)"});
-  const term_id l {read(s, "L")};
+  const term_id l       {read(s, "L")};
   const term_id items[] {s.atom("a")};
   EXPECT(unify(s, b, l, s.list(items, l), false));
   EXPECT_EQ(s.to_string(l, b), std::string {"[a|...]"});
   EXPECT_THROWS((void)resolve(s, b, x), std::invalid_argument);
   // Two cyclic terms: Robinson's algorithm does not end, and the work cap stops it.
-  const term_id y {read(s, "Y")};
+  const term_id y  {read(s, "Y")};
   const term_id fy {s.compound("f", std::span<const term_id> {&y, 1})};
   EXPECT(unify(s, b, y, fy, false));
   EXPECT_THROWS((void)unify(s, b, x, y, false), std::length_error);
@@ -308,12 +312,12 @@ TEST(logic_resolve_apply_match_variant)
   EXPECT_THROWS((void)resolve(s, b, 99999), std::out_of_range);
 
   // apply is simultaneous: X -> Y, Y -> a maps f(X, Y) to f(Y, a).
-  substitution sigma;
+  substitution  sigma;
   const term_id fxy {read(s, "f(X, Y)")};
-  const auto    xy {s.variables(fxy)};
+  const auto    xy  {s.variables(fxy)};
   sigma.pairs = {{xy[0], xy[1]}, {xy[1], s.atom("a")}};
   EXPECT_EQ(s.to_string(apply(s, sigma, fxy)), std::string {"f(Y,a)"});
-  const term_id c {s.atom("c")};
+  const term_id c  {s.atom("c")};
   EXPECT_EQ(apply(s, sigma, c), c);
   const term_id gz {read(s, "g(Z, 1)")};
   EXPECT_EQ(apply(s, sigma, gz), gz); // unchanged: shared
@@ -324,7 +328,7 @@ TEST(logic_resolve_apply_match_variant)
 
   // One-way matching.
   const term_id pattern {read(s, "f(X, g(X), Y)")};
-  const auto    m {match(s, pattern, read(s, "f(a, g(a), Z)"))};
+  const auto    m       {match(s, pattern, read(s, "f(a, g(a), Z)"))};
   EXPECT(m.has_value() && m->size() == 2);
   EXPECT(!match(s, pattern, read(s, "f(a, g(b), c)")).has_value());
   EXPECT(!match(s, read(s, "f(a)"), read(s, "f(X)")).has_value()); // the target's variables are fixed
@@ -381,12 +385,12 @@ TEST(logic_store_edges)
 {
   term_store s;
   EXPECT_EQ(static_cast<const term_store&>(s).symbols().size(), 2U); // '.' and '[]'
-  const term_id          a {s.atom("a")};
+  const term_id          a  {s.atom("a")};
   const term_store::mark m1 {s.top()};
-  const term_id          f {s.compound("f", std::span<const term_id> {&a, 1})};
+  const term_id          f  {s.compound("f", std::span<const term_id> {&a, 1})};
   const term_store::mark m2 {s.top()};
   // A block whose argument names a cell before it keeps that reference.
-  const term_id moved {f + s.relocate(m1, m2)};
+  const term_id moved       {f + s.relocate(m1, m2)};
   EXPECT_EQ(s.arg(moved, 0), a);
   EXPECT_THROWS((void)s.relocate(term_store::mark {0, 1}, term_store::mark {0, 0}), std::out_of_range);
   EXPECT_THROWS((void)s.relocate(term_store::mark {0, 0}, term_store::mark {0, s.top().args + 1}), std::out_of_range);
@@ -407,17 +411,17 @@ TEST(logic_unify_and_match_edges)
   EXPECT(unify(s, b, newer, older));
   EXPECT_EQ(b.value(newer), older); // the younger variable is bound to the older
   // Matching where a later pattern variable has a smaller id than one already bound.
-  const term_id x {s.variable("X")};
-  const term_id y {s.variable("Y")};
+  const term_id x              {s.variable("X")};
+  const term_id y              {s.variable("Y")};
   const term_id pattern_args[] {y, x};
-  const term_id pattern {s.compound("f", pattern_args)};
-  const auto    m {match(s, pattern, read(s, "f(a, b)"))};
+  const term_id pattern        {s.compound("f", pattern_args)};
+  const auto    m              {match(s, pattern, read(s, "f(a, b)"))};
   EXPECT(m.has_value() && m->size() == 2 && m->lookup(x) != no_id);
   EXPECT(!match(s, read(s, "f(a)"), read(s, "f(a, b)")).has_value());
   EXPECT(!variant(s, read(s, "f(a)"), read(s, "f(a, b)")));
   EXPECT(variant(s, read(s, "a"), read(s, "a")));
   // Printing a bound variable chain inside a list, and an unnamed variable under bindings.
-  const term_id l {read(s, "[A, B | T]")};
+  const term_id l    {read(s, "[A, B | T]")};
   const auto    vars {s.variables(l)};
   b.bind(vars[2], read(s, "[c]"));
   b.bind(vars[0], s.variable());

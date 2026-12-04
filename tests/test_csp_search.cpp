@@ -21,9 +21,10 @@ namespace {
     std::vector<var> q;
   };
 
-  queens_model queens(int n, csp::consistency level)
+  queens_model queens(int              n,
+                      csp::consistency level)
   {
-    queens_model         out;
+    queens_model              out;
     std::vector<std::int64_t> up;
     std::vector<std::int64_t> down;
     for (int i {0}; i < n; ++i) {
@@ -62,7 +63,6 @@ namespace {
   }
 
   static_assert(luby_prefix());
-
 } // namespace
 
 TEST(csp_search_heuristics)
@@ -79,7 +79,7 @@ TEST(csp_search_heuristics)
         options.restart_scale = 1;
         options.seed          = 7;
         const auto        qm {queens(10, csp::consistency::value)};
-        const csp::result r {csp::solve(qm.m, options)};
+        const csp::result r  {csp::solve(qm.m, options)};
         EXPECT(r.status == csp::status::satisfiable);
         EXPECT(is_queens_solution(r.values));
         EXPECT(r.stats.nodes > 0);
@@ -114,8 +114,8 @@ TEST(csp_search_unconstrained_variable)
   // dom/wdeg on a variable no constraint watches (weighted degree taken as 1).
   csp::model m;
   const var  free_var {m.int_var(0, 3)};
-  const var  x {m.int_var(0, 3)};
-  const var  y {m.int_var(0, 3)};
+  const var  x        {m.int_var(0, 3)};
+  const var  y        {m.int_var(0, 3)};
   m.add(x + y == 5);
   csp::solve_options options;
   options.variables = csp::variable_selection::dom_wdeg;
@@ -129,7 +129,7 @@ TEST(csp_search_budgets)
   csp::solve_options options;
   options.max_nodes = 0;
   const auto        qm {queens(8, csp::consistency::value)};
-  const csp::result r {csp::solve(qm.m, options)};
+  const csp::result r  {csp::solve(qm.m, options)};
   EXPECT(r.status == csp::status::unknown);
   EXPECT(r.values.empty());
   EXPECT_THROWS((void)r.value(qm.q[0]), std::out_of_range);
@@ -149,7 +149,7 @@ TEST(csp_search_statuses)
   {
     // Solved by propagation alone: a solution with no decision.
     csp::model m;
-    const var  x {m.int_var(0, 3)};
+    const var  x        {m.int_var(0, 3)};
     m.add(x >= 3);
     const csp::result r {csp::solve(m)};
     EXPECT(r.status == csp::status::satisfiable);
@@ -211,11 +211,11 @@ TEST(csp_search_optimisation)
 {
   {
     // A knapsack: weights 3 4 5 9, values 4 5 6 10, capacity 13: the best value is 15 (items 1 and 3, or 0, 1, 2).
-    csp::model                  m;
+    csp::model                      m;
     const std::vector<std::int64_t> w {3, 4, 5, 9};
     const std::vector<std::int64_t> v {4, 5, 6, 10};
-    csp::linear_expr            weight;
-    csp::linear_expr            value;
+    csp::linear_expr                weight;
+    csp::linear_expr                value;
     for (std::size_t i {0}; i < w.size(); ++i) {
       const var t {m.bool_var()};
       weight = weight + w[i] * csp::linear_expr {t};
@@ -240,7 +240,7 @@ TEST(csp_search_optimisation)
     options.values = csp::value_selection::max; // a poor first solution, improved
     const csp::result r {csp::solve(m, options)};
     EXPECT(r.status == csp::status::optimal);
-    EXPECT_EQ(r.objective, 1); // y <= 5 forces x >= -2; x = -2, y = 5
+    EXPECT_EQ(r.objective, 1);                  // y <= 5 forces x >= -2; x = -2, y = 5
     // Some budget finds a solution without proving it optimal.
     bool unproven {false};
     for (std::uint64_t budget {1}; budget < r.stats.nodes && !unproven; ++budget) {

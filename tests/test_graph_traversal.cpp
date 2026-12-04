@@ -28,21 +28,23 @@ namespace {
 
   constexpr bool ten_vertex_components()
   {
-    const auto scc {logical::graph::strongly_connected_components(ten_vertices())};
-    const auto& l {scc.label};
+    const auto  scc {logical::graph::strongly_connected_components(ten_vertices())};
+    const auto& l   {scc.label};
     // Reverse topological order: the sink {6, 7} before {3, 4, 5} before {0, 1, 2}; {9} before {8}.
     return scc.count == 5 && l[0] == l[1] && l[1] == l[2] && l[3] == l[4] && l[4] == l[5] && l[6] == l[7]
            && l[6] < l[3] && l[3] < l[0] && l[9] < l[8];
   }
+
   static_assert(ten_vertex_components());
 
-  constexpr auto frozen_order {logical::freeze<[] {
-    return logical::graph::topological_order(digraph(6, {{5, 2}, {5, 0}, {4, 0}, {4, 1}, {2, 3}, {3, 1}})).value();
-  }>()};
+  constexpr auto frozen_order {logical::freeze <[] {
+                                 return logical::graph::topological_order(digraph(6, {{5, 2}, {5, 0}, {4, 0}, {4, 1}, {2, 3}, {3, 1}})).value();
+                               } > ()};
   static_assert(frozen_order.size() == 6 && frozen_order[0] == 4 && frozen_order[1] == 5);
 
   //! \brief Whether \p order puts the tail of every arc of \p g before its head.
-  bool respects(const digraph& g, const u32& order)
+  bool respects(const digraph& g,
+                const u32&     order)
   {
     std::vector<std::size_t> at(g.vertex_count(), 0);
     for (std::size_t k {0}; k < order.size(); ++k) {
@@ -55,7 +57,6 @@ namespace {
     }
     return order.size() == g.vertex_count();
   }
-
 } // namespace
 
 TEST(graph_bfs)
@@ -103,7 +104,7 @@ TEST(graph_dfs_long_path)
 TEST(graph_components)
 {
   const graph g(7, {{4, 1}, {1, 6}, {3, 2}, {5, 5}});
-  const auto  cc {logical::graph::connected_components(g)};
+  const auto  cc   {logical::graph::connected_components(g)};
   EXPECT_EQ(cc.count, 4);
   EXPECT_EQ(cc.label, (u32 {0, 1, 2, 2, 1, 3, 1}));
   const digraph d(4, {{0, 1}, {2, 1}});
@@ -115,7 +116,7 @@ TEST(graph_components)
 
 TEST(graph_strongly_connected_components)
 {
-  const digraph g {ten_vertices()};
+  const digraph g   {ten_vertices()};
   const auto    scc {logical::graph::strongly_connected_components(g)};
   EXPECT_EQ(scc.count, 5);
   // Every arc between components goes from a higher number to a lower one.
@@ -129,7 +130,7 @@ TEST(graph_strongly_connected_components)
 TEST(graph_topological_order)
 {
   const digraph dag(5, {{0, 2}, {1, 2}, {2, 3}, {0, 4}, {4, 3}, {0, 2}});
-  const auto    order {logical::graph::topological_order(dag)};
+  const auto    order  {logical::graph::topological_order(dag)};
   EXPECT(order.has_value());
   EXPECT(respects(dag, *order));
   EXPECT_EQ(*order, (u32 {0, 1, 4, 2, 3}));
@@ -142,20 +143,20 @@ TEST(graph_topological_order)
 TEST(graph_bipartition)
 {
   const graph even(6, {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}});
-  const auto  yes {logical::graph::bipartition(even)};
+  const auto  yes     {logical::graph::bipartition(even)};
   EXPECT(yes.bipartite);
   EXPECT_EQ(yes.side, (std::vector<std::uint8_t> {0, 1, 0, 1, 0, 1}));
   EXPECT(yes.odd_cycle.empty());
 
   const graph pentagon(6, {{5, 0}, {0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}});
-  const auto  no {logical::graph::bipartition(pentagon)};
+  const auto  no          {logical::graph::bipartition(pentagon)};
   EXPECT(!no.bipartite);
   EXPECT(no.side.empty());
   EXPECT_EQ(no.odd_cycle.size(), 5);
   // Consecutive vertices of the witness, the last with the first, are adjacent.
   for (std::size_t k {0}; k < no.odd_cycle.size(); ++k) {
-    const std::uint32_t a {no.odd_cycle[k]};
-    const std::uint32_t b {no.odd_cycle[(k + 1) % no.odd_cycle.size()]};
+    const std::uint32_t a        {no.odd_cycle[k]};
+    const std::uint32_t b        {no.odd_cycle[(k + 1) % no.odd_cycle.size()]};
     bool                adjacent {false};
     for (const std::uint32_t w : pentagon.neighbors(a)) {
       adjacent = adjacent || w == b;

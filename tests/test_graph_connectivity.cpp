@@ -18,8 +18,8 @@ namespace {
   {
     return {9, {{0, 1}, {1, 2}, {2, 0}, {2, 3}, {3, 4}, {4, 5}, {5, 3}, {5, 6}, {7, 8}}};
   }
-  static_assert(logical::graph::bridges(sample()).size() == 3);
 
+  static_assert(logical::graph::bridges(sample()).size() == 3);
 } // namespace
 
 TEST(graph_articulation_points_and_bridges)

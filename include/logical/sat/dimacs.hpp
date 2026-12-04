@@ -26,16 +26,17 @@ namespace logical::sat {
   namespace detail {
 
     //! \brief Appends the decimal digits of `value` to `out`.
-    constexpr void append_integer(std::string& out, std::int64_t value)
+    constexpr void append_integer(std::string& out,
+                                  std::int64_t value)
     {
       if (value < 0) {
         out += '-';
       }
       // The magnitude as unsigned, so the most negative value has one too.
-      std::uint64_t magnitude {value < 0 ? std::uint64_t {0} - static_cast<std::uint64_t>(value)
+      std::uint64_t magnitude     {value < 0 ? std::uint64_t {0} - static_cast<std::uint64_t>(value)
                                          : static_cast<std::uint64_t>(value)};
       std::array<char, 20> digits {};
-      std::size_t          count {0};
+      std::size_t          count  {0};
       if (magnitude == 0) {
         out += '0';
       }
@@ -51,7 +52,8 @@ namespace logical::sat {
     }
 
     //! \brief The message of a DIMACS error: what went wrong and on which line.
-    [[nodiscard]] constexpr std::string dimacs_message(std::string_view what, std::size_t line)
+    [[nodiscard]] constexpr std::string dimacs_message(std::string_view what,
+                                                       std::size_t      line)
     {
       std::string message {"logical::sat::parse_dimacs: "};
       message += what;
@@ -94,9 +96,11 @@ namespace logical::sat {
      * \param line  The line number, for the error message.
      * \throws std::invalid_argument If the token is not such an integer or its magnitude exceeds `limit`.
      */
-    [[nodiscard]] constexpr std::int64_t parse_integer(std::string_view token, std::int64_t limit, std::size_t line)
+    [[nodiscard]] constexpr std::int64_t parse_integer(std::string_view token,
+                                                       std::int64_t     limit,
+                                                       std::size_t      line)
     {
-      std::size_t i {0};
+      std::size_t i        {0};
       bool        negative {false};
       if (token[0] == '-' || token[0] == '+') {
         negative = token[0] == '-';
@@ -118,7 +122,6 @@ namespace logical::sat {
       }
       return negative ? -value : value;
     }
-
   } // namespace detail
 
   /*!
@@ -137,15 +140,15 @@ namespace logical::sat {
    */
   [[nodiscard]] constexpr cnf parse_dimacs(std::string_view text)
   {
-    constexpr std::int64_t clause_limit {0x7FFFFFFFFFFFLL};
+    constexpr std::int64_t clause_limit     {0x7FFFFFFFFFFFLL};
     cnf                    formula;
-    bool                   header_seen {false};
-    std::int64_t           declared_vars {0};
+    bool                   header_seen      {false};
+    std::int64_t           declared_vars    {0};
     std::int64_t           declared_clauses {0};
     std::vector<literal>   current;
-    bool                   clause_open {false};
-    std::size_t            line_number {0};
-    std::size_t            pos {0};
+    bool                   clause_open      {false};
+    std::size_t            line_number      {0};
+    std::size_t            pos              {0};
     while (pos < text.size()) {
       std::size_t end {text.find('\n', pos)};
       if (end == std::string_view::npos) {
@@ -228,7 +231,6 @@ namespace logical::sat {
     }
     return out;
   }
-
 } // namespace logical::sat
 
 #endif // LOGICAL_SAT_DIMACS_HPP

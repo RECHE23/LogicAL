@@ -45,16 +45,22 @@ namespace logical::graph {
      * \param t The head.
      * \param w The weight.
      */
-    constexpr edge(std::uint32_t s, std::uint32_t t, std::int64_t w = 1) noexcept : source {s}, target {t}, weight {w} {}
+    constexpr edge(std::uint32_t s,
+                   std::uint32_t t,
+                   std::int64_t  w = 1) noexcept : source {s}, target {t}, weight {w}
+    {}
 
     //! \brief Whether both edges have the same endpoints, in the same order, and the same weight.
-    friend constexpr bool operator==(const edge&, const edge&) = default;
+    friend constexpr bool operator==(const edge&,
+                                     const edge&) = default;
   };
 
   namespace detail {
 
     //! \brief `a + b`, throwing `std::out_of_range` naming \p what if the sum leaves `std::int64_t`.
-    constexpr std::int64_t checked_add(std::int64_t a, std::int64_t b, const char* what)
+    constexpr std::int64_t checked_add(std::int64_t a,
+                                       std::int64_t b,
+                                       const char * what)
     {
       if ((b > 0 && a > std::numeric_limits<std::int64_t>::max() - b)
           || (b < 0 && a < std::numeric_limits<std::int64_t>::min() - b)) {
@@ -65,7 +71,8 @@ namespace logical::graph {
 
     //! \brief Throws `std::length_error` naming \p what unless \p count items can be indexed by `std::uint32_t`
     //!        below `no_vertex`.
-    constexpr void check_count(std::size_t count, const char* what)
+    constexpr void check_count(std::size_t count,
+                               const char* what)
     {
       if (count >= no_vertex) {
         throw std::length_error(what);
@@ -73,8 +80,10 @@ namespace logical::graph {
     }
 
     //! \brief \p i narrowed to a vertex index; the callers guarantee it fits.
-    constexpr std::uint32_t index(std::size_t i) noexcept { return static_cast<std::uint32_t>(i); }
-
+    constexpr std::uint32_t index(std::size_t i) noexcept
+    {
+      return static_cast<std::uint32_t>(i);
+    }
   } // namespace detail
 
   /*!
@@ -88,6 +97,7 @@ namespace logical::graph {
   class basic_graph
   {
   public:
+
     //! \brief Whether an edge is a single arc.
     static constexpr bool directed {Directed};
 
@@ -95,7 +105,8 @@ namespace logical::graph {
     static constexpr std::size_t arcs_per_edge {std::size_t {2} - std::size_t {Directed}};
 
     //! \brief The graph with no vertex.
-    constexpr basic_graph() : offsets_(1, 0) {}
+    constexpr basic_graph() : offsets_(1, 0)
+    {}
 
     /*!
      * \brief The graph over \p vertex_count vertices with the edges \p edges, edge `i` keeping index `i`.
@@ -104,7 +115,8 @@ namespace logical::graph {
      * \throws std::length_error  if \p vertex_count or the number of arcs does not fit a `std::uint32_t` index.
      * \throws std::out_of_range  if an endpoint is not a vertex.
      */
-    constexpr basic_graph(std::size_t vertex_count, std::vector<edge> edges) : edges_ {std::move(edges)}
+    constexpr basic_graph(std::size_t       vertex_count,
+                          std::vector<edge> edges) : edges_ {std::move(edges)}
     {
       detail::check_count(vertex_count, "logical::graph::basic_graph: too many vertices");
       detail::check_count(edges_.size() * arcs_per_edge, "logical::graph::basic_graph: too many arcs");
@@ -136,16 +148,28 @@ namespace logical::graph {
     }
 
     //! \brief The number of vertices.
-    [[nodiscard]] constexpr std::size_t vertex_count() const noexcept { return offsets_.size() - 1; }
+    [[nodiscard]] constexpr std::size_t vertex_count() const noexcept
+    {
+      return offsets_.size() - 1;
+    }
 
     //! \brief The number of edges, as given (a self-loop or a parallel edge counts once).
-    [[nodiscard]] constexpr std::size_t edge_count() const noexcept { return edges_.size(); }
+    [[nodiscard]] constexpr std::size_t edge_count() const noexcept
+    {
+      return edges_.size();
+    }
 
     //! \brief The number of arcs: the edge count if directed, twice it otherwise.
-    [[nodiscard]] constexpr std::size_t arc_count() const noexcept { return targets_.size(); }
+    [[nodiscard]] constexpr std::size_t arc_count() const noexcept
+    {
+      return targets_.size();
+    }
 
     //! \brief The edges, in the order given.
-    [[nodiscard]] constexpr const std::vector<edge>& edges() const noexcept { return edges_; }
+    [[nodiscard]] constexpr const std::vector<edge>& edges() const noexcept
+    {
+      return edges_;
+    }
 
     /*!
      * \brief The heads of the arcs leaving \p v, in edge order (a vertex appears once per parallel arc).
@@ -200,7 +224,11 @@ namespace logical::graph {
     }
 
   private:
-    constexpr void place(std::size_t arc, std::uint32_t target, std::int64_t weight, std::size_t edge_index) noexcept
+
+    constexpr void place(std::size_t   arc,
+                         std::uint32_t target,
+                         std::int64_t  weight,
+                         std::size_t   edge_index) noexcept
     {
       targets_[arc]   = target;
       weights_[arc]   = weight;
@@ -240,8 +268,10 @@ namespace logical::graph {
    * \param g The digraph.
    * \return The undirected graph with `g`'s edge list.
    */
-  [[nodiscard]] constexpr graph underlying(const digraph& g) { return {g.vertex_count(), g.edges()}; }
-
+  [[nodiscard]] constexpr graph underlying(const digraph& g)
+  {
+    return {g.vertex_count(), g.edges()};
+  }
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_BASIC_GRAPH_HPP

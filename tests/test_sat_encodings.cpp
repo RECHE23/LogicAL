@@ -19,7 +19,11 @@ namespace {
 
   //! \brief Writes the constraint into `sink`.
   template <typename Sink>
-  void encode(Sink& sink, constraint which, std::span<const literal> lits, std::size_t k, sat::amo_encoding encoding)
+  void encode(Sink&                    sink,
+              constraint               which,
+              std::span<const literal> lits,
+              std::size_t              k,
+              sat::amo_encoding        encoding)
   {
     switch (which) {
       case constraint::at_most_one: sat::at_most_one(sink, lits, encoding); break;
@@ -30,7 +34,9 @@ namespace {
     }
   }
 
-  bool holds(constraint which, std::size_t count, std::size_t k)
+  bool holds(constraint  which,
+             std::size_t count,
+             std::size_t k)
   {
     switch (which) {
       case constraint::at_most_one: return count <= 1;
@@ -43,7 +49,10 @@ namespace {
   }
 
   //! \brief Checks the encoding of `which` over `n` literals (alternately negated) against every assignment.
-  bool exhaustive(constraint which, std::size_t n, std::size_t k, sat::amo_encoding encoding)
+  bool exhaustive(constraint        which,
+                  std::size_t       n,
+                  std::size_t       k,
+                  sat::amo_encoding encoding)
   {
     std::vector<literal> lits;
     for (std::size_t i {0}; i < n; ++i) {
@@ -69,7 +78,6 @@ namespace {
     }
     return true;
   }
-
 } // namespace
 
 TEST(at_most_one_and_exactly_one_are_exact_under_every_encoding)
@@ -97,21 +105,21 @@ TEST(encodings_into_an_empty_sink_keep_their_auxiliaries_off_the_given_literals)
 {
   // A sink that does not yet know the constrained variables: the auxiliaries must come after them, in a solver as in
   // a formula, for every encoding that creates some.
-  const std::vector<literal> lits {literal::positive(0), literal::positive(1), literal::positive(2)};
+  const std::vector<literal> lits     {literal::positive(0), literal::positive(1), literal::positive(2)};
   const std::vector<literal> one_true {literal::positive(0), literal::negative(1), literal::negative(2)};
   const std::vector<literal> two_true {literal::positive(0), literal::positive(1), literal::negative(2)};
   for (int which {0}; which < 5; ++which) {
     sat::solver direct;
     sat::cnf    formula;
     const auto  add {[which, &lits](auto& sink) {
-      switch (which) {
-        case 0: sat::at_most_one(sink, lits, sat::amo_encoding::sequential); break;
-        case 1: sat::exactly_one(sink, lits, sat::amo_encoding::sequential); break;
-        case 2: sat::at_most_k(sink, lits, 1); break;
-        case 3: sat::exactly_k(sink, lits, 1); break;
-        default: sat::at_least_k(sink, std::vector<literal> {~lits[0], ~lits[1], ~lits[2]}, 2); break;
-      }
-    }};
+                       switch (which) {
+                         case 0: sat::at_most_one(sink, lits, sat::amo_encoding::sequential); break;
+                         case 1: sat::exactly_one(sink, lits, sat::amo_encoding::sequential); break;
+                         case 2: sat::at_most_k(sink, lits, 1); break;
+                         case 3: sat::exactly_k(sink, lits, 1); break;
+                         default: sat::at_least_k(sink, std::vector<literal> {~lits[0], ~lits[1], ~lits[2]}, 2); break;
+                       }
+                     }};
     add(direct);
     add(formula);
     sat::solver from_formula {formula};
@@ -172,7 +180,7 @@ TEST(encodings_write_into_a_cnf_with_the_documented_sizes)
   EXPECT_EQ(impossible.num_clauses(), 1U);
   EXPECT(impossible.clauses()[0].empty());
   // A literal given twice counts twice.
-  sat::solver twice;
+  sat::solver                twice;
   const std::vector<literal> doubled {literal::positive(0), literal::positive(0)};
   sat::at_most_one(twice, doubled, sat::amo_encoding::sequential);
   EXPECT(twice.solve({literal::positive(0)}) == sat::status::unsatisfiable);

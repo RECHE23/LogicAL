@@ -26,10 +26,13 @@ namespace {
     const auto found {logical::graph::maximum_clique(two_triangles_and_k4())};
     return found.optimal && found.clique.size() == 4 && found.clique[0] == 5 && found.clique[3] == 8;
   }
+
   static_assert(compile_time_clique());
 
   //! \brief A random graph G(n, p) with p = num / 64, from a fixed seed.
-  graph random_graph(std::uint32_t n, std::uint64_t num, std::uint64_t seed)
+  graph random_graph(std::uint32_t n,
+                     std::uint64_t num,
+                     std::uint64_t seed)
   {
     logical::splitmix64 rng {seed};
     std::vector<edge>   edges;
@@ -68,7 +71,8 @@ namespace {
   }
 
   //! \brief Whether \p vertices are pairwise adjacent in \p g.
-  bool is_clique(const graph& g, const u32& vertices)
+  bool is_clique(const graph& g,
+                 const u32&   vertices)
   {
     for (const std::uint32_t a : vertices) {
       for (const std::uint32_t b : vertices) {
@@ -83,7 +87,6 @@ namespace {
     }
     return true;
   }
-
 } // namespace
 
 TEST(graph_maximum_clique_small)
@@ -101,7 +104,7 @@ TEST(graph_maximum_clique_small)
 TEST(graph_maximum_clique_random)
 {
   for (std::uint64_t seed {0}; seed < 40; ++seed) {
-    const graph g {random_graph(13, 8 + ((seed % 6) * 9), seed)};
+    const graph g     {random_graph(13, 8 + ((seed % 6) * 9), seed)};
     const auto  found {logical::graph::maximum_clique(g)};
     EXPECT(found.optimal);
     EXPECT(is_clique(g, found.clique));
@@ -111,7 +114,7 @@ TEST(graph_maximum_clique_random)
 
 TEST(graph_maximum_clique_budget)
 {
-  const graph g {random_graph(60, 40, 7)};
+  const graph g       {random_graph(60, 40, 7)};
   const auto  limited {logical::graph::maximum_clique(g, 20)};
   EXPECT(!limited.optimal);
   EXPECT(is_clique(g, limited.clique));

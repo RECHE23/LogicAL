@@ -28,7 +28,7 @@ namespace {
     sat::solver_options options;
     options.record_proof = true;
     const sat::cnf formula {sat::pigeonhole(4, 3)};
-    sat::solver    solver {formula, options};
+    sat::solver    solver  {formula, options};
     return solver.solve() == sat::status::unsatisfiable && sat::check_rup_proof(formula, solver.proof());
   }
 
@@ -38,9 +38,9 @@ namespace {
   //!        five variables true.
   constexpr sat::cnf satisfiable_formula()
   {
-    sat::cnf formula {sat::random_k_cnf(30, 90, 3, 42)};
-    const std::array<literal, 5> first {literal::positive(0), literal::positive(1), literal::positive(2),
-                                        literal::positive(3), literal::positive(4)};
+    sat::cnf                     formula {sat::random_k_cnf(30, 90, 3, 42)};
+    const std::array<literal, 5> first   {literal::positive(0), literal::positive(1), literal::positive(2),
+                                          literal::positive(3), literal::positive(4)};
     sat::exactly_one(formula, first);
     return formula;
   }
@@ -65,10 +65,10 @@ namespace {
 
   constexpr bool assumptions_at_compile_time()
   {
-    sat::solver solver {satisfiable_formula()};
+    sat::solver solver   {satisfiable_formula()};
     // Two of the first five cannot both hold; the core names them.
-    const bool unsat {solver.solve({literal::positive(1), literal::positive(3)}) == sat::status::unsatisfiable};
-    const bool core_ok {solver.core().size() == 2};
+    const bool unsat     {solver.solve({literal::positive(1), literal::positive(3)}) == sat::status::unsatisfiable};
+    const bool core_ok   {solver.core().size() == 2};
     const bool sat_again {solver.solve({literal::positive(3)}) == sat::status::satisfiable && solver.model_value(literal::positive(3))};
     return unsat && core_ok && sat_again;
   }
@@ -83,8 +83,8 @@ namespace {
     options.clause_decay   = 0.5;
     options.variable_decay = 0.5;
     sat::solver solver {sat::parse_dimacs("p cnf 6 4\n1 6 2 0\n1 6 -2 0\n4 3 5 0\n4 3 -5 0\n"), options};
-    const bool  first {solver.solve() == sat::status::satisfiable};
-    sat::solver chain {sat::pigeonhole(5, 4), options};
+    const bool  first  {solver.solve() == sat::status::satisfiable};
+    sat::solver chain  {sat::pigeonhole(5, 4), options};
     return first && chain.solve() == sat::status::unsatisfiable;
   }
 
@@ -96,7 +96,6 @@ namespace {
   }
 
   static_assert(dimacs_round_trip() == satisfiable_formula().num_clauses());
-
 } // namespace
 
 TEST(the_frozen_model_satisfies_the_formula_at_run_time)

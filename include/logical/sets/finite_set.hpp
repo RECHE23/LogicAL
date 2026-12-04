@@ -40,6 +40,7 @@ namespace logical::sets {
   class finite_set
   {
   public:
+
     /*!
      * \brief A forward iterator over the elements of a set in ascending order. It reads the set it was taken from,
      *        which must outlive it and stay unmodified while it is in use.
@@ -47,6 +48,7 @@ namespace logical::sets {
     class const_iterator
     {
     public:
+
       using iterator_category = std::forward_iterator_tag; //!< A forward iterator.
       using iterator_concept  = std::forward_iterator_tag; //!< A forward iterator.
       using value_type        = element;                   //!< The elements.
@@ -58,7 +60,10 @@ namespace logical::sets {
       constexpr const_iterator() = default;
 
       //! \brief The element designated; the iterator must not be past the end.
-      [[nodiscard]] constexpr element operator*() const noexcept { return static_cast<element>(position_); }
+      [[nodiscard]] constexpr element operator*() const noexcept
+      {
+        return static_cast<element>(position_);
+      }
 
       //! \brief Moves to the next larger element, or past the end.
       constexpr const_iterator& operator++() noexcept
@@ -76,19 +81,22 @@ namespace logical::sets {
       }
 
       //! \brief Whether both designate the same position (past-the-end iterators are all equal).
-      [[nodiscard]] friend constexpr bool operator==(const const_iterator& a, const const_iterator& b) noexcept
+      [[nodiscard]] friend constexpr bool operator==(const const_iterator& a,
+                                                     const const_iterator& b) noexcept
       {
         return a.position_ == b.position_;
       }
 
     private:
+
       friend class finite_set;
 
-      constexpr const_iterator(const dynamic_bitset* bits, std::size_t position) noexcept
+      constexpr const_iterator(const dynamic_bitset* bits,
+                               std::size_t           position) noexcept
         : bits_ {bits}, position_ {position}
       {}
 
-      const dynamic_bitset* bits_ {nullptr};
+      const dynamic_bitset* bits_     {nullptr};
       std::size_t           position_ {dynamic_bitset::npos};
     };
 
@@ -103,7 +111,8 @@ namespace logical::sets {
      * \param universe The size of the universe.
      * \throws std::length_error If `universe` exceeds `max_universe`.
      */
-    constexpr explicit finite_set(std::size_t universe) : bits_ {checked_universe(universe)} {}
+    constexpr explicit finite_set(std::size_t universe) : bits_ {checked_universe(universe)}
+    {}
 
     /*!
      * \brief The set of `elements` over `{0, …, universe-1}`; repetitions are ignored.
@@ -112,7 +121,8 @@ namespace logical::sets {
      * \throws std::length_error If `universe` exceeds `max_universe`.
      * \throws std::out_of_range If an element is not below `universe`.
      */
-    constexpr finite_set(std::size_t universe, const std::vector<element>& elements) : finite_set(universe)
+    constexpr finite_set(std::size_t                 universe,
+                         const std::vector<element>& elements) : finite_set(universe)
     {
       for (const element x : elements) {
         insert(x);
@@ -143,13 +153,22 @@ namespace logical::sets {
     }
 
     //! \brief The size of the universe.
-    [[nodiscard]] constexpr std::size_t universe_size() const noexcept { return bits_.size(); }
+    [[nodiscard]] constexpr std::size_t universe_size() const noexcept
+    {
+      return bits_.size();
+    }
 
     //! \brief The cardinality: the number of members.
-    [[nodiscard]] constexpr std::size_t size() const noexcept { return bits_.count(); }
+    [[nodiscard]] constexpr std::size_t size() const noexcept
+    {
+      return bits_.count();
+    }
 
     //! \brief Whether the set has no member.
-    [[nodiscard]] constexpr bool empty() const noexcept { return bits_.none(); }
+    [[nodiscard]] constexpr bool empty() const noexcept
+    {
+      return bits_.none();
+    }
 
     //! \brief Whether `x` is a member; an element outside the universe is not.
     [[nodiscard]] constexpr bool contains(element x) const noexcept
@@ -188,10 +207,16 @@ namespace logical::sets {
     }
 
     //! \brief Removes every member; the universe stays.
-    constexpr void clear() noexcept { bits_.reset_all(); }
+    constexpr void clear() noexcept
+    {
+      bits_.reset_all();
+    }
 
     //! \brief The characteristic vector: bit `i` is set when `i` is a member.
-    [[nodiscard]] constexpr const dynamic_bitset& bits() const noexcept { return bits_; }
+    [[nodiscard]] constexpr const dynamic_bitset& bits() const noexcept
+    {
+      return bits_;
+    }
 
     //! \brief The members in ascending order.
     [[nodiscard]] constexpr std::vector<element> elements() const
@@ -205,10 +230,16 @@ namespace logical::sets {
     }
 
     //! \brief An iterator to the smallest member.
-    [[nodiscard]] constexpr const_iterator begin() const noexcept { return {&bits_, bits_.find_first()}; }
+    [[nodiscard]] constexpr const_iterator begin() const noexcept
+    {
+      return {&bits_, bits_.find_first()};
+    }
 
     //! \brief The past-the-end iterator.
-    [[nodiscard]] constexpr const_iterator end() const noexcept { return {&bits_, dynamic_bitset::npos}; }
+    [[nodiscard]] constexpr const_iterator end() const noexcept
+    {
+      return {&bits_, dynamic_bitset::npos};
+    }
 
     /*!
      * \brief Whether every member of this set is a member of `other`.
@@ -240,7 +271,10 @@ namespace logical::sets {
     }
 
     //! \brief The complement within the universe.
-    [[nodiscard]] constexpr finite_set complement() const { return finite_set {~bits_}; }
+    [[nodiscard]] constexpr finite_set complement() const
+    {
+      return finite_set {~bits_};
+    }
 
     /*!
      * \brief Union in place.
@@ -287,28 +321,49 @@ namespace logical::sets {
     }
 
     //! \brief The union. \throws std::invalid_argument If the universes differ.
-    [[nodiscard]] friend constexpr finite_set operator|(finite_set a, const finite_set& b) { return a |= b; }
+    [[nodiscard]] friend constexpr finite_set operator|(finite_set        a,
+                                                        const finite_set& b)
+    {
+      return a |= b;
+    }
 
     //! \brief The intersection. \throws std::invalid_argument If the universes differ.
-    [[nodiscard]] friend constexpr finite_set operator&(finite_set a, const finite_set& b) { return a &= b; }
+    [[nodiscard]] friend constexpr finite_set operator&(finite_set        a,
+                                                        const finite_set& b)
+    {
+      return a &= b;
+    }
 
     //! \brief The difference `a \ b`. \throws std::invalid_argument If the universes differ.
-    [[nodiscard]] friend constexpr finite_set operator-(finite_set a, const finite_set& b) { return a -= b; }
+    [[nodiscard]] friend constexpr finite_set operator-(finite_set        a,
+                                                        const finite_set& b)
+    {
+      return a -= b;
+    }
 
     //! \brief The symmetric difference. \throws std::invalid_argument If the universes differ.
-    [[nodiscard]] friend constexpr finite_set operator^(finite_set a, const finite_set& b) { return a ^= b; }
+    [[nodiscard]] friend constexpr finite_set operator^(finite_set        a,
+                                                        const finite_set& b)
+    {
+      return a ^= b;
+    }
 
     //! \brief The complement within the universe.
-    [[nodiscard]] friend constexpr finite_set operator~(const finite_set& a) { return a.complement(); }
+    [[nodiscard]] friend constexpr finite_set operator~(const finite_set& a)
+    {
+      return a.complement();
+    }
 
     //! \brief Whether the universes and the members are equal.
-    [[nodiscard]] friend constexpr bool operator==(const finite_set& a, const finite_set& b) noexcept
+    [[nodiscard]] friend constexpr bool operator==(const finite_set& a,
+                                                   const finite_set& b) noexcept
     {
       return a.bits_ == b.bits_;
     }
 
     //! \brief The lexicographic order of the ascending member sequences, then of the universe sizes.
-    [[nodiscard]] friend constexpr std::strong_ordering operator<=>(const finite_set& a, const finite_set& b) noexcept
+    [[nodiscard]] friend constexpr std::strong_ordering operator<=>(const finite_set& a,
+                                                                    const finite_set& b) noexcept
     {
       std::size_t x {a.bits_.find_first()};
       std::size_t y {b.bits_.find_first()};
@@ -326,6 +381,7 @@ namespace logical::sets {
     }
 
   private:
+
     [[nodiscard]] static constexpr std::size_t checked_universe_size(std::size_t universe)
     {
       if (universe > max_universe) {
@@ -355,7 +411,6 @@ namespace logical::sets {
 
     dynamic_bitset bits_;
   };
-
 } // namespace logical::sets
 
 #endif // LOGICAL_SETS_FINITE_SET_HPP

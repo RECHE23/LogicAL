@@ -65,7 +65,9 @@ namespace {
   class tokens
   {
   public:
-    explicit tokens(std::string_view text) : text_ {text} {}
+
+    explicit tokens(std::string_view text) : text_ {text}
+    {}
 
     bool next(std::string_view& out)
     {
@@ -94,6 +96,7 @@ namespace {
     }
 
   private:
+
     std::string_view text_;
     std::size_t      at_ {0};
   };
@@ -102,6 +105,7 @@ namespace {
   class line
   {
   public:
+
     line& operator<<(std::int64_t value)
     {
       text_ += std::to_string(value);
@@ -117,12 +121,20 @@ namespace {
     }
 
     //! \brief A vertex or a count, `no_vertex` written -1.
-    line& vertex(std::uint32_t v) { return *this << (v == lg::no_vertex ? std::int64_t {-1} : std::int64_t {v}); }
+    line& vertex(std::uint32_t v)
+    {
+      return *this << (v == lg::no_vertex ? std::int64_t {-1} : std::int64_t {v});
+    }
 
     //! \brief A distance, written "inf" where nothing is \p reached.
-    line& distance(std::int64_t d, bool reached) { return reached ? *this << d : *this << std::string_view {"inf"}; }
+    line& distance(std::int64_t d,
+                   bool         reached)
+    {
+      return reached ? *this << d : *this << std::string_view {"inf"};
+    }
 
-    line& vertices(const std::vector<std::uint32_t>& vs, bool counted)
+    line& vertices(const std::vector<std::uint32_t>& vs,
+                   bool                              counted)
     {
       if (counted) {
         *this << static_cast<std::int64_t>(vs.size());
@@ -133,23 +145,29 @@ namespace {
       return *this;
     }
 
-    line& size(std::size_t n) { return *this << static_cast<std::int64_t>(n); }
+    line& size(std::size_t n)
+    {
+      return *this << static_cast<std::int64_t>(n);
+    }
 
     void emit()
     {
       if (!text_.empty()) {
         text_.back() = '\n';
-      } else {
+      }
+      else {
         text_ = "\n";
       }
       std::fputs(text_.c_str(), stdout);
     }
 
   private:
+
     std::string text_;
   };
 
-  void write_paths(line& out, const lg::shortest_paths& paths)
+  void write_paths(line&                     out,
+                   const lg::shortest_paths& paths)
   {
     for (std::size_t v {0}; v < paths.distance.size(); ++v) {
       out.distance(paths.distance[v], paths.reached[v]);
@@ -158,7 +176,8 @@ namespace {
   }
 
   template <bool Directed>
-  void write_walk(line& out, const std::optional<lg::euler_walk>& walk)
+  void write_walk(line&                                out,
+                  const std::optional<lg::euler_walk>& walk)
   {
     if (!walk) {
       out << "none";
@@ -172,8 +191,11 @@ namespace {
 
   //! \brief Answers the operations that read a graph of either kind.
   template <bool Directed>
-  void solve_either(std::string_view op, const lg::basic_graph<Directed>& g, std::uint32_t a, std::uint32_t b,
-                    line& out)
+  void solve_either(std::string_view                 op,
+                    const lg::basic_graph<Directed>& g,
+                    std::uint32_t                    a,
+                    std::uint32_t                    b,
+                    line&                            out)
   {
     if (op == "bfs") {
       const auto walk {lg::bfs(g, a)};
@@ -183,33 +205,42 @@ namespace {
         reached[v] = true;
       }
       write_paths(out, {.distance = walk.distance, .parent = walk.parent, .reached = reached});
-    } else if (op == "dfs") {
+    }
+    else if (op == "dfs") {
       out.vertices(lg::dfs_order(g, a), true);
-    } else if (op == "dfsall") {
+    }
+    else if (op == "dfsall") {
       out.vertices(lg::dfs_order(g), true);
-    } else if (op == "unweighted") {
+    }
+    else if (op == "unweighted") {
       write_paths(out, lg::unweighted_shortest_paths(g, a));
-    } else if (op == "dijkstra") {
+    }
+    else if (op == "dijkstra") {
       write_paths(out, lg::dijkstra(g, a));
-    } else if (op == "bellman") {
+    }
+    else if (op == "bellman") {
       const auto result {lg::bellman_ford(g, a)};
       if (result.negative_cycle) {
         out << "cycle";
         out.vertices(result.cycle, true);
-      } else {
+      }
+      else {
         out << "ok";
         write_paths(out, result.paths);
       }
-    } else if (op == "floyd") {
+    }
+    else if (op == "floyd") {
       const auto m {lg::floyd_warshall(g)};
       if (m.negative_cycle) {
         out << "cycle";
-      } else {
+      }
+      else {
         for (std::size_t k {0}; k < m.distance.size(); ++k) {
           out.distance(m.distance[k], m.reachable[k]);
         }
       }
-    } else if (op == "maxflow") {
+    }
+    else if (op == "maxflow") {
       const auto result {lg::max_flow(g, a, b)};
       out << result.value;
       for (const std::int64_t f : result.flow) {
@@ -217,99 +248,122 @@ namespace {
       }
       out.vertices(result.source_side, true);
       out.vertices(result.cut, true);
-    } else if (op == "euler") {
+    }
+    else if (op == "euler") {
       write_walk<Directed>(out, lg::eulerian_circuit(g));
       write_walk<Directed>(out, lg::eulerian_path(g));
-    } else {
+    }
+    else {
       throw std::invalid_argument("unknown operation for this kind of graph");
     }
   }
 
-  void solve_undirected(std::string_view op, const lg::graph& g, std::uint32_t a, std::uint32_t b, line& out)
+  void solve_undirected(std::string_view op,
+                        const lg::graph& g,
+                        std::uint32_t    a,
+                        std::uint32_t    b,
+                        line&            out)
   {
     if (op == "cc") {
       const auto c {lg::connected_components(g)};
       out.size(c.count).vertices(c.label, false);
-    } else if (op == "bipartite") {
+    }
+    else if (op == "bipartite") {
       const auto result {lg::bipartition(g)};
       if (result.bipartite) {
         out << "yes";
         for (const std::uint8_t s : result.side) {
           out << std::int64_t {s};
         }
-      } else {
+      }
+      else {
         out << "no";
         out.vertices(result.odd_cycle, true);
       }
-    } else if (op == "mst") {
+    }
+    else if (op == "mst") {
       const auto k {lg::kruskal(g)};
       const auto p {lg::prim(g)};
       out << k.total_weight << p.total_weight;
       out.vertices(k.edges, true);
       out.size(p.edges.size());
-    } else if (op == "matching") {
+    }
+    else if (op == "matching") {
       const auto m {lg::maximum_matching(g)};
       out.size(m.size).vertices(m.mate, false);
-    } else if (op == "clique") {
+    }
+    else if (op == "clique") {
       const auto c {a == 0 ? lg::maximum_clique(g) : lg::maximum_clique(g, a)};
       out << std::int64_t {c.optimal ? 1 : 0};
       out.vertices(c.clique, true);
-    } else if (op == "color") {
+    }
+    else if (op == "color") {
       const auto greedy {lg::greedy_coloring(g)};
       const auto dsatur {lg::dsatur_coloring(g)};
       out.size(greedy.color_count).vertices(greedy.color, false);
       out.size(dsatur.color_count).vertices(dsatur.color, false);
-    } else if (op == "cuts") {
+    }
+    else if (op == "cuts") {
       const auto both {lg::articulation_points_and_bridges(g)};
       out.vertices(both.articulation_points, true).vertices(both.bridges, true);
-    } else {
+    }
+    else {
       solve_either(op, g, a, b, out);
     }
   }
 
-  void solve_directed(std::string_view op, const lg::digraph& g, std::uint32_t a, std::uint32_t b, line& out)
+  void solve_directed(std::string_view   op,
+                      const lg::digraph& g,
+                      std::uint32_t      a,
+                      std::uint32_t      b,
+                      line&              out)
   {
     if (op == "cc") {
       const auto c {lg::weakly_connected_components(g)};
       out.size(c.count).vertices(c.label, false);
-    } else if (op == "scc") {
+    }
+    else if (op == "scc") {
       const auto c {lg::strongly_connected_components(g)};
       out.size(c.count).vertices(c.label, false);
-    } else if (op == "topo") {
+    }
+    else if (op == "topo") {
       const auto order {lg::topological_order(g)};
       if (order) {
         out.vertices(*order, false);
-      } else {
+      }
+      else {
         out << "cycle";
       }
-    } else if (op == "closure") {
+    }
+    else if (op == "closure") {
       for (const auto& reach : lg::transitive_closure(g)) {
         out.size(reach.count());
         for (std::size_t w {reach.find_first()}; w != logical::dynamic_bitset::npos; w = reach.find_next(w)) {
           out.size(w);
         }
       }
-    } else {
+    }
+    else {
       solve_either(op, g, a, b, out);
     }
   }
-
 } // namespace
 
-int main(int argc, char** argv)
+int main(int    argc,
+         char** argv)
 {
-  const bool       timed {argc > 1 && std::string_view {argv[1]} == "--time"};
-  const std::string text {read_all()};
-  tokens           input {text};
-  std::string_view op;
+  const bool        timed {argc > 1 && std::string_view {argv[1]} == "--time"};
+  const std::string text  {read_all()};
+  tokens            input {text};
+  std::string_view  op;
   while (input.next(op)) {
-    const std::string      name {op};
+    const std::string      name     {op};
     const bool             directed {input.integer() != 0};
-    const auto             n {static_cast<std::size_t>(input.integer())};
-    const auto             m {static_cast<std::size_t>(input.integer())};
-    const auto             a {static_cast<std::uint32_t>(input.integer())};
-    const auto             b {static_cast<std::uint32_t>(input.integer())};
-    std::vector<lg::edge> edges;
+    const auto             n        {static_cast<std::size_t>(input.integer())};
+    const auto             m        {static_cast<std::size_t>(input.integer())};
+    const auto             a        {static_cast<std::uint32_t>(input.integer())};
+    const auto             b        {static_cast<std::uint32_t>(input.integer())};
+    std::vector<lg::edge>  edges;
     edges.reserve(m);
     for (std::size_t k {0}; k < m; ++k) {
       const auto u {static_cast<std::uint32_t>(input.integer())};
@@ -329,9 +383,11 @@ int main(int argc, char** argv)
         }
         const auto matching {lg::hopcroft_karp(n, a, adjacency)};
         out.size(matching.size).vertices(matching.left_mate, false);
-      } else if (directed) {
+      }
+      else if (directed) {
         solve_directed(name, lg::digraph(n, std::move(edges)), a, b, out);
-      } else {
+      }
+      else {
         solve_undirected(name, lg::graph(n, std::move(edges)), a, b, out);
       }
     } catch (const std::invalid_argument&) {

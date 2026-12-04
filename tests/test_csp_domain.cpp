@@ -30,16 +30,15 @@ namespace {
   constexpr bool wide_domain_round_trip()
   {
     domain_store d;
-    const auto   x {d.add_interval(-100, 200)};
+    const auto   x     {d.add_interval(-100, 200)};
     const auto   start {d.mark()};
-    bool         ok {d.restrict_min(x, 70) == change::bounds && d.restrict_max(x, 130) == change::bounds};
+    bool         ok    {d.restrict_min(x, 70) == change::bounds && d.restrict_max(x, 130) == change::bounds};
     ok = ok && d.size(x) == 61 && d.min(x) == 70 && d.max(x) == 130;
     d.undo(start);
     return ok && d.size(x) == 301 && d.min(x) == -100 && d.max(x) == 200;
   }
 
   static_assert(wide_domain_round_trip());
-
 } // namespace
 
 TEST(csp_domain_interval)

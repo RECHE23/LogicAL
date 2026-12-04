@@ -30,7 +30,9 @@ namespace {
   }
 
   // A random partial order: a random relation between i < j, closed, then relabelled by a random permutation.
-  relation random_order(logical::splitmix64& rng, std::size_t n, std::uint64_t percent)
+  relation random_order(logical::splitmix64& rng,
+                        std::size_t          n,
+                        std::uint64_t        percent)
   {
     std::vector<element> label(n);
     for (std::size_t i {0}; i < n; ++i) {
@@ -52,7 +54,7 @@ namespace {
 
   std::size_t brute_force_width(const relation& order)
   {
-    const std::size_t n {order.source_size()};
+    const std::size_t n    {order.source_size()};
     std::size_t       best {0};
     for (std::uint64_t mask {0}; mask < (std::uint64_t {1} << n); ++mask) {
       finite_set s {n};
@@ -70,7 +72,7 @@ namespace {
 
   std::size_t brute_force_height(const relation& order)
   {
-    const std::size_t n {order.source_size()};
+    const std::size_t n    {order.source_size()};
     std::size_t       best {0};
     for (std::uint64_t mask {0}; mask < (std::uint64_t {1} << n); ++mask) {
       finite_set s {n};
@@ -91,7 +93,7 @@ TEST(sets_order_hasse)
 {
   const relation covers {hasse_diagram(divisibility(12))};
   EXPECT_EQ(covers.pairs(), (std::vector<pair> {{0, 1}, {0, 2}, {0, 4}, {0, 6}, {0, 10}, {1, 3}, {1, 5}, {1, 9},
-                                                {2, 5}, {2, 8}, {3, 7}, {3, 11}, {4, 9}, {5, 11}}));
+                               {2, 5}, {2, 8}, {3, 7}, {3, 11}, {4, 9}, {5, 11}}));
   EXPECT(reflexive_transitive_closure(covers) == divisibility(12));
   EXPECT(hasse_diagram(relation {0}).empty());
   EXPECT_THROWS((void)hasse_diagram(relation::from_pairs(2, {{0, 1}})), std::invalid_argument);
@@ -116,8 +118,8 @@ TEST(sets_order_extremal_elements)
   EXPECT_EQ(greatest_element(d, divisors_of_12), std::optional<element> {11});
   EXPECT(minimal_elements(d, finite_set {12}).empty());
 
-  const relation not_order {relation::from_pairs(2, {{0, 1}})};
-  const finite_set wrong {5};
+  const relation   not_order {relation::from_pairs(2, {{0, 1}})};
+  const finite_set wrong     {5};
   EXPECT_THROWS((void)minimal_elements(not_order), std::invalid_argument);
   EXPECT_THROWS((void)maximal_elements(not_order), std::invalid_argument);
   EXPECT_THROWS((void)least_element(not_order), std::invalid_argument);
@@ -130,14 +132,14 @@ TEST(sets_order_extremal_elements)
 
 TEST(sets_order_bounds)
 {
-  const relation d {divisibility(12)};
+  const relation   d         {divisibility(12)};
   const finite_set two_three {12, {1, 2}};
   EXPECT_EQ(upper_bounds(d, two_three), (finite_set {12, {5, 11}}));
   EXPECT_EQ(lower_bounds(d, two_three), (finite_set {12, {0}}));
   EXPECT_EQ(supremum(d, two_three), std::optional<element> {5});
   EXPECT_EQ(infimum(d, two_three), std::optional<element> {0});
   EXPECT_EQ(infimum(d, finite_set {12, {3, 5}}), std::optional<element> {1}); // gcd(4, 6) = 2
-  EXPECT(!supremum(d, finite_set {12, {6, 7}}).has_value());                 // lcm(7, 8) = 56
+  EXPECT(!supremum(d, finite_set {12, {6, 7}}).has_value());                  // lcm(7, 8) = 56
   // The empty set: every element bounds it, so its supremum is the least element and its infimum the greatest.
   EXPECT_EQ(upper_bounds(d, finite_set {12}).size(), 12);
   EXPECT_EQ(supremum(d, finite_set {12}), std::optional<element> {0});
@@ -157,7 +159,7 @@ TEST(sets_order_lattices)
   EXPECT(!is_lattice(divisibility(12)));
   // The divisors of 12 under divisibility, relabelled 0..5 = 1 2 3 4 6 12.
   const std::vector<std::size_t> divisors {1, 2, 3, 4, 6, 12};
-  relation                       lattice {6};
+  relation                       lattice  {6};
   for (std::size_t a {0}; a < 6; ++a) {
     for (std::size_t b {0}; b < 6; ++b) {
       if (divisors[b] % divisors[a] == 0) {
@@ -224,16 +226,16 @@ TEST(sets_order_dilworth_random)
 {
   logical::splitmix64 rng {2024};
   for (int round {0}; round < 300; ++round) {
-    const std::size_t n {1 + rng.below(10)};
-    const relation    order {random_order(rng, n, 10 + rng.below(60))};
+    const std::size_t n         {1 + rng.below(10)};
+    const relation    order     {random_order(rng, n, 10 + rng.below(60))};
     EXPECT(order.is_partial_order());
-    const std::size_t width {brute_force_width(order)};
+    const std::size_t width     {brute_force_width(order)};
     const finite_set  antichain {maximum_antichain(order)};
     EXPECT_EQ(antichain.size(), width);
     EXPECT(is_antichain(order, antichain));
     const std::vector<std::vector<element>> chains {minimum_chain_partition(order)};
     EXPECT_EQ(chains.size(), width);
-    finite_set covered {n};
+    finite_set covered                             {n};
     for (const std::vector<element>& chain : chains) {
       const finite_set members {n, chain};
       EXPECT(is_chain(order, members));

@@ -44,6 +44,7 @@ namespace logical::logic {
   class datalog
   {
   public:
+
     //! \brief A tuple of constants, each written as a Prolog term (atoms quoted where needed).
     using tuple = std::vector<std::string>;
 
@@ -54,7 +55,10 @@ namespace logical::logic {
      * \throws parse_error On a syntax error.
      * \throws std::invalid_argument On a clause outside Datalog (see `consult`).
      */
-    constexpr explicit datalog(std::string_view source) { consult(source); }
+    constexpr explicit datalog(std::string_view source)
+    {
+      consult(source);
+    }
 
     /*!
      * \brief Adds the facts, rules and queries of `source`.
@@ -64,12 +68,13 @@ namespace logical::logic {
      */
     constexpr void consult(std::string_view source)
     {
-      const term_store::mark           start {store_.top()};
+      const term_store::mark           start   {store_.top()};
       const std::vector<parsed_clause> clauses {parse_program(store_, source)};
       for (const parsed_clause& c : clauses) {
         if (c.query) {
           queries_.push_back(compile_query(c));
-        } else {
+        }
+        else {
           add_clause(c.term);
         }
       }
@@ -107,8 +112,8 @@ namespace logical::logic {
     constexpr std::vector<tuple> query(std::string_view goal)
     {
       const term_store::mark start {store_.top()};
-      const parsed_clause    c {parse_term(store_, goal)};
-      const compiled_query   q {compile_query(c)};
+      const parsed_clause    c     {parse_term(store_, goal)};
+      const compiled_query   q     {compile_query(c)};
       store_.truncate(start);
       return run_query(q);
     }
@@ -127,16 +132,20 @@ namespace logical::logic {
     }
 
     //! \brief The number of queries read by `consult`.
-    [[nodiscard]] constexpr std::size_t query_count() const noexcept { return queries_.size(); }
+    [[nodiscard]] constexpr std::size_t query_count() const noexcept
+    {
+      return queries_.size();
+    }
 
     /*!
      * \brief The tuples of relation `name`/`arity` in the model, sorted as `query` sorts.
      * \throws std::invalid_argument As `evaluate`.
      */
-    constexpr std::vector<tuple> facts(std::string_view name, std::size_t arity)
+    constexpr std::vector<tuple> facts(std::string_view name,
+                                       std::size_t      arity)
     {
       evaluate();
-      const std::uint32_t r {find_relation(name, arity)};
+      const std::uint32_t                     r {find_relation(name, arity)};
       std::vector<std::vector<std::uint32_t>> rows;
       if (r != no_id) {
         const relation& rel {model_[r]};
@@ -169,7 +178,7 @@ namespace logical::logic {
     {
       const std::vector<std::vector<std::uint32_t>> order {stratify()};
       std::vector<std::size_t>                      level(relations_.size(), 0);
-      std::size_t                                   most {0};
+      std::size_t                                   most  {0};
       for (const std::vector<std::uint32_t>& component : order) {
         std::size_t here {0};
         for (const rule& r : rules_) {
@@ -179,7 +188,8 @@ namespace logical::logic {
           for (const literal& l : r.body) {
             if (l.kind == literal_kind::positive) {
               here = std::max(here, level[l.relation]);
-            } else if (l.kind == literal_kind::negative) {
+            }
+            else if (l.kind == literal_kind::negative) {
               here = std::max(here, level[l.relation] + 1);
             }
           }
@@ -193,6 +203,7 @@ namespace logical::logic {
     }
 
   private:
+
     enum class literal_kind : std::uint8_t { positive, negative, compare };
     enum class compare_op : std::uint8_t { unify, same, differ, less, less_equal, greater, greater_equal, num_equal,
                                            num_differ };
@@ -200,33 +211,29 @@ namespace logical::logic {
     struct argument
     {
       bool          variable {false};
-      std::uint32_t id {0}; //!< A variable index of the rule, or a constant id.
+      std::uint32_t id       {0}; //!< A variable index of the rule, or a constant id.
     };
-
     struct literal
     {
-      literal_kind          kind {literal_kind::positive};
+      literal_kind          kind     {literal_kind::positive};
       std::uint32_t         relation {no_id};
-      compare_op            op {compare_op::unify};
+      compare_op            op       {compare_op::unify};
       std::vector<argument> args;
     };
-
     struct rule
     {
       literal              head;
       std::vector<literal> body; //!< In evaluation order.
       std::size_t          variables {0};
     };
-
     struct compiled_query
     {
       rule                       body;   //!< Its head lists the answer variables.
     };
-
     struct constant
     {
       bool         integer {false};
-      std::int64_t value {0};
+      std::int64_t value   {0};
       std::string  name;
     };
 
@@ -263,7 +270,7 @@ namespace logical::logic {
           return count != 0;
         }
         const std::size_t mask {slots.size() - 1};
-        std::size_t       s {static_cast<std::size_t>(hash(values)) & mask};
+        std::size_t       s    {static_cast<std::size_t>(hash(values)) & mask};
         while (slots[s] != 0) {
           const auto stored {row(slots[s] - 1)};
           if (std::equal(stored.begin(), stored.end(), values.begin())) {
@@ -275,7 +282,8 @@ namespace logical::logic {
       }
 
       //! \brief The newest tuple + 1 whose column `c` holds `value`, or 0.
-      [[nodiscard]] constexpr std::uint32_t newest(std::size_t c, std::uint32_t value) const
+      [[nodiscard]] constexpr std::uint32_t newest(std::size_t   c,
+                                                   std::uint32_t value) const
       {
         return value < heads[c].size() ? heads[c][value] : 0;
       }
@@ -312,7 +320,7 @@ namespace logical::logic {
       constexpr void place(std::size_t t)
       {
         const std::size_t mask {slots.size() - 1};
-        std::size_t       s {static_cast<std::size_t>(hash(row(t))) & mask};
+        std::size_t       s    {static_cast<std::size_t>(hash(row(t))) & mask};
         while (slots[s] != 0) {
           s = (s + 1) & mask;
         }
@@ -322,7 +330,8 @@ namespace logical::logic {
 
     // ---- constants and relations ----
 
-    constexpr std::uint32_t constant_id(const term_store& s, term_id t)
+    constexpr std::uint32_t constant_id(const term_store& s,
+                                        term_id           t)
     {
       std::string key;
       constant    c;
@@ -331,7 +340,8 @@ namespace logical::logic {
         c.value   = s.value(t);
         key       = "i";
         detail::append_integer(key, c.value);
-      } else {
+      }
+      else {
         c.name = std::string {s.name(t)};
         key    = "a" + c.name;
       }
@@ -342,7 +352,8 @@ namespace logical::logic {
       return id;
     }
 
-    [[nodiscard]] constexpr std::uint32_t find_relation(std::string_view name, std::size_t arity) const
+    [[nodiscard]] constexpr std::uint32_t find_relation(std::string_view name,
+                                                        std::size_t      arity) const
     {
       for (std::size_t r {0}; r < relations_.size(); ++r) {
         if (relations_[r].first == name && relations_[r].second == arity) {
@@ -352,7 +363,8 @@ namespace logical::logic {
       return no_id;
     }
 
-    constexpr std::uint32_t relation_id(std::string_view name, std::size_t arity)
+    constexpr std::uint32_t relation_id(std::string_view name,
+                                        std::size_t      arity)
     {
       const std::uint32_t found {find_relation(name, arity)};
       if (found != no_id) {
@@ -368,7 +380,8 @@ namespace logical::logic {
       return static_cast<std::uint32_t>(relations_.size() - 1);
     }
 
-    [[nodiscard]] static constexpr bool contains(const std::vector<std::uint32_t>& v, std::uint32_t x)
+    [[nodiscard]] static constexpr bool contains(const std::vector<std::uint32_t>& v,
+                                                 std::uint32_t                     x)
     {
       return std::ranges::find(v, x) != v.end();
     }
@@ -396,7 +409,8 @@ namespace logical::logic {
       throw std::invalid_argument("logical::logic::datalog: " + why);
     }
 
-    [[nodiscard]] static constexpr bool is_builtin_name(std::string_view n, std::size_t arity)
+    [[nodiscard]] static constexpr bool is_builtin_name(std::string_view n,
+                                                        std::size_t      arity)
     {
       constexpr std::pair<std::string_view, std::size_t> reserved[] {
         {",", 2},   {";", 2},  {"->", 2}, {"=", 2},    {"\\=", 2},  {"==", 2},   {"\\==", 2},  {"is", 2},
@@ -405,7 +419,10 @@ namespace logical::logic {
       return std::ranges::any_of(reserved, [&](const auto& r) { return r.first == n && r.second == arity; });
     }
 
-    constexpr literal atom_literal(const term_store& s, term_id t, variable_map& vars, literal_kind kind)
+    constexpr literal atom_literal(const term_store& s,
+                                   term_id           t,
+                                   variable_map&     vars,
+                                   literal_kind      kind)
     {
       if (s.is_variable(t) || s.is_integer(t)) {
         refuse("a literal must be an atom or a compound term");
@@ -422,7 +439,9 @@ namespace logical::logic {
       return l;
     }
 
-    constexpr argument term_argument(const term_store& s, term_id a, variable_map& vars)
+    constexpr argument term_argument(const term_store& s,
+                                     term_id           a,
+                                     variable_map&     vars)
     {
       if (s.is_compound(a)) {
         refuse("function symbols are not allowed: " + s.to_string(a));
@@ -433,7 +452,10 @@ namespace logical::logic {
       return {.variable = false, .id = constant_id(s, a)};
     }
 
-    constexpr void body_literals(const term_store& s, term_id body, variable_map& vars, std::vector<literal>& out)
+    constexpr void body_literals(const term_store&     s,
+                                 term_id               body,
+                                 variable_map&         vars,
+                                 std::vector<literal>& out)
     {
       std::vector<term_id> pending {body};
       while (!pending.empty()) {
@@ -478,35 +500,37 @@ namespace logical::logic {
 
     //! \brief Orders a body for evaluation: literals in the order written, each test delayed until its variables
     //!        are bound; throws when one never is or when a head variable is not bound.
-    static constexpr std::vector<literal> plan(std::vector<literal> body, const literal& head, std::size_t variables)
+    static constexpr std::vector<literal> plan(std::vector<literal> body,
+                                               const literal&       head,
+                                               std::size_t          variables)
     {
       std::vector<bool>    bound(variables, false);
       std::vector<literal> out;
       std::vector<literal> waiting;
-      auto is_bound = [&](const argument& a) { return !a.variable || bound[a.id]; };
-      auto flush    = [&] {
-        bool progress {true};
-        while (progress) {
-          progress = false;
-          for (std::size_t k {0}; k < waiting.size(); ++k) {
-            literal&   l {waiting[k]};
-            const bool all {std::ranges::all_of(l.args, is_bound)};
-            const bool binds {l.kind == literal_kind::compare && l.op == compare_op::unify
-                              && (is_bound(l.args[0]) || is_bound(l.args[1]))};
-            if (all || binds) {
-              for (const argument& a : l.args) {
-                if (a.variable) {
-                  bound[a.id] = true;
-                }
-              }
-              out.push_back(std::move(l));
-              waiting.erase(waiting.begin() + static_cast<std::ptrdiff_t>(k));
-              progress = true;
-              break;
-            }
-          }
-        }
-      };
+      auto                 is_bound = [&](const argument& a) { return !a.variable || bound[a.id]; };
+      auto                 flush    = [&] {
+                                        bool progress {true};
+                                        while (progress) {
+                                          progress = false;
+                                          for (std::size_t k {0}; k < waiting.size(); ++k) {
+                                            literal&   l     {waiting[k]};
+                                            const bool all   {std::ranges::all_of(l.args, is_bound)};
+                                            const bool binds {l.kind == literal_kind::compare && l.op == compare_op::unify
+                                                              && (is_bound(l.args[0]) || is_bound(l.args[1]))};
+                                            if (all || binds) {
+                                              for (const argument& a : l.args) {
+                                                if (a.variable) {
+                                                  bound[a.id] = true;
+                                                }
+                                              }
+                                              out.push_back(std::move(l));
+                                              waiting.erase(waiting.begin() + static_cast<std::ptrdiff_t>(k));
+                                              progress = true;
+                                              break;
+                                            }
+                                          }
+                                        }
+                                      };
       for (literal& l : body) {
         if (l.kind == literal_kind::positive) {
           for (const argument& a : l.args) {
@@ -515,7 +539,8 @@ namespace logical::logic {
             }
           }
           out.push_back(std::move(l));
-        } else {
+        }
+        else {
           waiting.push_back(std::move(l));
         }
         flush();
@@ -536,7 +561,7 @@ namespace logical::logic {
         refuse("directives are not supported");
       }
       const bool    is_rule {s.is_compound(clause) && s.arity(clause) == 2 && s.name(clause) == ":-"};
-      const term_id head {is_rule ? s.arg(clause, 0) : clause};
+      const term_id head    {is_rule ? s.arg(clause, 0) : clause};
       variable_map  vars;
       rule          r;
       r.head = atom_literal(s, head, vars, literal_kind::positive);
@@ -596,12 +621,12 @@ namespace logical::logic {
       std::vector<std::pair<std::uint32_t, std::size_t>> calls;
       std::vector<std::vector<std::uint32_t>>            components;
       std::uint32_t                                      counter {0};
-      auto open = [&](std::uint32_t v) {
-        index[v] = low[v] = counter++;
-        stack.push_back(v);
-        on_stack[v] = true;
-        calls.emplace_back(v, 0);
-      };
+      auto                                               open = [&](std::uint32_t v) {
+                                                                  index[v] = low[v] = counter++;
+                                                                  stack.push_back(v);
+                                                                  on_stack[v] = true;
+                                                                  calls.emplace_back(v, 0);
+                                                                };
       for (std::uint32_t root {0}; root < n; ++root) {
         if (index[root] != no_id) {
           continue;
@@ -613,7 +638,8 @@ namespace logical::logic {
             const std::uint32_t w {successors[v][edge++]};
             if (index[w] == no_id) {
               open(w);
-            } else if (on_stack[w]) {
+            }
+            else if (on_stack[w]) {
               low[v] = std::min(low[v], index[w]);
             }
             continue;
@@ -664,15 +690,15 @@ namespace logical::logic {
       std::vector<std::vector<std::uint32_t>>* rows {nullptr}; //!< Collected here, or else added to the relation.
       std::vector<std::uint32_t>               values;
     };
-
     struct range
     {
-      std::size_t low {0};
+      std::size_t low  {0};
       std::size_t high {0};
     };
 
     //! \brief Whether the test `l` holds under `binding` (binding a variable for `=`).
-    [[nodiscard]] constexpr bool test(const literal& l, std::vector<std::uint32_t>& binding) const
+    [[nodiscard]] constexpr bool test(const literal&              l,
+                                      std::vector<std::uint32_t>& binding) const
     {
       auto value = [&](const argument& a) { return a.variable ? binding[a.id] : a.id; };
       if (l.kind == literal_kind::negative) {
@@ -686,22 +712,22 @@ namespace logical::logic {
       const std::uint32_t x {value(l.args[0])};
       const std::uint32_t y {value(l.args[1])};
       switch (l.op) {
-      case compare_op::unify:
-        if (x == no_id) {
-          binding[l.args[0].id] = y;
-          return true;
-        }
-        if (y == no_id) {
-          binding[l.args[1].id] = x;
-          return true;
-        }
-        return x == y;
-      case compare_op::same:
-        return x == y;
-      case compare_op::differ:
-        return x != y;
-      default:
-        break;
+        case compare_op::unify:
+          if (x == no_id) {
+            binding[l.args[0].id] = y;
+            return true;
+          }
+          if (y == no_id) {
+            binding[l.args[1].id] = x;
+            return true;
+          }
+          return x == y;
+        case compare_op::same:
+          return x == y;
+        case compare_op::differ:
+          return x != y;
+        default:
+          break;
       }
       const constant& cx {constants_[x]};
       const constant& cy {constants_[y]};
@@ -709,18 +735,18 @@ namespace logical::logic {
         refuse("arithmetic comparison of an atom");
       }
       switch (l.op) {
-      case compare_op::less:
-        return cx.value < cy.value;
-      case compare_op::less_equal:
-        return cx.value <= cy.value;
-      case compare_op::greater:
-        return cx.value > cy.value;
-      case compare_op::greater_equal:
-        return cx.value >= cy.value;
-      case compare_op::num_equal:
-        return cx.value == cy.value;
-      default: // num_differ
-        return cx.value != cy.value;
+        case compare_op::less:
+          return cx.value < cy.value;
+        case compare_op::less_equal:
+          return cx.value <= cy.value;
+        case compare_op::greater:
+          return cx.value > cy.value;
+        case compare_op::greater_equal:
+          return cx.value >= cy.value;
+        case compare_op::num_equal:
+          return cx.value == cy.value;
+        default: // num_differ
+          return cx.value != cy.value;
       }
     }
 
@@ -729,8 +755,11 @@ namespace logical::logic {
      *        the tuples in `ranges[k]`; at each complete binding, the tuple of `out.head` is added to `out.rows`, or
      *        without rows to the head's relation.
      */
-    constexpr void join(const std::vector<literal>& body, std::size_t level, std::vector<std::uint32_t>& binding,
-                        const std::vector<range>& ranges, sink& out)
+    constexpr void join(const std::vector<literal>& body,
+                        std::size_t                 level,
+                        std::vector<std::uint32_t>& binding,
+                        const std::vector<range>&   ranges,
+                        sink&                       out)
     {
       if (level == body.size()) {
         out.values.clear();
@@ -739,7 +768,8 @@ namespace logical::logic {
         }
         if (out.rows != nullptr) {
           out.rows->push_back(out.values);
-        } else {
+        }
+        else {
           model_[out.head->relation].insert(out.values);
         }
         return;
@@ -762,7 +792,7 @@ namespace logical::logic {
         return;
       }
       const relation& rel {model_[l.relation]};
-      const range     rg {ranges[level]};
+      const range     rg  {ranges[level]};
       if (rel.arity == 0) {
         if (rg.low < rg.high) {
           join(body, level + 1, binding, ranges, out);
@@ -770,9 +800,9 @@ namespace logical::logic {
         return;
       }
       std::size_t   key_column {rel.arity};
-      std::uint32_t key_value {0};
+      std::uint32_t key_value  {0};
       for (std::size_t c {0}; c < rel.arity; ++c) {
-        const argument& a {l.args[c]};
+        const argument&     a {l.args[c]};
         const std::uint32_t v {a.variable ? binding[a.id] : a.id};
         if (v != no_id) {
           key_column = c;
@@ -781,28 +811,30 @@ namespace logical::logic {
         }
       }
       std::vector<std::uint32_t> fresh;
-      auto try_tuple = [&](std::size_t t) {
-        const auto row {rel.row(t)};
-        fresh.clear();
-        bool ok {true};
-        for (std::size_t c {0}; c < rel.arity && ok; ++c) {
-          const argument& a {l.args[c]};
-          if (!a.variable) {
-            ok = row[c] == a.id;
-          } else if (binding[a.id] == no_id) {
-            binding[a.id] = row[c];
-            fresh.push_back(a.id);
-          } else {
-            ok = binding[a.id] == row[c];
-          }
-        }
-        if (ok) {
-          join(body, level + 1, binding, ranges, out);
-        }
-        for (const std::uint32_t v : fresh) {
-          binding[v] = no_id;
-        }
-      };
+      auto                       try_tuple = [&](std::size_t t) {
+                                               const auto row {rel.row(t)};
+                                               fresh.clear();
+                                               bool ok        {true};
+                                               for (std::size_t c {0}; c < rel.arity && ok; ++c) {
+                                                 const argument& a {l.args[c]};
+                                                 if (!a.variable) {
+                                                   ok = row[c] == a.id;
+                                                 }
+                                                 else if (binding[a.id] == no_id) {
+                                                   binding[a.id] = row[c];
+                                                   fresh.push_back(a.id);
+                                                 }
+                                                 else {
+                                                   ok = binding[a.id] == row[c];
+                                                 }
+                                               }
+                                               if (ok) {
+                                                 join(body, level + 1, binding, ranges, out);
+                                               }
+                                               for (const std::uint32_t v : fresh) {
+                                                 binding[v] = no_id;
+                                               }
+                                             };
       if (key_column == rel.arity) {
         for (std::size_t t {rg.low}; t < rg.high; ++t) {
           try_tuple(t);
@@ -859,16 +891,18 @@ namespace logical::logic {
               continue;
             }
             for (std::size_t k {0}; k < r->body.size(); ++k) {
-              const std::uint32_t rel {r->body[k].relation};
+              const std::uint32_t rel       {r->body[k].relation};
               const bool          recursive {r->body[k].kind == literal_kind::positive && contains(component, rel)};
               if (!recursive) {
                 continue;
               }
               if (k < d) {
                 ranges[k] = {.low = 0, .high = old_end[rel]};
-              } else if (k == d) {
+              }
+              else if (k == d) {
                 ranges[k] = {.low = old_end[rel], .high = new_end[rel]};
-              } else {
+              }
+              else {
                 ranges[k] = {.low = 0, .high = new_end[rel]};
               }
             }
@@ -890,7 +924,8 @@ namespace logical::logic {
     }
 
     //! \brief Whether constant `a` comes before constant `b`: integers by value, then atoms by name.
-    [[nodiscard]] constexpr bool before(std::uint32_t a, std::uint32_t b) const
+    [[nodiscard]] constexpr bool before(std::uint32_t a,
+                                        std::uint32_t b) const
     {
       const constant& x {constants_[a]};
       const constant& y {constants_[b]};
@@ -903,13 +938,13 @@ namespace logical::logic {
     [[nodiscard]] constexpr std::vector<tuple> render(std::vector<std::vector<std::uint32_t>> rows) const
     {
       auto less = [this](const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b) {
-        for (std::size_t k {0}; k < a.size(); ++k) {
-          if (a[k] != b[k]) {
-            return before(a[k], b[k]);
-          }
-        }
-        return false;
-      };
+                    for (std::size_t k {0}; k < a.size(); ++k) {
+                      if (a[k] != b[k]) {
+                        return before(a[k], b[k]);
+                      }
+                    }
+                    return false;
+                  };
       std::ranges::sort(rows, less);
       rows.erase(std::ranges::unique(rows).begin(), rows.end());
       std::vector<tuple> out;
@@ -919,7 +954,8 @@ namespace logical::logic {
           std::string text;
           if (constants_[c].integer) {
             detail::append_integer(text, constants_[c].value);
-          } else {
+          }
+          else {
             detail::append_atom(text, constants_[c].name);
           }
           t.push_back(std::move(text));
@@ -934,8 +970,8 @@ namespace logical::logic {
       evaluate();
       std::vector<std::vector<std::uint32_t>> rows;
       sink                                    emit {.head = &q.body.head, .rows = &rows, .values = {}};
-      std::vector<std::uint32_t> binding(q.body.variables, no_id);
-      std::vector<range>         ranges;
+      std::vector<std::uint32_t>              binding(q.body.variables, no_id);
+      std::vector<range>                      ranges;
       ranges.reserve(q.body.body.size());
       for (const literal& l : q.body.body) {
         ranges.push_back({0, l.kind == literal_kind::positive ? model_[l.relation].count : 0});
@@ -954,7 +990,6 @@ namespace logical::logic {
     std::vector<compiled_query>                      queries_;
     bool                                             evaluated_ {false};
   };
-
 } // namespace logical::logic
 
 #endif // LOGICAL_LOGIC_DATALOG_HPP

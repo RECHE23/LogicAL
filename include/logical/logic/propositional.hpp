@@ -102,20 +102,27 @@ namespace logical::logic {
      * \throws std::length_error When there are more than 30 variables.
      * \throws std::invalid_argument When a literal is out of range.
      */
-    [[nodiscard]] constexpr std::uint64_t model_count() const { return enumerate(false); }
+    [[nodiscard]] constexpr std::uint64_t model_count() const
+    {
+      return enumerate(false);
+    }
 
     /*!
      * \brief Whether some assignment satisfies every clause, by enumeration (stopping at the first model).
      * \throws std::length_error When there are more than 30 variables.
      * \throws std::invalid_argument When a literal is out of range.
      */
-    [[nodiscard]] constexpr bool satisfiable() const { return enumerate(true) != 0; }
+    [[nodiscard]] constexpr bool satisfiable() const
+    {
+      return enumerate(true) != 0;
+    }
 
   private:
+
     [[nodiscard]] constexpr std::uint32_t literal_variable(std::int32_t lit) const
     {
       const std::int64_t wide {lit};
-      const std::int64_t v {wide < 0 ? -wide : wide};
+      const std::int64_t v    {wide < 0 ? -wide : wide};
       if (v == 0 || std::cmp_greater(v, variable_count)) {
         throw std::invalid_argument("logical::logic::cnf: literal out of range");
       }
@@ -129,7 +136,8 @@ namespace logical::logic {
   namespace detail {
 
     //! \brief The word of variable `i` in block `block` of 64 consecutive assignments.
-    [[nodiscard]] constexpr std::uint64_t variable_word(std::uint32_t i, std::uint64_t block) noexcept
+    [[nodiscard]] constexpr std::uint64_t variable_word(std::uint32_t i,
+                                                        std::uint64_t block) noexcept
     {
       constexpr std::uint64_t low[6] {0xAAAAAAAAAAAAAAAAULL, 0xCCCCCCCCCCCCCCCCULL, 0xF0F0F0F0F0F0F0F0ULL,
                                       0xFF00FF00FF00FF00ULL, 0xFFFF0000FFFF0000ULL, 0xFFFFFFFF00000000ULL};
@@ -144,7 +152,6 @@ namespace logical::logic {
     {
       return n >= 6 ? ~std::uint64_t {0} : (std::uint64_t {1} << (std::uint64_t {1} << n)) - 1;
     }
-
   } // namespace detail
 
   constexpr std::uint64_t cnf::enumerate(bool stop_at_first) const
@@ -158,8 +165,8 @@ namespace logical::logic {
       }
     }
     const std::uint64_t blocks {variable_count <= 6 ? 1 : std::uint64_t {1} << (variable_count - 6)};
-    const std::uint64_t mask {detail::block_mask(variable_count)};
-    std::uint64_t       count {0};
+    const std::uint64_t mask   {detail::block_mask(variable_count)};
+    std::uint64_t       count  {0};
     for (std::uint64_t b {0}; b < blocks; ++b) {
       std::uint64_t word {mask};
       for (const auto& clause : clauses) {
@@ -191,51 +198,55 @@ namespace logical::logic {
   class formula
   {
   public:
+
     //! \brief A node: its connective and its operands (node ids, or the variable's index).
     struct node
     {
-      prop_op       op {prop_op::constant_false}; //!< The connective.
-      std::uint32_t left {0};                     //!< The first operand, or the variable's index.
-      std::uint32_t right {0};                    //!< The second operand of a binary connective.
+      prop_op       op    {prop_op::constant_false}; //!< The connective.
+      std::uint32_t left  {0};                       //!< The first operand, or the variable's index.
+      std::uint32_t right {0};                       //!< The second operand of a binary connective.
 
-      [[nodiscard]] friend constexpr bool operator==(const node&, const node&) noexcept = default;
+      [[nodiscard]] friend constexpr bool operator==(const node&,
+                                                     const node&) noexcept = default;
     };
 
   private:
+
     /*!
      * \brief Enumerates the assignments 64 at a time, one word per node: counts the models, sets them in `table`
      *        when given, and stops at the first block holding one when `stop_at_first`.
      */
-    constexpr std::uint64_t scan(dynamic_bitset* table, bool stop_at_first) const
+    constexpr std::uint64_t scan(dynamic_bitset* table,
+                                 bool            stop_at_first) const
     {
       const auto n {static_cast<std::uint32_t>(names_.size())};
       if (n > 30) {
         throw std::length_error("logical::logic::formula: too many variables to enumerate");
       }
-      const std::vector<std::uint32_t> order {reachable()};
+      const std::vector<std::uint32_t> order  {reachable()};
       std::vector<std::uint64_t>       word(nodes_.size(), 0);
       const std::uint64_t              blocks {n <= 6 ? 1 : std::uint64_t {1} << (n - 6)};
-      const std::uint64_t              mask {detail::block_mask(n)};
-      std::uint64_t                    count {0};
+      const std::uint64_t              mask   {detail::block_mask(n)};
+      std::uint64_t                    count  {0};
       for (std::uint64_t b {0}; b < blocks; ++b) {
         for (const std::uint32_t k : order) {
           const node&   x {nodes_[k]};
           std::uint64_t w {0};
           switch (x.op) {
-          case prop_op::constant_false:
-            break;
-          case prop_op::constant_true:
-            w = ~std::uint64_t {0};
-            break;
-          case prop_op::variable:
-            w = detail::variable_word(x.left, b);
-            break;
-          case prop_op::negation:
-            w = ~word[x.left];
-            break;
-          default:
-            w = apply_word(x.op, word[x.left], word[x.right]);
-            break;
+            case prop_op::constant_false:
+              break;
+            case prop_op::constant_true:
+              w = ~std::uint64_t {0};
+              break;
+            case prop_op::variable:
+              w = detail::variable_word(x.left, b);
+              break;
+            case prop_op::negation:
+              w = ~word[x.left];
+              break;
+            default:
+              w = apply_word(x.op, word[x.left], word[x.right]);
+              break;
           }
           word[k] = w;
         }
@@ -253,8 +264,10 @@ namespace logical::logic {
     }
 
   public:
+
     //! \brief The constant false.
-    constexpr formula() : root_ {make(prop_op::constant_false, 0, 0)} {}
+    constexpr formula() : root_ {make(prop_op::constant_false, 0, 0)}
+    {}
 
     //! \brief The constant `value`.
     [[nodiscard]] static constexpr formula constant(bool value)
@@ -288,35 +301,51 @@ namespace logical::logic {
     [[nodiscard]] static constexpr formula parse(std::string_view text);
 
     //! \brief ¬a.
-    [[nodiscard]] friend constexpr formula operator!(const formula& a) { return a.unary(prop_op::negation); }
+    [[nodiscard]] friend constexpr formula operator!(const formula& a)
+    {
+      return a.unary(prop_op::negation);
+    }
+
     //! \brief a ∧ b.
-    [[nodiscard]] friend constexpr formula operator&(const formula& a, const formula& b)
+    [[nodiscard]] friend constexpr formula operator&(const formula& a,
+                                                     const formula& b)
     {
       return combine(prop_op::conjunction, a, b);
     }
+
     //! \brief a ∨ b.
-    [[nodiscard]] friend constexpr formula operator|(const formula& a, const formula& b)
+    [[nodiscard]] friend constexpr formula operator|(const formula& a,
+                                                     const formula& b)
     {
       return combine(prop_op::disjunction, a, b);
     }
+
     //! \brief a ⊕ b.
-    [[nodiscard]] friend constexpr formula operator^(const formula& a, const formula& b)
+    [[nodiscard]] friend constexpr formula operator^(const formula& a,
+                                                     const formula& b)
     {
       return combine(prop_op::exclusive_or, a, b);
     }
+
     //! \brief a → b.
-    [[nodiscard]] friend constexpr formula implies(const formula& a, const formula& b)
+    [[nodiscard]] friend constexpr formula implies(const formula& a,
+                                                   const formula& b)
     {
       return combine(prop_op::implication, a, b);
     }
+
     //! \brief a ↔ b.
-    [[nodiscard]] friend constexpr formula iff(const formula& a, const formula& b)
+    [[nodiscard]] friend constexpr formula iff(const formula& a,
+                                               const formula& b)
     {
       return combine(prop_op::equivalence, a, b);
     }
 
     //! \brief The number of variables.
-    [[nodiscard]] constexpr std::size_t variable_count() const noexcept { return names_.size(); }
+    [[nodiscard]] constexpr std::size_t variable_count() const noexcept
+    {
+      return names_.size();
+    }
 
     /*!
      * \brief The name of variable `i`.
@@ -331,16 +360,26 @@ namespace logical::logic {
     }
 
     //! \brief The root node's id.
-    [[nodiscard]] constexpr std::uint32_t root() const noexcept { return root_; }
+    [[nodiscard]] constexpr std::uint32_t root() const noexcept
+    {
+      return root_;
+    }
 
     //! \brief The nodes; every node's operands have smaller ids. Some may be unreachable from the root.
-    [[nodiscard]] constexpr std::span<const node> nodes() const noexcept { return nodes_; }
+    [[nodiscard]] constexpr std::span<const node> nodes() const noexcept
+    {
+      return nodes_;
+    }
 
     //! \brief The number of nodes reachable from the root (the size of the DAG).
-    [[nodiscard]] constexpr std::size_t size() const { return reachable().size(); }
+    [[nodiscard]] constexpr std::size_t size() const
+    {
+      return reachable().size();
+    }
 
     //! \brief Whether the two formulas are the same DAG over the same variables (syntactic identity).
-    [[nodiscard]] friend constexpr bool operator==(const formula& a, const formula& b)
+    [[nodiscard]] friend constexpr bool operator==(const formula& a,
+                                                   const formula& b)
     {
       return a.variable_count() == b.variable_count() && a.to_string() == b.to_string()
              && a.same_names(b);
@@ -365,20 +404,20 @@ namespace logical::logic {
         const node& n {nodes_[k]};
         bool        v {false};
         switch (n.op) {
-        case prop_op::constant_false:
-          break;
-        case prop_op::constant_true:
-          v = true;
-          break;
-        case prop_op::variable:
-          v = assignment[n.left];
-          break;
-        case prop_op::negation:
-          v = !value[n.left];
-          break;
-        default:
-          v = apply(n.op, value[n.left], value[n.right]);
-          break;
+          case prop_op::constant_false:
+            break;
+          case prop_op::constant_true:
+            v = true;
+            break;
+          case prop_op::variable:
+            v = assignment[n.left];
+            break;
+          case prop_op::negation:
+            v = !value[n.left];
+            break;
+          default:
+            v = apply(n.op, value[n.left], value[n.right]);
+            break;
         }
         value[k] = v;
       }
@@ -403,25 +442,35 @@ namespace logical::logic {
      * \brief The number of satisfying assignments of its variables.
      * \throws std::length_error When there are more than 30 variables.
      */
-    [[nodiscard]] constexpr std::uint64_t model_count() const { return scan(nullptr, false); }
+    [[nodiscard]] constexpr std::uint64_t model_count() const
+    {
+      return scan(nullptr, false);
+    }
 
     /*!
      * \brief Whether some assignment makes it true, by enumeration.
      * \throws std::length_error When there are more than 30 variables.
      */
-    [[nodiscard]] constexpr bool satisfiable() const { return scan(nullptr, true) != 0; }
+    [[nodiscard]] constexpr bool satisfiable() const
+    {
+      return scan(nullptr, true) != 0;
+    }
 
     /*!
      * \brief Whether every assignment makes it true, by enumeration.
      * \throws std::length_error When there are more than 30 variables.
      */
-    [[nodiscard]] constexpr bool tautology() const { return !(!*this).satisfiable(); }
+    [[nodiscard]] constexpr bool tautology() const
+    {
+      return !(!*this).satisfiable();
+    }
 
     /*!
      * \brief Whether `a` and `b` agree under every assignment of their variables (merged by name), by enumeration.
      * \throws std::length_error When they have more than 30 variables together.
      */
-    [[nodiscard]] friend constexpr bool equivalent(const formula& a, const formula& b)
+    [[nodiscard]] friend constexpr bool equivalent(const formula& a,
+                                                   const formula& b)
     {
       return iff(a, b).tautology();
     }
@@ -446,7 +495,7 @@ namespace logical::logic {
      * \param max_clauses The most clauses an intermediate or final result may have.
      * \throws std::length_error When it would exceed `max_clauses`.
      */
-    [[nodiscard]] constexpr cnf to_cnf(std::size_t max_clauses = 1'000'000) const;
+    [[nodiscard]] constexpr cnf     to_cnf(std::size_t max_clauses = 1'000'000) const;
 
     /*!
      * \brief Tseitin's encoding: a CNF over its variables (1 … n) and one new variable per connective of the
@@ -454,38 +503,43 @@ namespace logical::logic {
      *        n variables are exactly the formula's, each extended in exactly one way, so the model count is
      *        preserved; it is linear in the size of the DAG.
      */
-    [[nodiscard]] constexpr cnf tseitin() const;
+    [[nodiscard]] constexpr cnf     tseitin() const;
 
   private:
-    [[nodiscard]] static constexpr bool apply(prop_op op, bool a, bool b) noexcept
+
+    [[nodiscard]] static constexpr bool apply(prop_op op,
+                                              bool    a,
+                                              bool    b) noexcept
     {
       switch (op) {
-      case prop_op::conjunction:
-        return a && b;
-      case prop_op::disjunction:
-        return a || b;
-      case prop_op::implication:
-        return !a || b;
-      case prop_op::equivalence:
-        return a == b;
-      default: // exclusive_or
-        return a != b;
+        case prop_op::conjunction:
+          return a && b;
+        case prop_op::disjunction:
+          return a || b;
+        case prop_op::implication:
+          return !a || b;
+        case prop_op::equivalence:
+          return a == b;
+        default: // exclusive_or
+          return a != b;
       }
     }
 
-    [[nodiscard]] static constexpr std::uint64_t apply_word(prop_op op, std::uint64_t a, std::uint64_t b) noexcept
+    [[nodiscard]] static constexpr std::uint64_t apply_word(prop_op       op,
+                                                            std::uint64_t a,
+                                                            std::uint64_t b) noexcept
     {
       switch (op) {
-      case prop_op::conjunction:
-        return a & b;
-      case prop_op::disjunction:
-        return a | b;
-      case prop_op::implication:
-        return ~a | b;
-      case prop_op::equivalence:
-        return ~(a ^ b);
-      default: // exclusive_or
-        return a ^ b;
+        case prop_op::conjunction:
+          return a & b;
+        case prop_op::disjunction:
+          return a | b;
+        case prop_op::implication:
+          return ~a | b;
+        case prop_op::equivalence:
+          return ~(a ^ b);
+        default: // exclusive_or
+          return a ^ b;
       }
     }
 
@@ -507,7 +561,9 @@ namespace logical::logic {
       return true;
     }
 
-    [[nodiscard]] static constexpr std::uint64_t hash(prop_op op, std::uint32_t a, std::uint32_t b) noexcept
+    [[nodiscard]] static constexpr std::uint64_t hash(prop_op       op,
+                                                      std::uint32_t a,
+                                                      std::uint32_t b) noexcept
     {
       std::uint64_t h {(static_cast<std::uint64_t>(op) << 56U) ^ (static_cast<std::uint64_t>(a) << 28U) ^ b};
       h ^= h >> 33U;
@@ -517,12 +573,15 @@ namespace logical::logic {
     }
 
     //! \brief The node `op(a, b)`, shared with an equal one if it exists.
-    constexpr std::uint32_t make(prop_op op, std::uint32_t a, std::uint32_t b)
+    constexpr std::uint32_t make(prop_op       op,
+                                 std::uint32_t a,
+                                 std::uint32_t b)
     {
       if (op == prop_op::constant_false || op == prop_op::constant_true) {
         a = 0;
         b = 0;
-      } else if (op == prop_op::variable || op == prop_op::negation) {
+      }
+      else if (op == prop_op::variable || op == prop_op::negation) {
         b = 0;
       }
       if (2 * (nodes_.size() + 1) > table_.size()) {
@@ -545,7 +604,7 @@ namespace logical::logic {
     [[nodiscard]] constexpr std::size_t slot(const node& n) const
     {
       const std::size_t mask {table_.size() - 1};
-      std::size_t       s {static_cast<std::size_t>(hash(n.op, n.left, n.right)) & mask};
+      std::size_t       s    {static_cast<std::size_t>(hash(n.op, n.left, n.right)) & mask};
       while (table_[s] != no_id && nodes_[table_[s]] != n) {
         s = (s + 1) & mask;
       }
@@ -601,27 +660,29 @@ namespace logical::logic {
       for (const std::uint32_t k : b.reachable()) {
         const node& n {b.nodes_[k]};
         switch (n.op) {
-        case prop_op::constant_false:
-        case prop_op::constant_true:
-          image[k] = make(n.op, 0, 0);
-          break;
-        case prop_op::variable:
-          image[k] = make(n.op, names_.intern(b.variable_name(n.left)), 0);
-          break;
-        case prop_op::negation:
-          image[k] = make(n.op, image[n.left], 0);
-          break;
-        default:
-          image[k] = make(n.op, image[n.left], image[n.right]);
-          break;
+          case prop_op::constant_false:
+          case prop_op::constant_true:
+            image[k] = make(n.op, 0, 0);
+            break;
+          case prop_op::variable:
+            image[k] = make(n.op, names_.intern(b.variable_name(n.left)), 0);
+            break;
+          case prop_op::negation:
+            image[k] = make(n.op, image[n.left], 0);
+            break;
+          default:
+            image[k] = make(n.op, image[n.left], image[n.right]);
+            break;
         }
       }
       return image[b.root_];
     }
 
-    [[nodiscard]] static constexpr formula combine(prop_op op, const formula& a, const formula& b)
+    [[nodiscard]] static constexpr formula combine(prop_op        op,
+                                                   const formula& a,
+                                                   const formula& b)
     {
-      formula             f {a};
+      formula             f     {a};
       const std::uint32_t right {f.import(b)};
       f.root_ = f.make(op, a.root_, right);
       return f;
@@ -639,7 +700,9 @@ namespace logical::logic {
     class formula_reader
     {
     public:
-      constexpr explicit formula_reader(std::string_view text) : text_ {text} {}
+
+      constexpr explicit formula_reader(std::string_view text) : text_ {text}
+      {}
 
       constexpr formula read()
       {
@@ -652,6 +715,7 @@ namespace logical::logic {
       }
 
     private:
+
       constexpr void skip()
       {
         while (pos_ < text_.size() && (text_[pos_] == ' ' || text_[pos_] == '\t' || text_[pos_] == '\n'
@@ -766,11 +830,10 @@ namespace logical::logic {
       }
 
       std::string_view text_;
-      std::size_t      pos_ {0};
-      std::size_t      line_ {1};
+      std::size_t      pos_        {0};
+      std::size_t      line_       {1};
       std::size_t      line_start_ {0};
     };
-
   } // namespace detail
 
   constexpr formula formula::parse(std::string_view text)
@@ -783,23 +846,23 @@ namespace logical::logic {
     // Binding strength: the higher, the tighter. A child is parenthesised when it binds more loosely than its
     // position allows; same-strength operands are parenthesised on the side the reader would not group them.
     auto strength = [](prop_op op) {
-      switch (op) {
-      case prop_op::equivalence:
-        return 1;
-      case prop_op::implication:
-        return 2;
-      case prop_op::disjunction:
-        return 3;
-      case prop_op::exclusive_or:
-        return 4;
-      case prop_op::conjunction:
-        return 5;
-      case prop_op::negation:
-        return 6;
-      default:
-        return 7;
-      }
-    };
+                      switch (op) {
+                        case prop_op::equivalence:
+                          return 1;
+                        case prop_op::implication:
+                          return 2;
+                        case prop_op::disjunction:
+                          return 3;
+                        case prop_op::exclusive_or:
+                          return 4;
+                        case prop_op::conjunction:
+                          return 5;
+                        case prop_op::negation:
+                          return 6;
+                        default:
+                          return 7;
+                      }
+                    };
     struct item
     {
       std::uint32_t    id;
@@ -815,51 +878,51 @@ namespace logical::logic {
         out += it.text;
         continue;
       }
-      const node& n {nodes_[it.id]};
-      const int   s {strength(n.op)};
+      const node& n     {nodes_[it.id]};
+      const int   s     {strength(n.op)};
       const bool  paren {s < it.min_strength};
       if (paren) {
         out += '(';
         pending.push_back({0, 0, ")"});
       }
       switch (n.op) {
-      case prop_op::constant_false:
-        out += "false";
-        break;
-      case prop_op::constant_true:
-        out += "true";
-        break;
-      case prop_op::variable:
-        out += names_.name(n.left);
-        break;
-      case prop_op::negation:
-        out += '!';
-        pending.push_back({n.left, 6, {}});
-        break;
-      default: {
-        std::string_view symbol {" <-> "};
-        switch (n.op) {
-        case prop_op::implication:
-          symbol = " -> ";
+        case prop_op::constant_false:
+          out += "false";
           break;
-        case prop_op::disjunction:
-          symbol = " | ";
+        case prop_op::constant_true:
+          out += "true";
           break;
-        case prop_op::exclusive_or:
-          symbol = " ^ ";
+        case prop_op::variable:
+          out += names_.name(n.left);
           break;
-        case prop_op::conjunction:
-          symbol = " & ";
+        case prop_op::negation:
+          out += '!';
+          pending.push_back({n.left, 6, {}});
           break;
-        default:
-          break;
-        }
-        const bool right_assoc {n.op == prop_op::implication};
-        pending.push_back({n.right, right_assoc ? s : s + 1, {}});
-        pending.push_back({0, 0, symbol});
-        pending.push_back({n.left, right_assoc ? s + 1 : s, {}});
-        break;
-      }
+        default: {
+            std::string_view symbol {" <-> "};
+            switch (n.op) {
+              case prop_op::implication:
+                symbol = " -> ";
+                break;
+              case prop_op::disjunction:
+                symbol = " | ";
+                break;
+              case prop_op::exclusive_or:
+                symbol = " ^ ";
+                break;
+              case prop_op::conjunction:
+                symbol = " & ";
+                break;
+              default:
+                break;
+            }
+            const bool right_assoc {n.op == prop_op::implication};
+            pending.push_back({n.right, right_assoc ? s : s + 1, {}});
+            pending.push_back({0, 0, symbol});
+            pending.push_back({n.left, right_assoc ? s + 1 : s, {}});
+            break;
+          }
       }
     }
     return out;
@@ -871,48 +934,48 @@ namespace logical::logic {
     std::vector<std::uint32_t> pos(nodes_.size(), 0);
     std::vector<std::uint32_t> neg(nodes_.size(), 0);
     for (const std::uint32_t k : reachable()) {
-      const node&         n {nodes_[k]};
+      const node&         n  {nodes_[k]};
       const std::uint32_t pa {n.op >= prop_op::negation ? pos[n.left] : 0};
       const std::uint32_t na {n.op >= prop_op::negation ? neg[n.left] : 0};
       const std::uint32_t pb {n.op >= prop_op::conjunction ? pos[n.right] : 0};
       const std::uint32_t nb {n.op >= prop_op::conjunction ? neg[n.right] : 0};
       switch (n.op) {
-      case prop_op::constant_false:
-      case prop_op::constant_true: {
-        const bool value {n.op == prop_op::constant_true};
-        pos[k] = f.make(value ? prop_op::constant_true : prop_op::constant_false, 0, 0);
-        neg[k] = f.make(value ? prop_op::constant_false : prop_op::constant_true, 0, 0);
-        break;
-      }
-      case prop_op::variable:
-        pos[k] = f.make(prop_op::variable, n.left, 0);
-        neg[k] = f.make(prop_op::negation, pos[k], 0);
-        break;
-      case prop_op::negation:
-        pos[k] = na;
-        neg[k] = pa;
-        break;
-      case prop_op::conjunction:
-        pos[k] = f.make(prop_op::conjunction, pa, pb);
-        neg[k] = f.make(prop_op::disjunction, na, nb);
-        break;
-      case prop_op::disjunction:
-        pos[k] = f.make(prop_op::disjunction, pa, pb);
-        neg[k] = f.make(prop_op::conjunction, na, nb);
-        break;
-      case prop_op::implication:
-        pos[k] = f.make(prop_op::disjunction, na, pb);
-        neg[k] = f.make(prop_op::conjunction, pa, nb);
-        break;
-      default: { // equivalence or exclusive or
-        const std::uint32_t same {f.make(prop_op::disjunction, f.make(prop_op::conjunction, pa, pb),
-                                         f.make(prop_op::conjunction, na, nb))};
-        const std::uint32_t differ {f.make(prop_op::disjunction, f.make(prop_op::conjunction, pa, nb),
-                                           f.make(prop_op::conjunction, na, pb))};
-        pos[k] = n.op == prop_op::equivalence ? same : differ;
-        neg[k] = n.op == prop_op::equivalence ? differ : same;
-        break;
-      }
+        case prop_op::constant_false:
+        case prop_op::constant_true: {
+            const bool value {n.op == prop_op::constant_true};
+            pos[k] = f.make(value ? prop_op::constant_true : prop_op::constant_false, 0, 0);
+            neg[k] = f.make(value ? prop_op::constant_false : prop_op::constant_true, 0, 0);
+            break;
+          }
+        case prop_op::variable:
+          pos[k] = f.make(prop_op::variable, n.left, 0);
+          neg[k] = f.make(prop_op::negation, pos[k], 0);
+          break;
+        case prop_op::negation:
+          pos[k] = na;
+          neg[k] = pa;
+          break;
+        case prop_op::conjunction:
+          pos[k] = f.make(prop_op::conjunction, pa, pb);
+          neg[k] = f.make(prop_op::disjunction, na, nb);
+          break;
+        case prop_op::disjunction:
+          pos[k] = f.make(prop_op::disjunction, pa, pb);
+          neg[k] = f.make(prop_op::conjunction, na, nb);
+          break;
+        case prop_op::implication:
+          pos[k] = f.make(prop_op::disjunction, na, pb);
+          neg[k] = f.make(prop_op::conjunction, pa, nb);
+          break;
+        default: { // equivalence or exclusive or
+            const std::uint32_t same   {f.make(prop_op::disjunction, f.make(prop_op::conjunction, pa, pb),
+                                               f.make(prop_op::conjunction, na, nb))};
+            const std::uint32_t differ {f.make(prop_op::disjunction, f.make(prop_op::conjunction, pa, nb),
+                                               f.make(prop_op::conjunction, na, pb))};
+            pos[k] = n.op == prop_op::equivalence ? same : differ;
+            neg[k] = n.op == prop_op::equivalence ? differ : same;
+            break;
+          }
       }
     }
     f.root_ = pos[root_];
@@ -927,90 +990,93 @@ namespace logical::logic {
     const std::uint32_t        t {f.make(prop_op::constant_true, 0, 0)};
     const std::uint32_t        z {f.make(prop_op::constant_false, 0, 0)};
     std::vector<std::uint32_t> image(nodes_.size(), 0);
-    auto negate = [&](std::uint32_t x) {
-      const node& m {f.nodes_[x]};
-      if (m.op == prop_op::negation) {
-        return m.left;
-      }
-      if (m.op == prop_op::constant_true || m.op == prop_op::constant_false) {
-        return m.op == prop_op::constant_true ? z : t;
-      }
-      return f.make(prop_op::negation, x, 0);
-    };
+    auto                       negate = [&](std::uint32_t x) {
+                                          const node& m {f.nodes_[x]};
+                                          if (m.op == prop_op::negation) {
+                                            return m.left;
+                                          }
+                                          if (m.op == prop_op::constant_true || m.op == prop_op::constant_false) {
+                                            return m.op == prop_op::constant_true ? z : t;
+                                          }
+                                          return f.make(prop_op::negation, x, 0);
+                                        };
     // Whether x and y are complementary: one is the negation of the other.
     auto opposite = [&](std::uint32_t x, std::uint32_t y) {
-      return (f.nodes_[x].op == prop_op::negation && f.nodes_[x].left == y)
-             || (f.nodes_[y].op == prop_op::negation && f.nodes_[y].left == x);
-    };
+                      return (f.nodes_[x].op == prop_op::negation && f.nodes_[x].left == y)
+                             || (f.nodes_[y].op == prop_op::negation && f.nodes_[y].left == x);
+                    };
     // The rewrite of `op(a, b)`, its operands already simplified: the first rule that applies.
     auto simplified = [&](prop_op op, std::uint32_t a, std::uint32_t b) {
-      const bool same {a == b};
-      const bool complementary {opposite(a, b)};
-      if (op == prop_op::conjunction) {
-        if (a == z || b == z || complementary) {
-          return z;
-        }
-        if (a == t) {
-          return b;
-        }
-        if (b == t || same) {
-          return a;
-        }
-      } else if (op == prop_op::disjunction) {
-        if (a == t || b == t || complementary) {
-          return t;
-        }
-        if (a == z) {
-          return b;
-        }
-        if (b == z || same) {
-          return a;
-        }
-      } else if (op == prop_op::implication) {
-        if (a == z || b == t || same) {
-          return t;
-        }
-        if (a == t || complementary) {
-          return b;
-        }
-        if (b == z) {
-          return negate(a);
-        }
-      } else {
-        // Equivalence, or exclusive or: the negation of an equivalence.
-        const bool          equivalence {op == prop_op::equivalence};
-        const std::uint32_t yes {equivalence ? t : z};
-        const std::uint32_t no {equivalence ? z : t};
-        if (same || complementary) {
-          return same ? yes : no;
-        }
-        if (a == yes || b == yes) {
-          return a == yes ? b : a;
-        }
-        if (a == no || b == no) {
-          return negate(a == no ? b : a);
-        }
-      }
-      return f.make(op, a, b);
-    };
+                        const bool same          {a == b};
+                        const bool complementary {opposite(a, b)};
+                        if (op == prop_op::conjunction) {
+                          if (a == z || b == z || complementary) {
+                            return z;
+                          }
+                          if (a == t) {
+                            return b;
+                          }
+                          if (b == t || same) {
+                            return a;
+                          }
+                        }
+                        else if (op == prop_op::disjunction) {
+                          if (a == t || b == t || complementary) {
+                            return t;
+                          }
+                          if (a == z) {
+                            return b;
+                          }
+                          if (b == z || same) {
+                            return a;
+                          }
+                        }
+                        else if (op == prop_op::implication) {
+                          if (a == z || b == t || same) {
+                            return t;
+                          }
+                          if (a == t || complementary) {
+                            return b;
+                          }
+                          if (b == z) {
+                            return negate(a);
+                          }
+                        }
+                        else {
+                          // Equivalence, or exclusive or: the negation of an equivalence.
+                          const bool          equivalence {op == prop_op::equivalence};
+                          const std::uint32_t yes         {equivalence ? t : z};
+                          const std::uint32_t no          {equivalence ? z : t};
+                          if (same || complementary) {
+                            return same ? yes : no;
+                          }
+                          if (a == yes || b == yes) {
+                            return a == yes ? b : a;
+                          }
+                          if (a == no || b == no) {
+                            return negate(a == no ? b : a);
+                          }
+                        }
+                        return f.make(op, a, b);
+                      };
     for (const std::uint32_t k : reachable()) {
       const node& n {nodes_[k]};
       switch (n.op) {
-      case prop_op::constant_false:
-        image[k] = z;
-        break;
-      case prop_op::constant_true:
-        image[k] = t;
-        break;
-      case prop_op::variable:
-        image[k] = f.make(prop_op::variable, n.left, 0);
-        break;
-      case prop_op::negation:
-        image[k] = negate(image[n.left]);
-        break;
-      default:
-        image[k] = simplified(n.op, image[n.left], image[n.right]);
-        break;
+        case prop_op::constant_false:
+          image[k] = z;
+          break;
+        case prop_op::constant_true:
+          image[k] = t;
+          break;
+        case prop_op::variable:
+          image[k] = f.make(prop_op::variable, n.left, 0);
+          break;
+        case prop_op::negation:
+          image[k] = negate(image[n.left]);
+          break;
+        default:
+          image[k] = simplified(n.op, image[n.left], image[n.right]);
+          break;
       }
     }
     f.root_ = image[root_];
@@ -1024,55 +1090,55 @@ namespace logical::logic {
     using clause_set = std::vector<std::vector<std::int32_t>>;
     const formula           g {nnf()};
     std::vector<clause_set> sets(g.nodes_.size());
-    auto normalise = [](std::vector<std::int32_t>& c) {
-      std::ranges::sort(c);
-      c.erase(std::ranges::unique(c).begin(), c.end());
-      for (std::size_t i {0}; i + 1 < c.size(); ++i) {
-        for (std::size_t j {i + 1}; j < c.size(); ++j) {
-          if (c[i] == -c[j]) {
-            return false; // tautological
-          }
-        }
-      }
-      return true;
-    };
+    auto                    normalise = [](std::vector<std::int32_t>& c) {
+                                          std::ranges::sort(c);
+                                          c.erase(std::ranges::unique(c).begin(), c.end());
+                                          for (std::size_t i {0}; i + 1 < c.size(); ++i) {
+                                            for (std::size_t j {i + 1}; j < c.size(); ++j) {
+                                              if (c[i] == -c[j]) {
+                                                return false; // tautological
+                                              }
+                                            }
+                                          }
+                                          return true;
+                                        };
     auto finish = [](clause_set& s) {
-      std::ranges::sort(s);
-      s.erase(std::ranges::unique(s).begin(), s.end());
-    };
+                    std::ranges::sort(s);
+                    s.erase(std::ranges::unique(s).begin(), s.end());
+                  };
     for (const std::uint32_t k : g.reachable()) {
       const node& n {g.nodes_[k]};
       clause_set  s;
       switch (n.op) {
-      case prop_op::constant_false:
-        s.emplace_back();
-        break;
-      case prop_op::constant_true:
-        break;
-      case prop_op::variable:
-        s.push_back({static_cast<std::int32_t>(n.left + 1)});
-        break;
-      case prop_op::negation: // of a variable, in negation normal form
-        s.push_back({-static_cast<std::int32_t>(g.nodes_[n.left].left + 1)});
-        break;
-      case prop_op::conjunction:
-        s = sets[n.left];
-        s.insert(s.end(), sets[n.right].begin(), sets[n.right].end());
-        break;
-      default: // disjunction
-        for (const auto& x : sets[n.left]) {
-          for (const auto& y : sets[n.right]) {
-            std::vector<std::int32_t> c {x};
-            c.insert(c.end(), y.begin(), y.end());
-            if (normalise(c)) {
-              s.push_back(std::move(c));
-              if (s.size() > max_clauses) {
-                throw std::length_error("logical::logic::formula: CNF too large");
+        case prop_op::constant_false:
+          s.emplace_back();
+          break;
+        case prop_op::constant_true:
+          break;
+        case prop_op::variable:
+          s.push_back({static_cast<std::int32_t>(n.left + 1)});
+          break;
+        case prop_op::negation: // of a variable, in negation normal form
+          s.push_back({-static_cast<std::int32_t>(g.nodes_[n.left].left + 1)});
+          break;
+        case prop_op::conjunction:
+          s = sets[n.left];
+          s.insert(s.end(), sets[n.right].begin(), sets[n.right].end());
+          break;
+        default: // disjunction
+          for (const auto& x : sets[n.left]) {
+            for (const auto& y : sets[n.right]) {
+              std::vector<std::int32_t> c {x};
+              c.insert(c.end(), y.begin(), y.end());
+              if (normalise(c)) {
+                s.push_back(std::move(c));
+                if (s.size() > max_clauses) {
+                  throw std::length_error("logical::logic::formula: CNF too large");
+                }
               }
             }
           }
-        }
-        break;
+          break;
       }
       finish(s);
       if (s.size() > max_clauses) {
@@ -1112,39 +1178,38 @@ namespace logical::logic {
       const std::int32_t b {lit[n.right]};
       lit[k] = x;
       switch (n.op) {
-      case prop_op::conjunction:
-        out.clauses.push_back({-x, a});
-        out.clauses.push_back({-x, b});
-        out.clauses.push_back({x, -a, -b});
-        break;
-      case prop_op::disjunction:
-        out.clauses.push_back({-x, a, b});
-        out.clauses.push_back({x, -a});
-        out.clauses.push_back({x, -b});
-        break;
-      case prop_op::implication:
-        out.clauses.push_back({-x, -a, b});
-        out.clauses.push_back({x, a});
-        out.clauses.push_back({x, -b});
-        break;
-      case prop_op::equivalence:
-        out.clauses.push_back({-x, -a, b});
-        out.clauses.push_back({-x, a, -b});
-        out.clauses.push_back({x, a, b});
-        out.clauses.push_back({x, -a, -b});
-        break;
-      default: // exclusive_or
-        out.clauses.push_back({-x, a, b});
-        out.clauses.push_back({-x, -a, -b});
-        out.clauses.push_back({x, -a, b});
-        out.clauses.push_back({x, a, -b});
-        break;
+        case prop_op::conjunction:
+          out.clauses.push_back({-x, a});
+          out.clauses.push_back({-x, b});
+          out.clauses.push_back({x, -a, -b});
+          break;
+        case prop_op::disjunction:
+          out.clauses.push_back({-x, a, b});
+          out.clauses.push_back({x, -a});
+          out.clauses.push_back({x, -b});
+          break;
+        case prop_op::implication:
+          out.clauses.push_back({-x, -a, b});
+          out.clauses.push_back({x, a});
+          out.clauses.push_back({x, -b});
+          break;
+        case prop_op::equivalence:
+          out.clauses.push_back({-x, -a, b});
+          out.clauses.push_back({-x, a, -b});
+          out.clauses.push_back({x, a, b});
+          out.clauses.push_back({x, -a, -b});
+          break;
+        default: // exclusive_or
+          out.clauses.push_back({-x, a, b});
+          out.clauses.push_back({-x, -a, -b});
+          out.clauses.push_back({x, -a, b});
+          out.clauses.push_back({x, a, -b});
+          break;
       }
     }
     out.clauses.push_back({lit[g.root_]});
     return out;
   }
-
 } // namespace logical::logic
 
 #endif // LOGICAL_LOGIC_PROPOSITIONAL_HPP

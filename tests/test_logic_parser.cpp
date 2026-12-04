@@ -99,11 +99,11 @@ TEST(logic_parser_terms_lists_atoms)
 
 TEST(logic_parser_programs_comments_and_positions)
 {
-  term_store s;
+  term_store                       s;
   const std::vector<parsed_clause> p {parse_program(s, "% a comment\n"
-                                                       "p(X) :- q(X). /* a block\n comment */ q(a).\n"
-                                                       "?- p(Y).%end\n"
-                                                       "r.")};
+                                                    "p(X) :- q(X). /* a block\n comment */ q(a).\n"
+                                                    "?- p(Y).%end\n"
+                                                    "r.")};
   EXPECT_EQ(p.size(), 4U);
   EXPECT(!p[0].query && p[2].query);
   EXPECT_EQ(p[0].line, 2U);
@@ -120,25 +120,25 @@ TEST(logic_parser_programs_comments_and_positions)
 
 TEST(logic_parser_errors)
 {
-  EXPECT_EQ(error_at("a :- b\nc."), std::string {"2:1"});            // operator expected
-  EXPECT_EQ(error_at("p(a"), std::string {"1:4"});                   // expected ')'
+  EXPECT_EQ(error_at("a :- b\nc."), std::string {"2:1"});               // operator expected
+  EXPECT_EQ(error_at("p(a"), std::string {"1:4"});                      // expected ')'
   EXPECT_EQ(error_at("p(a b)."), std::string {"1:5"});
-  EXPECT_EQ(error_at("[a, b"), std::string {"1:6"});                 // expected ']'
-  EXPECT_EQ(error_at("{a"), std::string {"1:3"});                    // expected '}'
-  EXPECT_EQ(error_at("p :- )."), std::string {"1:6"});               // unexpected ')'
-  EXPECT_EQ(error_at("p :- ."), std::string {"1:6"});                // unexpected end of clause
-  EXPECT_EQ(error_at("p"), std::string {"1:2"});                     // a program's clause needs its '.'
-  EXPECT_EQ(error_at("'abc"), std::string {"1:1"});                  // unterminated quoted atom
+  EXPECT_EQ(error_at("[a, b"), std::string {"1:6"});                    // expected ']'
+  EXPECT_EQ(error_at("{a"), std::string {"1:3"});                       // expected '}'
+  EXPECT_EQ(error_at("p :- )."), std::string {"1:6"});                  // unexpected ')'
+  EXPECT_EQ(error_at("p :- ."), std::string {"1:6"});                   // unexpected end of clause
+  EXPECT_EQ(error_at("p"), std::string {"1:2"});                        // a program's clause needs its '.'
+  EXPECT_EQ(error_at("'abc"), std::string {"1:1"});                     // unterminated quoted atom
   EXPECT_EQ(error_at("'abc\\"), std::string {"1:1"});
-  EXPECT_EQ(error_at("'a\nb'."), std::string {"1:1"});              // newline in a quoted atom
-  EXPECT_EQ(error_at("'\\q'."), std::string {"1:3"});                // unknown escape
-  EXPECT_EQ(error_at("/* open"), std::string {"1:1"});               // unterminated block comment
-  EXPECT_EQ(error_at("  \"s\"."), std::string {"1:3"});              // unexpected character
+  EXPECT_EQ(error_at("'a\nb'."), std::string {"1:1"});                  // newline in a quoted atom
+  EXPECT_EQ(error_at("'\\q'."), std::string {"1:3"});                   // unknown escape
+  EXPECT_EQ(error_at("/* open"), std::string {"1:1"});                  // unterminated block comment
+  EXPECT_EQ(error_at("  \"s\"."), std::string {"1:3"});                 // unexpected character
   EXPECT_EQ(error_at("x(99999999999999999999)."), std::string {"1:3"}); // integer out of range
   EXPECT_EQ(error_at("x(9223372036854775808)."), std::string {"1:3"});
-  EXPECT_EQ(error_at("f(:- a)."), std::string {"1:3"});              // priority clash
-  EXPECT_EQ(error_at("a :- b :- c."), std::string {"1:8"});          // xfx does not chain
-  EXPECT_EQ(error_at("'-' a."), std::string {"1:5"});                // a quoted atom is no operator
+  EXPECT_EQ(error_at("f(:- a)."), std::string {"1:3"});                 // priority clash
+  EXPECT_EQ(error_at("a :- b :- c."), std::string {"1:8"});             // xfx does not chain
+  EXPECT_EQ(error_at("'-' a."), std::string {"1:5"});                   // a quoted atom is no operator
   EXPECT_EQ(error_at("x(- 9223372036854775808)."), std::string {"1:5"});
   EXPECT_EQ(error_at("ok."), std::string {"none"});
   term_store s;

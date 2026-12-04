@@ -53,7 +53,7 @@ TEST(sets_function_properties)
 {
   const function shift {3, {1, 2, 0}};
   EXPECT(shift.is_injective() && shift.is_surjective() && shift.is_bijective() && shift.is_permutation());
-  const function into {4, {1, 2, 0}};
+  const function into  {4, {1, 2, 0}};
   EXPECT(into.is_injective());
   EXPECT(!into.is_surjective());
   EXPECT(!into.is_bijective());
@@ -68,8 +68,8 @@ TEST(sets_function_properties)
 
 TEST(sets_function_algebra)
 {
-  const function f {3, {2, 0}};       // {0,1} → {0,1,2}
-  const function g {2, {1, 1, 0}};    // {0,1,2} → {0,1}
+  const function f         {3, {2, 0}};    // {0,1} → {0,1,2}
+  const function g         {2, {1, 1, 0}}; // {0,1,2} → {0,1}
   const function g_after_f {compose(f, g)};
   EXPECT_EQ(g_after_f.images(), (std::vector<element> {0, 1}));
   EXPECT_EQ(g_after_f.codomain_size(), 2);

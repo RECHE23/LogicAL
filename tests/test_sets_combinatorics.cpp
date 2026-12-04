@@ -44,7 +44,8 @@ namespace {
   }
 
   // S(n, k) by the full triangle; exact for n <= 25, where every entry fits.
-  std::uint64_t naive_stirling2(std::uint64_t n, std::uint64_t k)
+  std::uint64_t naive_stirling2(std::uint64_t n,
+                                std::uint64_t k)
   {
     std::vector<std::vector<std::uint64_t>> s(n + 1, std::vector<std::uint64_t>(n + 1, 0));
     s[0][0] = 1;
@@ -97,8 +98,8 @@ TEST(sets_stirling2)
   EXPECT_EQ(stirling2(10, 5), 42525U);
   EXPECT_EQ(stirling2(10, 8), 750U);
   EXPECT_EQ(stirling2(1000, 1), 1U);
-  EXPECT_EQ(stirling2(~std::uint64_t {0}, 1), 1U); // no walk over the rows for one block
-  EXPECT_EQ(stirling2(64, 2), (std::uint64_t {1} << 63U) - 1U); // 2^(n-1) - 1, at the 64-bit edge of n - k
+  EXPECT_EQ(stirling2(~std::uint64_t {0}, 1), 1U);                                           // no walk over the rows for one block
+  EXPECT_EQ(stirling2(64, 2), (std::uint64_t {1} << 63U) - 1U);                              // 2^(n-1) - 1, at the 64-bit edge of n - k
   EXPECT_THROWS(stirling2(~std::uint64_t {0}, ~std::uint64_t {0} / 2), std::overflow_error); // said before sizing
   EXPECT_THROWS(stirling2(std::uint64_t {1} << 40U, (std::uint64_t {1} << 40U) - 1U), std::overflow_error);
   EXPECT_THROWS(stirling2(70, 3), std::overflow_error);
@@ -131,7 +132,7 @@ TEST(sets_power_set_binary)
   EXPECT_EQ(collect_subsets(power_set_enumerator {3}),
             (sequence {{}, {0}, {1}, {0, 1}, {2}, {0, 2}, {1, 2}, {0, 1, 2}}));
   EXPECT_EQ(collect_subsets(power_set_enumerator {0}), (sequence {{}}));
-  power_set_enumerator e {10};
+  power_set_enumerator e       {10};
   std::uint64_t        visited {0};
   for (; !e.done(); e.next()) {
     EXPECT_EQ(e.rank(), visited);
@@ -148,9 +149,9 @@ TEST(sets_power_set_gray)
 {
   EXPECT_EQ(collect_subsets(power_set_enumerator {3, subset_order::gray}),
             (sequence {{}, {0}, {0, 1}, {1}, {1, 2}, {0, 1, 2}, {0, 2}, {2}}));
-  power_set_enumerator e {9, subset_order::gray};
+  power_set_enumerator e        {9, subset_order::gray};
   finite_set           previous {e.current()};
-  std::size_t          count {1};
+  std::size_t          count    {1};
   while (e.next()) {
     EXPECT_EQ((e.current() ^ previous).size(), 1);
     previous = e.current();
@@ -240,7 +241,8 @@ TEST(sets_products)
 }
 
 namespace {
-  constexpr std::size_t count_partitions_with_blocks(std::size_t n, std::size_t k)
+  constexpr std::size_t count_partitions_with_blocks(std::size_t n,
+                                                     std::size_t k)
   {
     std::size_t count {0};
     for (partition_enumerator p {n}; !p.done(); p.next()) {

@@ -21,14 +21,17 @@ namespace {
   constexpr digraph network()
   {
     return {6, {{0, 1, 16}, {0, 2, 13}, {1, 2, 10}, {2, 1, 4}, {1, 3, 12}, {3, 2, 9}, {2, 4, 14}, {4, 3, 7},
-                {3, 5, 20}, {4, 5, 4}}};
+              {3, 5, 20}, {4, 5, 4}}};
   }
+
   static_assert(logical::graph::max_flow(network(), 0, 5).value == 23);
 
   //! \brief Whether \p result is a feasible flow of its value whose cut has that capacity.
   template <bool Directed>
-  bool certified(const logical::graph::basic_graph<Directed>& g, std::uint32_t s, std::uint32_t t,
-                 const logical::graph::flow_result& result)
+  bool certified(const logical::graph::basic_graph<Directed>& g,
+                 std::uint32_t                                s,
+                 std::uint32_t                                t,
+                 const logical::graph::flow_result&           result)
   {
     std::vector<std::int64_t> net(g.vertex_count(), 0);
     for (std::size_t i {0}; i < g.edge_count(); ++i) {
@@ -51,7 +54,6 @@ namespace {
     }
     return net[t] == result.value && cut == result.value;
   }
-
 } // namespace
 
 TEST(graph_max_flow_directed)
@@ -65,7 +67,7 @@ TEST(graph_max_flow_directed)
 
 TEST(graph_max_flow_undirected)
 {
-  const graph g(4, {{0, 1, 3}, {1, 3, 2}, {0, 2, 2}, {2, 1, 5}, {2, 3, 3}, {3, 3, 8}});
+  const graph g(4,   {{0, 1, 3}, {1, 3, 2}, {0, 2, 2}, {2, 1, 5}, {2, 3, 3}, {3, 3, 8}});
   const auto  result {logical::graph::max_flow(g, 0, 3)};
   EXPECT_EQ(result.value, 5);
   EXPECT(certified(g, 0, 3, result));
@@ -77,17 +79,17 @@ TEST(graph_max_flow_undirected)
 TEST(graph_max_flow_shapes)
 {
   const digraph parallel(2, {{0, 1, 2}, {0, 1, 3}, {1, 1, 4}, {1, 0, 9}});
-  const auto    both {logical::graph::max_flow(parallel, 0, 1)};
+  const auto    both        {logical::graph::max_flow(parallel, 0, 1)};
   EXPECT_EQ(both.value, 5);
   EXPECT(certified(parallel, 0, 1, both));
   const digraph cut_off(3, {{0, 1, 4}, {2, 1, 1}});
-  const auto    none {logical::graph::max_flow(cut_off, 0, 2)};
+  const auto    none       {logical::graph::max_flow(cut_off, 0, 2)};
   EXPECT_EQ(none.value, 0);
   EXPECT_EQ(none.source_side, (u32 {0, 1}));
   EXPECT(none.cut.empty());
   // Both arcs of the one path saturate together.
   const digraph twice(3, {{0, 1, 4}, {1, 2, 4}});
-  const auto    equal {logical::graph::max_flow(twice, 0, 2)};
+  const auto    equal    {logical::graph::max_flow(twice, 0, 2)};
   EXPECT_EQ(equal.value, 4);
   EXPECT_EQ(equal.cut, (u32 {0}));
   const auto zero {logical::graph::max_flow(digraph(2, {{0, 1, 0}}), 0, 1)};

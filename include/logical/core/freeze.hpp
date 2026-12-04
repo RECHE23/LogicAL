@@ -31,17 +31,16 @@ namespace logical {
   {
     using range = decltype(F());
     using value = typename range::value_type;
-    constexpr std::size_t   size {F().size()};
-    std::array<value, size> out {};
+    constexpr std::size_t   size     {F().size()};
+    std::array<value, size> out      {};
     const range             computed {F()};
-    std::size_t             k {0};
+    std::size_t             k        {0};
     for (const value& v : computed) {
       out[k] = v;
       ++k;
     }
     return out;
   }
-
 } // namespace logical
 
 #endif // LOGICAL_CORE_FREEZE_HPP

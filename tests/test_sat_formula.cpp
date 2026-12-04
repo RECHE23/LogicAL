@@ -15,8 +15,15 @@ namespace {
 
   using sat::literal;
 
-  constexpr literal pos(std::uint32_t v) { return literal::positive(v); }
-  constexpr literal neg(std::uint32_t v) { return literal::negative(v); }
+  constexpr literal pos(std::uint32_t v)
+  {
+    return literal::positive(v);
+  }
+
+  constexpr literal neg(std::uint32_t v)
+  {
+    return literal::negative(v);
+  }
 
   // Literals encode 2v + sign; negation flips the low bit; DIMACS numbers from 1.
   static_assert(pos(3).code == 6 && neg(3).code == 7);
@@ -33,7 +40,6 @@ namespace {
   static_assert(sat::parse_dimacs(small_dimacs).num_clauses() == 2);
   static_assert(sat::parse_dimacs(small_dimacs).clauses()[1].size() == 3);
   static_assert(sat::to_dimacs(sat::parse_dimacs(small_dimacs)) == "p cnf 3 2\n1 -2 0\n2 3 -1 0\n");
-
 } // namespace
 
 TEST(literal_constructors_reject_variables_out_of_range)
@@ -48,8 +54,8 @@ TEST(literal_constructors_reject_variables_out_of_range)
   EXPECT(literal {} == pos(0));
   // Ordering at run time: by code.
   const std::vector<literal> run_time {literal::from_dimacs(2), literal::from_dimacs(-2)};
-  const literal              a {run_time[0]};
-  const literal              b {run_time[1]};
+  const literal              a        {run_time[0]};
+  const literal              b        {run_time[1]};
   EXPECT((a <=> b) < 0);
   EXPECT((b <=> a) > 0);
   EXPECT((a <=> a) == 0);
@@ -108,13 +114,13 @@ TEST(parse_dimacs_accepts_the_format_as_found_in_practice)
 TEST(parse_dimacs_rejects_malformed_input_naming_the_line)
 {
   const auto message {[](std::string_view text) {
-    try {
-      (void)sat::parse_dimacs(text);
-    } catch (const std::invalid_argument& error) {
-      return std::string {error.what()};
-    }
-    return std::string {"no error"};
-  }};
+                        try {
+                          (void)sat::parse_dimacs(text);
+                        } catch (const std::invalid_argument& error) {
+                          return std::string {error.what()};
+                        }
+                        return std::string {"no error"};
+                      }};
   EXPECT_EQ(message(""), "logical::sat::parse_dimacs: no 'p cnf' header (line 0)");
   EXPECT_EQ(message("c only\n"), "logical::sat::parse_dimacs: no 'p cnf' header (line 1)");
   EXPECT_EQ(message("1 2 0\n"), "logical::sat::parse_dimacs: clause before the 'p cnf' header (line 1)");
@@ -143,7 +149,7 @@ TEST(to_dimacs_round_trips_through_parse_dimacs)
 {
   const sat::cnf formula {sat::random_k_cnf(40, 170, 3, 9)};
   EXPECT(sat::parse_dimacs(sat::to_dimacs(formula)) == formula);
-  sat::cnf odd {3};
+  sat::cnf odd           {3};
   odd.add_clause({});
   odd.add_clause({neg(2), neg(2)});
   EXPECT_EQ(sat::to_dimacs(odd), std::string {"p cnf 3 2\n0\n-3 -3 0\n"});

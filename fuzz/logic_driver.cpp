@@ -38,7 +38,9 @@ namespace {
   constexpr std::string_view separator {" @@ "};
 
   //! \brief Splits `rest` at the first ` @@ `; false when there is none.
-  bool split(std::string_view rest, std::string_view& left, std::string_view& right)
+  bool split(std::string_view  rest,
+             std::string_view& left,
+             std::string_view& right)
   {
     if (rest.starts_with(separator.substr(1))) { // an empty first text, its blank already skipped
       left  = {};
@@ -57,16 +59,16 @@ namespace {
   std::string status_name(sld_status s)
   {
     switch (s) {
-    case sld_status::exhausted:
-      return "exhausted";
-    case sld_status::solution_limit:
-      return "solution_limit";
-    case sld_status::inference_limit:
-      return "inference_limit";
-    case sld_status::error:
-      return "error";
-    default:
-      return "running";
+      case sld_status::exhausted:
+        return "exhausted";
+      case sld_status::solution_limit:
+        return "solution_limit";
+      case sld_status::inference_limit:
+        return "inference_limit";
+      case sld_status::error:
+        return "error";
+      default:
+        return "running";
     }
   }
 
@@ -87,10 +89,10 @@ namespace {
   std::string sld(std::string_view rest)
   {
     std::size_t       inferences {0};
-    std::size_t       solutions {0};
-    int               occurs {0};
-    int               consumed {0};
-    const std::string head {rest.substr(0, std::min<std::size_t>(rest.size(), 64))};
+    std::size_t       solutions  {0};
+    int               occurs     {0};
+    int               consumed   {0};
+    const std::string head       {rest.substr(0, std::min<std::size_t>(rest.size(), 64))};
     if (std::sscanf(head.c_str(), "%zu %zu %d %n", &inferences, &solutions, &occurs, &consumed) != 3) {
       return "parse-error";
     }
@@ -111,7 +113,8 @@ namespace {
     return out;
   }
 
-  std::string two_terms(std::string_view command, std::string_view rest)
+  std::string two_terms(std::string_view command,
+                        std::string_view rest)
   {
     std::string_view a;
     std::string_view b;
@@ -120,8 +123,8 @@ namespace {
     }
     term_store    s;
     const term_id pair {parse_term(s, "u(" + std::string {a} + ", " + std::string {b} + ")").term};
-    const term_id x {s.arg(pair, 0)};
-    const term_id y {s.arg(pair, 1)};
+    const term_id x    {s.arg(pair, 0)};
+    const term_id y    {s.arg(pair, 1)};
     if (command == "match") {
       return match(s, x, y) ? "yes" : "no";
     }
@@ -143,7 +146,7 @@ namespace {
     if (!split(rest, text, goal)) {
       return "parse-error";
     }
-    datalog     d {text};
+    datalog     d   {text};
     std::string out {"ok"};
     for (const datalog::tuple& t : d.query(goal)) {
       out += '\t';
@@ -164,17 +167,16 @@ namespace {
     std::string distributed {"too-large"};
     try {
       distributed = encode(f.to_cnf(4096));
-    } catch (const std::length_error&) {
-    }
+    } catch (const std::length_error&) {}
     return vars + '\t' + f.nnf().to_string() + '\t' + f.simplify().to_string() + '\t' + distributed + '\t'
            + encode(f.tseitin());
   }
 
   std::string answer(std::string_view line)
   {
-    const std::size_t      space {line.find(' ')};
+    const std::size_t      space   {line.find(' ')};
     const std::string_view command {line.substr(0, space)};
-    const std::string_view rest {space == std::string_view::npos ? std::string_view {} : line.substr(space + 1)};
+    const std::string_view rest    {space == std::string_view::npos ? std::string_view {} : line.substr(space + 1)};
     if (command == "sld") {
       return sld(rest);
     }

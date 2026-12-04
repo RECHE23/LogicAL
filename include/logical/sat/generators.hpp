@@ -29,7 +29,8 @@ namespace logical::sat {
    * \return The formula: `pigeons` clauses of length `holes`, then the pairwise exclusions of each hole.
    * \throws std::length_error If `pigeons * holes` exceeds `max_variables`.
    */
-  [[nodiscard]] constexpr cnf pigeonhole(std::uint32_t pigeons, std::uint32_t holes)
+  [[nodiscard]] constexpr cnf pigeonhole(std::uint32_t pigeons,
+                                         std::uint32_t holes)
   {
     if (holes != 0 && pigeons > max_variables / holes) {
       throw std::length_error("logical::sat::pigeonhole: too many variables");
@@ -65,19 +66,21 @@ namespace logical::sat {
    * \throws std::invalid_argument If `k > variables` or `k` is zero.
    * \throws std::length_error     If `variables > max_variables`.
    */
-  [[nodiscard]] constexpr cnf random_k_cnf(std::uint32_t variables, std::uint32_t clauses, std::uint32_t k,
+  [[nodiscard]] constexpr cnf random_k_cnf(std::uint32_t variables,
+                                           std::uint32_t clauses,
+                                           std::uint32_t k,
                                            std::uint64_t seed)
   {
     if (k == 0 || k > variables) {
       throw std::invalid_argument("logical::sat::random_k_cnf: k must lie in [1, variables]");
     }
     cnf                  formula {variables};
-    splitmix64           random {seed};
+    splitmix64           random  {seed};
     std::vector<literal> lits;
     for (std::uint32_t c {0}; c < clauses; ++c) {
       lits.clear();
       while (lits.size() < k) {
-        const auto v {static_cast<std::uint32_t>(random.below(variables))};
+        const auto v     {static_cast<std::uint32_t>(random.below(variables))};
         bool       fresh {true};
         for (const literal l : lits) {
           fresh = fresh && l.var() != v;
@@ -90,7 +93,6 @@ namespace logical::sat {
     }
     return formula;
   }
-
 } // namespace logical::sat
 
 #endif // LOGICAL_SAT_GENERATORS_HPP

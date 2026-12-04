@@ -28,22 +28,23 @@ namespace logical::graph {
    */
   [[nodiscard]] constexpr std::vector<dynamic_bitset> transitive_closure(const digraph& g)
   {
-    const std::size_t           n {g.vertex_count()};
-    const components            scc {strongly_connected_components(g)};
-    std::vector<dynamic_bitset> of_component(scc.count, dynamic_bitset(n));
+    const std::size_t                       n   {g.vertex_count()};
+    const components                        scc {strongly_connected_components(g)};
+    std::vector<dynamic_bitset>             of_component(scc.count, dynamic_bitset(n));
     std::vector<std::vector<std::uint32_t>> members(scc.count);
     for (std::size_t v {0}; v < n; ++v) {
       members[scc.label[v]].push_back(detail::index(v));
     }
     // Arcs between components go from a higher number to a lower one, so increasing numbers see successors done.
     for (std::size_t c {0}; c < scc.count; ++c) {
-      dynamic_bitset& reach {of_component[c]};
+      dynamic_bitset& reach  {of_component[c]};
       bool            cyclic {members[c].size() > 1};
       for (const std::uint32_t v : members[c]) {
         for (const std::uint32_t w : g.neighbors(v)) {
           if (scc.label[w] == c) {
             cyclic = true;
-          } else {
+          }
+          else {
             reach.set(w);
             reach |= of_component[scc.label[w]];
           }
@@ -61,7 +62,6 @@ namespace logical::graph {
     }
     return reach;
   }
-
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_CLOSURE_HPP

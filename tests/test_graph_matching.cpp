@@ -24,17 +24,20 @@ namespace {
     const adjacency lists {{0, 1}, {0}, {1, 2}, {2, 3}, {3}};
     return logical::graph::hopcroft_karp(5, 4, lists).size;
   }
+
   static_assert(bipartite_size() == 4);
 
   constexpr graph petersen()
   {
     return {10, {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}, {0, 5}, {1, 6}, {2, 7}, {3, 8}, {4, 9}, {5, 7}, {7, 9},
-                 {9, 6}, {6, 8}, {8, 5}}};
+              {9, 6}, {6, 8}, {8, 5}}};
   }
+
   static_assert(logical::graph::maximum_matching(petersen()).size == 5);
 
   //! \brief Whether \p left_mate and \p right_mate describe the same matching of \p size pairs along \p lists.
-  bool valid_bipartite(const adjacency& lists, const logical::graph::bipartite_matching& m)
+  bool valid_bipartite(const adjacency&                          lists,
+                       const logical::graph::bipartite_matching& m)
   {
     std::size_t pairs {0};
     for (std::size_t u {0}; u < m.left_mate.size(); ++u) {
@@ -55,7 +58,8 @@ namespace {
   }
 
   //! \brief Whether \p m is a matching of \p g with `m.size` edges.
-  bool valid_general(const graph& g, const logical::graph::matching& m)
+  bool valid_general(const graph&                    g,
+                     const logical::graph::matching& m)
   {
     std::size_t ends {0};
     for (std::uint32_t v {0}; v < g.vertex_count(); ++v) {
@@ -76,12 +80,13 @@ namespace {
   }
 
   //! \brief The size of a maximum matching by trying, for the lowest unmatched vertex, every partner (n ≤ 12).
-  std::size_t brute_force_matching(const std::vector<std::uint32_t>& mask, std::uint32_t free)
+  std::size_t brute_force_matching(const std::vector<std::uint32_t>& mask,
+                                   std::uint32_t                     free)
   {
     if (free == 0) {
       return 0;
     }
-    const auto  v {static_cast<std::uint32_t>(std::countr_zero(free))};
+    const auto  v    {static_cast<std::uint32_t>(std::countr_zero(free))};
     const auto  rest {free & ~(1U << v)};
     std::size_t best {brute_force_matching(mask, rest)};
     for (std::uint32_t partners {mask[v] & rest}; partners != 0; partners &= partners - 1) {
@@ -90,17 +95,16 @@ namespace {
     }
     return best;
   }
-
 } // namespace
 
 TEST(graph_hopcroft_karp)
 {
   const adjacency lists {{0, 1}, {0}, {1, 2}, {2, 3}, {3}};
-  const auto      m {logical::graph::hopcroft_karp(5, 4, lists)};
+  const auto      m     {logical::graph::hopcroft_karp(5, 4, lists)};
   EXPECT_EQ(m.size, 4);
   EXPECT(valid_bipartite(lists, m));
   const adjacency crowded {{0, 0}, {0}, {0, 1}};
-  const auto      c {logical::graph::hopcroft_karp(3, 2, crowded)};
+  const auto      c       {logical::graph::hopcroft_karp(3, 2, crowded)};
   EXPECT_EQ(c.size, 2);
   EXPECT(valid_bipartite(crowded, c));
   const adjacency chain {{0}, {0, 1}, {1, 2}, {2, 3}};
@@ -115,7 +119,7 @@ TEST(graph_hopcroft_karp_warm_start)
 {
   const adjacency lists {{0, 1}, {0}, {1, 2}, {2, 3}, {3}};
   // A full warm start is kept as it is.
-  const auto full {logical::graph::hopcroft_karp(5, 4, lists, u32 {1, 0, 2, 3, no_vertex})};
+  const auto full       {logical::graph::hopcroft_karp(5, 4, lists, u32 {1, 0, 2, 3, no_vertex})};
   EXPECT_EQ(full.size, 4);
   EXPECT_EQ(full.left_mate, (u32 {1, 0, 2, 3, no_vertex}));
   // Pairs no longer allowed, out of range, or on a right vertex already taken are dropped; the result is maximum.
@@ -140,11 +144,11 @@ TEST(graph_maximum_matching)
   EXPECT(valid_general(petersen(), p));
   // A triangle with a pendant at each corner: the greedy start must be undone through the blossom.
   const graph flower(6, {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 4}, {2, 5}});
-  const auto  f {logical::graph::maximum_matching(flower)};
+  const auto  f         {logical::graph::maximum_matching(flower)};
   EXPECT_EQ(f.size, 3);
   EXPECT(valid_general(flower, f));
   const graph loops(3, {{0, 0}, {1, 1}, {1, 2}});
-  const auto  l {logical::graph::maximum_matching(loops)};
+  const auto  l        {logical::graph::maximum_matching(loops)};
   EXPECT_EQ(l.size, 1);
   EXPECT_EQ(l.mate[0], no_vertex);
   EXPECT(valid_general(loops, l));
@@ -156,7 +160,7 @@ TEST(graph_maximum_matching_blossom)
   // The pentagon b c d e a (0 1 2 3 4) with f (5) hanging from b. The greedy start matches b - c and d - e; the only
   // augmenting path from a, a e d c b f, runs round the odd cycle the other way, so the search must contract it.
   const graph g(6, {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}, {0, 5}});
-  const auto  m {logical::graph::maximum_matching(g)};
+  const auto  m    {logical::graph::maximum_matching(g)};
   EXPECT_EQ(m.size, 3);
   EXPECT(valid_general(g, m));
   EXPECT_EQ(m.mate[5], 0);
@@ -166,8 +170,8 @@ TEST(graph_maximum_matching_nested_blossoms)
 {
   // Odd cycles sharing vertices and a stem: augmenting paths must pass through contracted blossoms.
   const graph g(10, {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}, {2, 5}, {5, 6}, {6, 2}, {6, 7}, {7, 8}, {8, 9}, {9, 7},
-                     {4, 9}});
-  const auto  m {logical::graph::maximum_matching(g)};
+                  {4, 9}});
+  const auto  m     {logical::graph::maximum_matching(g)};
   EXPECT_EQ(m.size, 5);
   EXPECT(valid_general(g, m));
   // The path 2 - 0 - 1 - 3, whose greedy matching takes the middle edge and leaves both ends free.
@@ -178,11 +182,11 @@ TEST(graph_maximum_matching_nested_blossoms)
 TEST(graph_matching_random)
 {
   for (std::uint64_t seed {0}; seed < 400; ++seed) {
-    logical::splitmix64 rng {seed};
+    logical::splitmix64 rng            {seed};
     // A general graph on up to 12 vertices against the exhaustive search.
-    const auto          n {static_cast<std::uint32_t>(1 + rng.below(12))};
-    const std::uint64_t density {1 + rng.below(63)};
-    std::vector<edge>   edges;
+    const auto                 n       {static_cast<std::uint32_t>(1 + rng.below(12))};
+    const std::uint64_t        density {1 + rng.below(63)};
+    std::vector<edge>          edges;
     std::vector<std::uint32_t> mask(n, 0);
     for (std::uint32_t a {0}; a < n; ++a) {
       for (std::uint32_t b {a + 1}; b < n; ++b) {
@@ -200,9 +204,9 @@ TEST(graph_matching_random)
     EXPECT_EQ(m.size, brute_force_matching(mask, (1U << n) - 1));
 
     // A bipartite graph: Hopcroft–Karp against the blossom algorithm on the same edges.
-    const auto left {static_cast<std::uint32_t>(rng.below(15))};
-    const auto right {static_cast<std::uint32_t>(rng.below(15))};
-    adjacency  lists(left);
+    const auto        left  {static_cast<std::uint32_t>(rng.below(15))};
+    const auto        right {static_cast<std::uint32_t>(rng.below(15))};
+    adjacency         lists(left);
     std::vector<edge> joined;
     for (std::uint32_t u {0}; u < left; ++u) {
       for (std::uint32_t v {0}; v < right; ++v) {

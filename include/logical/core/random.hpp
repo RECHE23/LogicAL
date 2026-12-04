@@ -17,7 +17,9 @@ namespace logical {
   class splitmix64
   {
   public:
-    constexpr explicit splitmix64(std::uint64_t seed = 0) noexcept : state_ {seed} {}
+
+    constexpr explicit splitmix64(std::uint64_t seed = 0) noexcept : state_ {seed}
+    {}
 
     //! \brief The next 64-bit word of the stream.
     constexpr std::uint64_t next() noexcept
@@ -41,9 +43,9 @@ namespace logical {
     }
 
   private:
+
     std::uint64_t state_;
   };
-
 } // namespace logical
 
 #endif // LOGICAL_CORE_RANDOM_HPP

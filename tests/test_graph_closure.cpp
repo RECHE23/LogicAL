@@ -18,14 +18,14 @@ namespace {
     return reach[0].count() == 2 && !reach[0].test(0) && reach[1].test(1) && reach[3].count() == 1
            && !reach[2].test(0);
   }
-  static_assert(compile_time_closure());
 
+  static_assert(compile_time_closure());
 } // namespace
 
 TEST(graph_transitive_closure)
 {
   const digraph chain(5, {{0, 1}, {1, 2}, {2, 3}, {3, 2}, {4, 4}});
-  const auto    reach {logical::graph::transitive_closure(chain)};
+  const auto    reach    {logical::graph::transitive_closure(chain)};
   EXPECT_EQ(reach.size(), 5);
   EXPECT(!reach[0].test(0));
   EXPECT(reach[0].test(3));
@@ -41,9 +41,9 @@ TEST(graph_transitive_closure_random)
 {
   for (std::uint64_t seed {0}; seed < 30; ++seed) {
     logical::splitmix64 rng {seed};
-    const std::uint32_t n {static_cast<std::uint32_t>(1 + rng.below(70))};
+    const std::uint32_t n   {static_cast<std::uint32_t>(1 + rng.below(70))};
     std::vector<edge>   edges;
-    const std::uint64_t m {rng.below(2 * std::uint64_t {n})};
+    const std::uint64_t m   {rng.below(2 * std::uint64_t {n})};
     for (std::uint64_t k {0}; k < m; ++k) {
       edges.emplace_back(static_cast<std::uint32_t>(rng.below(n)), static_cast<std::uint32_t>(rng.below(n)));
     }

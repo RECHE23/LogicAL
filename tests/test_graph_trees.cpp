@@ -18,11 +18,11 @@ namespace {
   constexpr graph sample()
   {
     return {7, {{0, 1, 7}, {0, 3, 5}, {1, 2, 8}, {1, 3, 9}, {1, 4, 7}, {2, 4, 5}, {3, 4, 15}, {3, 5, 6}, {4, 5, 8},
-                {4, 6, 9}, {5, 6, 11}}};
+              {4, 6, 9}, {5, 6, 11}}};
   }
+
   static_assert(logical::graph::kruskal(sample()).total_weight == 39);
   static_assert(logical::graph::prim(sample()).total_weight == 39);
-
 } // namespace
 
 TEST(graph_kruskal)
@@ -45,8 +45,8 @@ TEST(graph_spanning_forest_shapes)
 {
   // Two components, a self-loop, parallel edges of different weights, a negative weight.
   const graph g(6, {{0, 1, 4}, {0, 1, -2}, {1, 2, 3}, {2, 2, -9}, {3, 4, 1}, {4, 3, 1}});
-  const auto  k {logical::graph::kruskal(g)};
-  const auto  p {logical::graph::prim(g)};
+  const auto  k    {logical::graph::kruskal(g)};
+  const auto  p    {logical::graph::prim(g)};
   EXPECT_EQ(k.edges, (u32 {1, 4, 2}));
   EXPECT_EQ(k.total_weight, 2);
   EXPECT_EQ(p.total_weight, 2);

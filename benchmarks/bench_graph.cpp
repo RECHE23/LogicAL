@@ -23,7 +23,9 @@ namespace {
   using fields    = std::vector<std::pair<std::string, std::string>>;
 
   //! \brief G(n, m): m random edges over n vertices, without self-loops, weights in [1, 100].
-  std::vector<lg::edge> random_edges(std::size_t n, std::size_t m, std::uint64_t seed)
+  std::vector<lg::edge> random_edges(std::size_t   n,
+                                     std::size_t   m,
+                                     std::uint64_t seed)
   {
     logical::splitmix64   random {seed};
     std::vector<lg::edge> edges;
@@ -38,15 +40,17 @@ namespace {
 
   //! \brief A network of `layers` layers of `width` vertices, each joined to 4 random vertices of the next, between
   //!        a source (vertex 0) and a sink (the last vertex).
-  lg::digraph layered_network(std::size_t layers, std::size_t width, std::uint64_t seed)
+  lg::digraph layered_network(std::size_t   layers,
+                              std::size_t   width,
+                              std::uint64_t seed)
   {
     logical::splitmix64   random {seed};
     const std::size_t     n {(layers * width) + 2};
     const auto            sink {static_cast<std::uint32_t>(n - 1)};
     std::vector<lg::edge> edges;
     const auto            at = [width](std::size_t layer, std::size_t k) {
-      return static_cast<std::uint32_t>(1 + (layer * width) + k);
-    };
+                                 return static_cast<std::uint32_t>(1 + (layer * width) + k);
+                               };
     for (std::size_t k {0}; k < width; ++k) {
       edges.emplace_back(0, at(0, k), 1000);
       edges.emplace_back(at(layers - 1, k), sink, 1000);
@@ -62,14 +66,15 @@ namespace {
     return {n, std::move(edges)};
   }
 
-  fields size_fields(std::size_t n, std::size_t m)
+  fields size_fields(std::size_t n,
+                     std::size_t m)
   {
     return {{"vertices", bench::json_integer(n)}, {"edges", bench::json_integer(m)}};
   }
-
 } // namespace
 
-int main(int argc, char** argv)
+int main(int    argc,
+         char** argv)
 {
   const int                samples {argc > 1 ? std::atoi(argv[1]) : 10};
   std::vector<std::string> cases;
@@ -78,9 +83,9 @@ int main(int argc, char** argv)
     const std::size_t           n {m / 4};
     const std::vector<lg::edge> edges {random_edges(n, m, m)};
     const std::string           tag {"_" + std::to_string(m)};
-    const auto add = [&](const std::string& name, auto&& run) {
-      cases.push_back(bench::emit_case(name + tag, "s", bench::collect(run, samples, 1), size_fields(n, m)));
-    };
+    const auto                  add = [&](const std::string& name, auto&& run) {
+                                        cases.push_back(bench::emit_case(name + tag, "s", bench::collect(run, samples, 1), size_fields(n, m)));
+                                      };
     add("build_digraph", [&] { return lg::digraph(n, edges).arc_count(); });
     const lg::digraph d(n, edges);
     const lg::graph   g(n, edges);
@@ -95,8 +100,8 @@ int main(int argc, char** argv)
 
   for (const std::size_t width : {100U, 1000U}) {
     const lg::digraph network {layered_network(20, width, width)};
-    const auto        sink {static_cast<std::uint32_t>(network.vertex_count() - 1)};
-    const auto raw {bench::collect([&] { return lg::max_flow(network, 0, sink).value; }, samples, 1)};
+    const auto        sink    {static_cast<std::uint32_t>(network.vertex_count() - 1)};
+    const auto        raw     {bench::collect([&] { return lg::max_flow(network, 0, sink).value; }, samples, 1)};
     cases.push_back(bench::emit_case("max_flow_layered_" + std::to_string(width), "s", raw,
                                      size_fields(network.vertex_count(), network.edge_count())));
   }
@@ -116,7 +121,7 @@ int main(int argc, char** argv)
 
   const std::string meta {
     bench::json_object({{"library", bench::json_string("logical")}, {"layer", bench::json_string("graph")}})};
-  const std::string run {bench::emit_run(meta, cases)};
+  const std::string run  {bench::emit_run(meta, cases)};
   std::fwrite(run.data(), 1, run.size(), stdout);
   std::fputc('\n', stdout);
   return 0;

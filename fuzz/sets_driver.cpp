@@ -52,13 +52,16 @@ namespace {
 
   struct parse_error : std::runtime_error
   {
-    parse_error() : std::runtime_error("parse error") {}
+    parse_error() : std::runtime_error("parse error")
+    {}
   };
 
   class reader
   {
   public:
-    explicit reader(const std::string& line) : in_ {line} {}
+
+    explicit reader(const std::string& line) : in_ {line}
+    {}
 
     std::uint64_t number()
     {
@@ -69,9 +72,15 @@ namespace {
       return v;
     }
 
-    std::size_t size() { return static_cast<std::size_t>(number()); }
+    std::size_t size()
+    {
+      return static_cast<std::size_t>(number());
+    }
 
-    element elem() { return static_cast<element>(number()); }
+    element elem()
+    {
+      return static_cast<element>(number());
+    }
 
     std::string word()
     {
@@ -116,6 +125,7 @@ namespace {
     }
 
   private:
+
     std::istringstream in_;
   };
 
@@ -137,7 +147,8 @@ namespace {
     return out;
   }
 
-  std::string show(const std::vector<element>& xs, const char* separator = " ")
+  std::string show(const std::vector<element>& xs,
+                   const char                * separator = " ")
   {
     std::string out;
     for (std::size_t i {0}; i < xs.size(); ++i) {
@@ -146,11 +157,20 @@ namespace {
     return out;
   }
 
-  std::string show(const std::optional<element>& x) { return x ? std::to_string(*x) : "-"; }
+  std::string show(const std::optional<element>& x)
+  {
+    return x ? std::to_string(*x) : "-";
+  }
 
-  std::string item(const std::vector<element>& xs) { return xs.empty() ? "-" : show(xs, ","); }
+  std::string item(const std::vector<element>& xs)
+  {
+    return xs.empty() ? "-" : show(xs, ",");
+  }
 
-  std::string bit(bool b) { return b ? "1" : "0"; }
+  std::string bit(bool b)
+  {
+    return b ? "1" : "0";
+  }
 
   std::string join(const std::vector<std::string>& fields)
   {
@@ -186,7 +206,8 @@ namespace {
   }
 
   template <typename Enumerator, typename Show>
-  std::string list(Enumerator e, Show show_item)
+  std::string list(Enumerator e,
+                   Show       show_item)
   {
     std::size_t count {0};
     std::string items;
@@ -202,7 +223,7 @@ namespace {
     using namespace logical::sets;
     const std::string what {in.word()};
     if (what == "power") {
-      const std::size_t n {in.size()};
+      const std::size_t n     {in.size()};
       const auto        order {in.number() == 1 ? subset_order::gray : subset_order::binary};
       return list(power_set_enumerator {n, order}, [](const finite_set& s) { return item(s.elements()); });
     }
@@ -271,27 +292,27 @@ namespace {
     }
     return join({fixed,
                  bit(f.is_injective()) + " " + bit(f.is_surjective()) + " " + bit(f.is_bijective()) + " "
-                   + bit(f.is_permutation()),
+                 + bit(f.is_permutation()),
                  cycle_field, inverse_field});
   }
 
   std::string answer(const std::string& line)
   {
     using namespace logical::sets;
-    reader            in {line};
+    reader            in      {line};
     const std::string command {in.word()};
     if (command == "sets") {
-      const std::size_t u {in.size()};
-      const finite_set  a {in.set(u)};
-      const finite_set  b {in.set(u)};
+      const std::size_t u     {in.size()};
+      const finite_set  a     {in.set(u)};
+      const finite_set  b     {in.set(u)};
       const auto        order {a <=> b};
-      const int         cmp {order < 0 ? -1 : (order > 0 ? 1 : 0)};
+      const int         cmp   {order < 0 ? -1 : (order > 0 ? 1 : 0)};
       return join({show(a | b), show(a & b), show(a - b), show(a ^ b), show(~a),
                    bit(a.is_subset_of(b)) + " " + bit(a.is_proper_subset_of(b)) + " " + bit(a.is_disjoint_from(b)),
                    std::to_string(cmp), std::to_string(a.size())});
     }
     if (command == "props") {
-      const relation r {in.rel()};
+      const relation r    {in.rel()};
       std::string    endo {"-"};
       if (r.is_homogeneous()) {
         endo = bit(r.is_reflexive()) + " " + bit(r.is_irreflexive()) + " " + bit(r.is_symmetric()) + " "
@@ -300,7 +321,7 @@ namespace {
                + bit(r.is_partial_order()) + " " + bit(r.is_total_order());
       }
       return join({endo, bit(r.is_functional()) + " " + bit(r.is_left_total()) + " " + bit(r.is_function()) + " "
-                           + bit(r.is_injective()) + " " + bit(r.is_surjective()) + " " + bit(r.is_bijective())});
+                   + bit(r.is_injective()) + " " + bit(r.is_surjective()) + " " + bit(r.is_bijective())});
     }
     if (command == "views") {
       const relation   r {in.rel()};
@@ -378,7 +399,6 @@ namespace {
     }
     throw parse_error {};
   }
-
 } // namespace
 
 int main()

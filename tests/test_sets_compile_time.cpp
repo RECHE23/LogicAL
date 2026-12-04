@@ -87,7 +87,7 @@ static_assert(logical::sets::stirling2(10, 2) == 511 && logical::sets::stirling2
 static_assert(hasse_diagram(divisibility_12()).size() == 14);
 
 constexpr auto frozen_labels {logical::freeze<[] { return equivalence_labels(congruence_mod_3()); }>()};
-constexpr auto frozen_hasse {logical::freeze<[] { return hasse_diagram(divisibility_12()).pairs(); }>()};
+constexpr auto frozen_hasse  {logical::freeze<[] { return hasse_diagram(divisibility_12()).pairs(); }>()};
 constexpr auto frozen_widest {logical::freeze<[] { return maximum_antichain(divisibility_12()).elements(); }>()};
 
 static_assert(frozen_labels == std::array<element, 12> {0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2});
@@ -101,7 +101,7 @@ TEST(sets_compile_time_frozen_results)
   EXPECT(divisibility_order_holds());
   EXPECT_EQ(frozen_labels[11], 2);
   EXPECT_EQ(frozen_hasse.size(), 14);
-  const relation d {divisibility_12()};
+  const relation          d      {divisibility_12()};
   const std::vector<pair> covers {hasse_diagram(d).pairs()};
   EXPECT(std::vector<pair>(frozen_hasse.begin(), frozen_hasse.end()) == covers);
   EXPECT(is_antichain(d, finite_set {12, std::vector<element>(frozen_widest.begin(), frozen_widest.end())}));

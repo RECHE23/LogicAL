@@ -22,7 +22,8 @@ namespace {
 
   using fields = std::vector<std::pair<std::string, std::string>>;
 
-  csp::model queens(int n, csp::consistency level)
+  csp::model queens(int              n,
+                    csp::consistency level)
   {
     csp::model                m;
     std::vector<csp::var>     q;
@@ -78,7 +79,8 @@ namespace {
   }
 
   // Marks 0 = m_0 < m_1 < … < m_{n-1}, every difference distinct, the length minimised.
-  csp::model golomb(int n, std::int64_t length)
+  csp::model golomb(int          n,
+                    std::int64_t length)
   {
     csp::model            m;
     std::vector<csp::var> mark;
@@ -102,7 +104,11 @@ namespace {
   }
 
   // n variables over [0, d), `constraints` binary tables each forbidding a `tightness` share of the pairs.
-  csp::model random_csp(int n, int d, int constraints, double tightness, std::uint64_t seed)
+  csp::model random_csp(int           n,
+                        int           d,
+                        int           constraints,
+                        double        tightness,
+                        std::uint64_t seed)
   {
     logical::splitmix64   random {seed};
     csp::model            m;
@@ -134,21 +140,25 @@ namespace {
   };
 
   constexpr named_grid hard_sudokus[] {
-    {"inkala", "8..........36......7..9.2...5...7.......457.....1...3...1....68..85...1..9....4.."}, // Arto Inkala's 2012
+    {"inkala", "8..........36......7..9.2...5...7.......457.....1...3...1....68..85...1..9....4.."},   // Arto Inkala's 2012
     {"escargot", "..53.....8......2..7..1.5..4....53...1..7...6..32...8..6.5....9..4....3......97.."},
     {"17_clues", "4.....8.5.3..........7......2.....6.....8.4......1.......6.3.7.5..2.....1.4......"}, // Régin alone solves it
   };
 
   template <class Run>
-  void add_case(std::vector<std::string>& cases, const std::string& name, int samples, Run run, fields extra)
+  void add_case(std::vector<std::string>& cases,
+                const std::string&        name,
+                int                       samples,
+                Run                       run,
+                fields                    extra)
   {
     const auto raw {bench::collect(run, samples, 1)};
     cases.push_back(bench::emit_case(name, "s", raw, std::move(extra)));
   }
-
 } // namespace
 
-int main(int argc, char** argv)
+int main(int    argc,
+         char** argv)
 {
   const int                samples {argc > 1 ? std::atoi(argv[1]) : 10};
   std::vector<std::string> cases;
@@ -161,13 +171,13 @@ int main(int argc, char** argv)
   }
   for (const int n : {8, 10}) {
     for (const auto level : {csp::consistency::value, csp::consistency::domain}) {
-      const csp::model       m {queens(n, level)};
-      const csp::enumeration e {csp::solve_all(m)};
+      const csp::model       m   {queens(n, level)};
+      const csp::enumeration e   {csp::solve_all(m)};
       const std::string      tag {level == csp::consistency::value ? "value" : "regin"};
       add_case(cases, "queens_all_" + std::to_string(n) + "_" + tag, samples,
                [&] { return csp::solve_all(m).solutions.size(); },
                fields {{"solutions", bench::json_integer(e.solutions.size())},
-                       {"nodes", bench::json_integer(e.stats.nodes)}});
+                 {"nodes", bench::json_integer(e.stats.nodes)}});
     }
   }
   {
@@ -209,7 +219,7 @@ int main(int argc, char** argv)
   }
 
   const std::string meta {bench::json_object({{"library", bench::json_string("logical")}, {"layer", bench::json_string("csp")}})};
-  const std::string run {bench::emit_run(meta, cases)};
+  const std::string run  {bench::emit_run(meta, cases)};
   std::fwrite(run.data(), 1, run.size(), stdout);
   std::fputc('\n', stdout);
   return 0;

@@ -56,11 +56,14 @@ namespace logical_binding {
   {
     PyObject* type;
 
-    python_error(PyObject* kind, const std::string& message) : std::runtime_error {message}, type {kind} {}
+    python_error(PyObject         * kind,
+                 const std::string& message) : std::runtime_error {message}, type {kind}
+    {}
   };
 
   //! Throws the Python exception `type(message)`.
-  [[noreturn]] inline void raise(PyObject* type, const std::string& message)
+  [[noreturn]] inline void raise(PyObject         * type,
+                                 const std::string& message)
   {
     throw python_error {type, message};
   }
@@ -111,7 +114,7 @@ namespace logical_binding {
    * bodies in it, so that their errors carry the Python types above rather than the substrate's default.
    */
   template <class F>
-  decltype(auto) translated(F&& body)
+  decltype(auto) translated(F && body)
   {
     try {
       return std::forward<F>(body)();
@@ -130,7 +133,7 @@ namespace logical_binding {
    * checked beforehand, where that exception can only mean a sum past `std::int64_t`.
    */
   template <class F>
-  decltype(auto) overflow_checked(F&& body)
+  decltype(auto) overflow_checked(F && body)
   {
     try {
       return std::forward<F>(body)();
@@ -148,14 +151,17 @@ namespace logical_binding {
   class ref
   {
   public:
+
     ref() noexcept = default;
 
-    explicit ref(PyObject* owned) noexcept : object_ {owned} {}
+    explicit ref(PyObject* owned) noexcept : object_ {owned}
+    {}
 
     ref(const ref&)            = delete;
     ref& operator=(const ref&) = delete;
 
-    ref(ref&& other) noexcept : object_ {std::exchange(other.object_, nullptr)} {}
+    ref(ref&& other) noexcept : object_ {std::exchange(other.object_, nullptr)}
+    {}
 
     ref& operator=(ref&& other) noexcept
     {
@@ -166,16 +172,26 @@ namespace logical_binding {
       return *this;
     }
 
-    ~ref() { Py_XDECREF(object_); }
+    ~ref()
+    {
+      Py_XDECREF(object_);
+    }
 
-    [[nodiscard]] PyObject* get() const noexcept { return object_; }
+    [[nodiscard]] PyObject* get() const noexcept
+    {
+      return object_;
+    }
 
     //! Hands the reference over to the caller.
-    [[nodiscard]] PyObject* release() noexcept { return std::exchange(object_, nullptr); }
+    [[nodiscard]] PyObject* release() noexcept
+    {
+      return std::exchange(object_, nullptr);
+    }
 
     explicit operator bool() const noexcept { return object_ != nullptr; }
 
   private:
+
     PyObject* object_ {nullptr};
   };
 
@@ -197,7 +213,9 @@ namespace logical_binding {
    * iterator protocol: any iterable is taken, and a list another thread changes meanwhile is read safely.
    */
   template <class F>
-  void for_each_item(PyObject* iterable, const char* what, F&& visit)
+  void for_each_item(PyObject  * iterable,
+                     const char* what,
+                     F&&         visit)
   {
     ref iterator {PyObject_GetIter(iterable)};
     if (!iterator) {
@@ -224,12 +242,14 @@ namespace logical_binding {
    * `long long` saturates to its bound, which every caller's range check then refuses with its own message;
    * `overflowed`, when given, tells a saturated value from the bound itself.
    */
-  inline long long read_integer(PyObject* object, const char* what, bool* overflowed = nullptr)
+  inline long long read_integer(PyObject  * object,
+                                const char* what,
+                                bool      * overflowed = nullptr)
   {
     if (PyBool_Check(object)) {
       raise(PyExc_TypeError, std::string {what} + " must be an int, got bool");
     }
-    ref index;
+    ref       index;
     PyObject* number {object};
     if (!PyLong_Check(object)) {
       index = ref {PyNumber_Index(object)};
@@ -243,7 +263,7 @@ namespace logical_binding {
       number = index.get();
     }
     int             overflow {0};
-    const long long value {PyLong_AsLongLongAndOverflow(number, &overflow)};
+    const long long value    {PyLong_AsLongLongAndOverflow(number, &overflow)};
     if (overflow != 0) {
       if (overflowed != nullptr) {
         *overflowed = true;
@@ -257,10 +277,12 @@ namespace logical_binding {
   }
 
   //! A count or a size: a non-negative integer up to `limit`; ValueError otherwise.
-  inline std::size_t read_count(PyObject* object, const char* what, std::size_t limit)
+  inline std::size_t read_count(PyObject  * object,
+                                const char* what,
+                                std::size_t limit)
   {
     bool            overflowed {false};
-    const long long value {read_integer(object, what, &overflowed)};
+    const long long value      {read_integer(object, what, &overflowed)};
     if (value < 0) {
       raise(PyExc_ValueError, std::string {what} + " must be non-negative, got " + std::to_string(value));
     }
@@ -271,21 +293,24 @@ namespace logical_binding {
   }
 
   //! An index below `count` (a vertex, an element): IndexError otherwise, negative indices included.
-  inline std::uint32_t read_index(PyObject* object, const char* what, std::size_t count)
+  inline std::uint32_t read_index(PyObject  * object,
+                                  const char* what,
+                                  std::size_t count)
   {
     const long long value {read_integer(object, what)};
     if (value < 0 || std::cmp_greater_equal(value, count)) {
       raise(PyExc_IndexError, std::string {what} + " " + std::to_string(value) + " is out of range (there are " +
-                                std::to_string(count) + ")");
+            std::to_string(count) + ")");
     }
     return static_cast<std::uint32_t>(value);
   }
 
   //! A signed 64-bit integer (a weight): OverflowError past its range.
-  inline std::int64_t read_int64(PyObject* object, const char* what)
+  inline std::int64_t read_int64(PyObject  * object,
+                                 const char* what)
   {
     bool            overflowed {false};
-    const long long value {read_integer(object, what, &overflowed)};
+    const long long value      {read_integer(object, what, &overflowed)};
     if (overflowed) {
       raise(PyExc_OverflowError, std::string {what} + " does not fit a signed 64-bit integer");
     }
@@ -294,7 +319,9 @@ namespace logical_binding {
 
   //! Every item of `iterable` read by `read(item)`, in order.
   template <class T, class Read>
-  std::vector<T> read_vector(PyObject* iterable, const char* what, Read&& read)
+  std::vector<T> read_vector(PyObject  * iterable,
+                             const char* what,
+                             Read&&      read)
   {
     std::vector<T> out;
     for_each_item(iterable, what, [&](PyObject* item) { out.push_back(read(item)); });
@@ -305,20 +332,33 @@ namespace logical_binding {
   // Building results.
   // ------------------------------------------------------------------------------------------------------------------
 
-  inline ref new_int(long long value) { return checked(PyLong_FromLongLong(value)); }
+  inline ref new_int(long long value)
+  {
+    return checked(PyLong_FromLongLong(value));
+  }
 
-  inline ref new_uint(unsigned long long value) { return checked(PyLong_FromUnsignedLongLong(value)); }
+  inline ref new_uint(unsigned long long value)
+  {
+    return checked(PyLong_FromUnsignedLongLong(value));
+  }
 
-  inline ref new_bool(bool value) { return ref {PyBool_FromLong(value ? 1 : 0)}; }
+  inline ref new_bool(bool value)
+  {
+    return ref {PyBool_FromLong(value ? 1 : 0)};
+  }
 
-  inline ref new_none() { return ref {Py_NewRef(Py_None)}; }
+  inline ref new_none()
+  {
+    return ref {Py_NewRef(Py_None)};
+  }
 
   //! A list of `convert(x)` (each an owned ref) for the items x of `items`.
   template <class Range, class Convert>
-  ref new_list(const Range& items, Convert&& convert)
+  ref new_list(const Range& items,
+               Convert&&    convert)
   {
     ref        list {checked(PyList_New(static_cast<Py_ssize_t>(std::size(items))))};
-    Py_ssize_t i {0};
+    Py_ssize_t i    {0};
     for (const auto& item : items) {
       ref element {convert(item)};
       PyList_SetItem(list.get(), i, element.release()); // steals the element
@@ -336,13 +376,14 @@ namespace logical_binding {
 
   //! A list of Python ints, `absent` (`no_vertex`, say) read as -1.
   template <class Range, class T>
-  ref new_index_list(const Range& items, T absent)
+  ref new_index_list(const Range& items,
+                     T            absent)
   {
     return new_list(items, [absent](auto value) { return new_int(value == absent ? -1 : static_cast<long long>(value)); });
   }
 
   //! The tuple of the given owned references.
-  template <class... Refs>
+  template <class ... Refs>
   ref new_tuple(const Refs&... items)
   {
     return checked(PyTuple_Pack(static_cast<Py_ssize_t>(sizeof...(Refs)), items.get()...));
@@ -364,7 +405,7 @@ namespace logical_binding {
 
   //! Runs `body` without the GIL when `release` holds (restored on every exit, a throw included).
   template <class F>
-  decltype(auto) without_gil(bool release, F&& body)
+  decltype(auto) without_gil(bool release, F && body)
   {
     const sb::scoped_gil_release unlocked {release};
     return std::forward<F>(body)();
@@ -377,7 +418,9 @@ namespace logical_binding {
   class exclusive
   {
   public:
-    exclusive(std::atomic<bool>& busy, const char* what) : busy_ {busy}
+
+    exclusive(std::atomic<bool>& busy,
+              const char       * what) : busy_ {busy}
     {
       if (busy_.exchange(true, std::memory_order_acquire)) {
         raise(PyExc_RuntimeError, std::string {what} + " is in use by another thread");
@@ -389,12 +432,15 @@ namespace logical_binding {
     exclusive(exclusive&&)                 = delete;
     exclusive& operator=(exclusive&&)      = delete;
 
-    ~exclusive() { busy_.store(false, std::memory_order_release); }
+    ~exclusive()
+    {
+      busy_.store(false, std::memory_order_release);
+    }
 
   private:
+
     std::atomic<bool>& busy_;
   };
-
 } // namespace logical_binding
 
 #endif // LOGICAL_PYTHON_BINDING_HPP

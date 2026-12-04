@@ -40,13 +40,14 @@ namespace logical::logic {
      */
     [[nodiscard]] constexpr term_id lookup(term_id v) const noexcept
     {
-      std::size_t low {0};
+      std::size_t low  {0};
       std::size_t high {pairs.size()};
       while (low < high) {
         const std::size_t mid {low + ((high - low) / 2)};
         if (pairs[mid].first < v) {
           low = mid + 1;
-        } else {
+        }
+        else {
           high = mid;
         }
       }
@@ -54,10 +55,16 @@ namespace logical::logic {
     }
 
     //! \brief The number of variables bound.
-    [[nodiscard]] constexpr std::size_t size() const noexcept { return pairs.size(); }
+    [[nodiscard]] constexpr std::size_t size() const noexcept
+    {
+      return pairs.size();
+    }
 
     //! \brief Whether no variable is bound (the identity).
-    [[nodiscard]] constexpr bool empty() const noexcept { return pairs.empty(); }
+    [[nodiscard]] constexpr bool empty() const noexcept
+    {
+      return pairs.empty();
+    }
   };
 
   namespace detail {
@@ -78,7 +85,7 @@ namespace logical::logic {
       //! \brief When set, the cells from `once_base` on are a clause block whose head is unified with an older goal:
       //!        its variables with `(*once)[k]` set occur once in the head and need no occurs check, and the others
       //!        need none while no older variable has been bound into the block.
-      const std::vector<bool>* once {nullptr};
+      const std::vector<bool>* once      {nullptr};
       term_id                  once_base {0}; //!< The first cell `once` describes.
     };
 
@@ -86,8 +93,12 @@ namespace logical::logic {
      * \brief Whether the unbound variable `v` occurs in `t` under `binds`; each node visited spends one unit of
      *        `budget`, and `too_large` is returned when it runs out.
      */
-    [[nodiscard]] constexpr unify_outcome occurs(const term_store& store, const bindings& binds, term_id v,
-                                                 term_id t, std::vector<term_id>& walk, std::size_t& budget)
+    [[nodiscard]] constexpr unify_outcome occurs(const term_store&     store,
+                                                 const bindings&       binds,
+                                                 term_id               v,
+                                                 term_id               t,
+                                                 std::vector<term_id>& walk,
+                                                 std::size_t&          budget)
     {
       walk.clear();
       walk.push_back(t);
@@ -114,9 +125,13 @@ namespace logical::logic {
      *        On failure, or when the budget runs out, the bindings made are left on the trail for the caller to undo.
      *        Of two variables, the younger (higher id) is bound to the older.
      */
-    [[nodiscard]] constexpr unify_outcome unify_terms(const term_store& store, bindings& binds, term_id a, term_id b,
-                                                      bool occurs_check, unify_scratch& scratch,
-                                                      std::size_t& budget)
+    [[nodiscard]] constexpr unify_outcome unify_terms(const term_store& store,
+                                                      bindings&         binds,
+                                                      term_id           a,
+                                                      term_id           b,
+                                                      bool              occurs_check,
+                                                      unify_scratch&    scratch,
+                                                      std::size_t&      budget)
     {
       auto& pairs {scratch.pairs};
       pairs.clear();
@@ -144,9 +159,9 @@ namespace logical::logic {
             var = y;
             val = x;
           }
-          const bool in_block {scratch.once != nullptr && var >= scratch.once_base};
-          const bool exempt {in_block
-                             && ((*scratch.once)[var - scratch.once_base] || (!exposed && val < scratch.once_base))};
+          const bool in_block  {scratch.once != nullptr && var >= scratch.once_base};
+          const bool exempt    {in_block
+                                && ((*scratch.once)[var - scratch.once_base] || (!exposed && val < scratch.once_base))};
           const bool structure {store.kind(val) == term_kind::compound};
           exposed = exposed || (scratch.once != nullptr && !in_block && val >= scratch.once_base && structure);
           if (occurs_check && !exempt && structure) {
@@ -181,7 +196,6 @@ namespace logical::logic {
       }
       return unify_outcome::unified;
     }
-
   } // namespace detail
 
   /*!
@@ -197,13 +211,17 @@ namespace logical::logic {
    * \throws std::length_error When the comparison visits more than 2^26 pairs of nodes (only a cyclic term,
    *         possible without the occurs check, or a term of tens of millions of nodes does).
    */
-  constexpr bool unify(const term_store& store, bindings& binds, term_id a, term_id b, bool occurs_check = true)
+  constexpr bool unify(const term_store& store,
+                       bindings&         binds,
+                       term_id           a,
+                       term_id           b,
+                       bool              occurs_check = true)
   {
     store.check_term(a);
     store.check_term(b);
     detail::unify_scratch scratch;
-    std::size_t           budget {std::size_t {1} << 26U};
-    const std::size_t     mark {binds.trail_size()};
+    std::size_t           budget  {std::size_t {1} << 26U};
+    const std::size_t     mark    {binds.trail_size()};
     const auto            outcome {detail::unify_terms(store, binds, a, b, occurs_check, scratch, budget)};
     if (outcome != detail::unify_outcome::unified) {
       binds.undo(mark);
@@ -224,7 +242,9 @@ namespace logical::logic {
    * \throws std::invalid_argument When the bindings make `t` cyclic.
    * \throws std::out_of_range When `t` is not a term of `store`.
    */
-  constexpr term_id resolve(term_store& store, const bindings& binds, term_id t)
+  constexpr term_id resolve(term_store&     store,
+                            const bindings& binds,
+                            term_id         t)
   {
     store.check_term(t);
     struct item
@@ -257,9 +277,9 @@ namespace logical::logic {
         continue;
       }
       open[it.t] = false;
-      const std::size_t n {store.arity(it.t)};
+      const std::size_t n     {store.arity(it.t)};
       const std::size_t first {results.size() - n};
-      bool              same {true};
+      bool              same  {true};
       for (std::size_t k {0}; k < n; ++k) {
         same = same && results[first + k] == store.arg(it.t, k);
       }
@@ -287,7 +307,10 @@ namespace logical::logic {
    * \throws std::length_error As `unify(store, binds, a, b)`.
    * \throws std::out_of_range When `a` or `b` is not a term of `store`.
    */
-  constexpr std::optional<substitution> unify(term_store& store, term_id a, term_id b, bool occurs_check = true)
+  constexpr std::optional<substitution> unify(term_store& store,
+                                              term_id     a,
+                                              term_id     b,
+                                              bool        occurs_check = true)
   {
     bindings binds;
     if (!unify(store, binds, a, b, occurs_check)) {
@@ -311,7 +334,9 @@ namespace logical::logic {
    * \return The image's id; `t` itself when `sigma` binds none of its variables.
    * \throws std::out_of_range When `t` or a value is not a term of `store`.
    */
-  constexpr term_id apply(term_store& store, const substitution& sigma, term_id t)
+  constexpr term_id apply(term_store&         store,
+                          const substitution& sigma,
+                          term_id             t)
   {
     store.check_term(t);
     for (const auto& [v, value] : sigma.pairs) {
@@ -345,9 +370,9 @@ namespace logical::logic {
         }
         continue;
       }
-      const std::size_t n {store.arity(it.t)};
+      const std::size_t n     {store.arity(it.t)};
       const std::size_t first {results.size() - n};
-      bool              same {true};
+      bool              same  {true};
       for (std::size_t k {0}; k < n; ++k) {
         same = same && results[first + k] == store.arg(it.t, k);
       }
@@ -372,7 +397,9 @@ namespace logical::logic {
    * \return The matcher, sorted by variable (its values are subterms of `target`), or nothing.
    * \throws std::out_of_range When `pattern` or `target` is not a term of `store`.
    */
-  constexpr std::optional<substitution> match(const term_store& store, term_id pattern, term_id target)
+  constexpr std::optional<substitution> match(const term_store& store,
+                                              term_id           pattern,
+                                              term_id           target)
   {
     store.check_term(pattern);
     store.check_term(target);
@@ -418,7 +445,9 @@ namespace logical::logic {
    *        identical to `specific` (Prolog's `subsumes_term/2` when the two share no variable).
    * \throws std::out_of_range When either is not a term of `store`.
    */
-  [[nodiscard]] constexpr bool subsumes(const term_store& store, term_id general, term_id specific)
+  [[nodiscard]] constexpr bool subsumes(const term_store& store,
+                                        term_id           general,
+                                        term_id           specific)
   {
     return match(store, general, specific).has_value();
   }
@@ -427,7 +456,9 @@ namespace logical::logic {
    * \brief Whether `a` and `b` are variants: equal up to a one-to-one renaming of their variables.
    * \throws std::out_of_range When either is not a term of `store`.
    */
-  [[nodiscard]] constexpr bool variant(const term_store& store, term_id a, term_id b)
+  [[nodiscard]] constexpr bool variant(const term_store& store,
+                                       term_id           a,
+                                       term_id           b)
   {
     store.check_term(a);
     store.check_term(b);
@@ -440,42 +471,41 @@ namespace logical::logic {
         return false;
       }
       switch (store.kind(x)) {
-      case term_kind::variable: {
-        bool known {false};
-        for (const auto& [from, to] : renaming) {
-          if (from == x || to == y) {
-            if (from != x || to != y) {
+        case term_kind::variable: {
+            bool known {false};
+            for (const auto& [from, to] : renaming) {
+              if (from == x || to == y) {
+                if (from != x || to != y) {
+                  return false;
+                }
+                known = true;
+              }
+            }
+            if (!known) {
+              renaming.emplace_back(x, y);
+            }
+            break;
+          }
+        case term_kind::integer:
+          if (store.value(x) != store.value(y)) {
+            return false;
+          }
+          break;
+        default: { // atom or compound
+            if (store.symbol(x) != store.symbol(y) || store.arity(x) != store.arity(y)) {
               return false;
             }
-            known = true;
+            const auto xs {store.args(x)};
+            const auto ys {store.args(y)};
+            for (std::size_t k {xs.size()}; k > 0; --k) {
+              pending.emplace_back(xs[k - 1], ys[k - 1]);
+            }
+            break;
           }
-        }
-        if (!known) {
-          renaming.emplace_back(x, y);
-        }
-        break;
-      }
-      case term_kind::integer:
-        if (store.value(x) != store.value(y)) {
-          return false;
-        }
-        break;
-      default: { // atom or compound
-        if (store.symbol(x) != store.symbol(y) || store.arity(x) != store.arity(y)) {
-          return false;
-        }
-        const auto xs {store.args(x)};
-        const auto ys {store.args(y)};
-        for (std::size_t k {xs.size()}; k > 0; --k) {
-          pending.emplace_back(xs[k - 1], ys[k - 1]);
-        }
-        break;
-      }
       }
     }
     return true;
   }
-
 } // namespace logical::logic
 
 #endif // LOGICAL_LOGIC_UNIFY_HPP

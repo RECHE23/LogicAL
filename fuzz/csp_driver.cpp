@@ -68,9 +68,13 @@ namespace {
     return v;
   }
 
-  csp::var read_var(std::istringstream& in) { return csp::var {static_cast<std::uint32_t>(read_int(in))}; }
+  csp::var read_var(std::istringstream& in)
+  {
+    return csp::var {static_cast<std::uint32_t>(read_int(in))};
+  }
 
-  std::vector<csp::var> read_vars(std::istringstream& in, std::int64_t k)
+  std::vector<csp::var> read_vars(std::istringstream& in,
+                                  std::int64_t        k)
   {
     std::vector<csp::var> out;
     for (std::int64_t i {0}; i < k; ++i) {
@@ -111,12 +115,13 @@ namespace {
   {
     csp::model         m;
     csp::solve_options options;
-    std::string        mode {"solve"};
+    std::string        mode  {"solve"};
     std::uint64_t      limit {csp::unlimited};
     bool               timed {false};
   };
 
-  void parse_line(problem& p, const std::string& line)
+  void parse_line(problem&           p,
+                  const std::string& line)
   {
     std::istringstream in {line};
     std::string        tag;
@@ -127,25 +132,30 @@ namespace {
     if (tag == "v") {
       const std::int64_t lo {read_int(in)};
       (void)p.m.int_var(lo, read_int(in));
-    } else if (tag == "V") {
+    }
+    else if (tag == "V") {
       const std::int64_t        k {read_int(in)};
       std::vector<std::int64_t> values;
       for (std::int64_t i {0}; i < k; ++i) {
         values.push_back(read_int(in));
       }
       (void)p.m.int_var(values);
-    } else if (tag == "lin") {
+    }
+    else if (tag == "lin") {
       p.m.add(read_linear(in));
-    } else if (tag == "reif") {
+    }
+    else if (tag == "reif") {
       std::string mode;
       in >> mode;
       const csp::var b {read_var(in)};
       if (mode == "eq") {
         p.m.reify(b, read_linear(in));
-      } else {
+      }
+      else {
         p.m.imply(b, read_linear(in));
       }
-    } else if (tag == "alldiff") {
+    }
+    else if (tag == "alldiff") {
       std::string level;
       in >> level;
       const std::int64_t        k {read_int(in)};
@@ -156,7 +166,8 @@ namespace {
         offsets.push_back(read_int(in));
       }
       p.m.all_different(xs, offsets, level == "dom" ? csp::consistency::domain : csp::consistency::value);
-    } else if (tag == "element") {
+    }
+    else if (tag == "element") {
       const csp::var            x {read_var(in)};
       const csp::var            y {read_var(in)};
       const std::int64_t        k {read_int(in)};
@@ -165,10 +176,11 @@ namespace {
         values.push_back(read_int(in));
       }
       p.m.element(x, values, y);
-    } else if (tag == "table") {
+    }
+    else if (tag == "table") {
       const std::int64_t                     arity {read_int(in)};
       const std::int64_t                     count {read_int(in)};
-      const std::vector<csp::var>            xs {read_vars(in, arity)};
+      const std::vector<csp::var>            xs    {read_vars(in, arity)};
       std::vector<std::vector<std::int64_t>> tuples;
       for (std::int64_t t {0}; t < count; ++t) {
         std::vector<std::int64_t> tuple;
@@ -178,7 +190,8 @@ namespace {
         tuples.push_back(tuple);
       }
       p.m.table(xs, tuples);
-    } else if (tag == "clause") {
+    }
+    else if (tag == "clause") {
       const std::int64_t    k {read_int(in)};
       std::vector<csp::var> pos;
       std::vector<csp::var> neg;
@@ -187,37 +200,45 @@ namespace {
         (l > 0 ? pos : neg).push_back(csp::var {static_cast<std::uint32_t>((l > 0 ? l : -l) - 1)});
       }
       p.m.clause(pos, neg);
-    } else if (tag == "min" || tag == "max") {
-      const csp::var              y {read_var(in)};
+    }
+    else if (tag == "min" || tag == "max") {
+      const csp::var              y  {read_var(in)};
       const std::vector<csp::var> xs {read_vars(in, read_int(in))};
       if (tag == "min") {
         p.m.minimum(y, xs);
-      } else {
+      }
+      else {
         p.m.maximum(y, xs);
       }
-    } else if (tag == "abs") {
+    }
+    else if (tag == "abs") {
       const csp::var y {read_var(in)};
       p.m.abs(y, read_var(in));
-    } else if (tag == "times") {
+    }
+    else if (tag == "times") {
       const csp::var z {read_var(in)};
       const csp::var x {read_var(in)};
       p.m.times(z, x, read_var(in));
-    } else if (tag == "count") {
-      const csp::var     n {read_var(in)};
+    }
+    else if (tag == "count") {
+      const csp::var     n     {read_var(in)};
       const std::int64_t value {read_int(in)};
       p.m.count(read_vars(in, read_int(in)), value, n);
-    } else if (tag == "minimize" || tag == "maximize") {
-      csp::linear_expr e {read_sum(in)};
+    }
+    else if (tag == "minimize" || tag == "maximize") {
+      csp::linear_expr e        {read_sum(in)};
       std::int64_t     constant {0};
       if (in >> constant) {
         e = std::move(e) + constant;
       }
       if (tag == "minimize") {
         p.m.minimize(e);
-      } else {
+      }
+      else {
         p.m.maximize(e);
       }
-    } else if (tag == "search") {
+    }
+    else if (tag == "search") {
       std::string vars;
       std::string values;
       in >> vars >> values;
@@ -234,19 +255,24 @@ namespace {
       if (in >> nodes) {
         p.options.max_nodes = static_cast<std::uint64_t>(nodes);
       }
-    } else if (tag == "mode") {
+    }
+    else if (tag == "mode") {
       in >> p.mode;
       if (p.mode == "all") {
         p.limit = static_cast<std::uint64_t>(read_int(in));
       }
-    } else if (tag == "time") {
+    }
+    else if (tag == "time") {
       p.timed = true;
-    } else {
+    }
+    else {
       throw std::invalid_argument("unknown line " + tag);
     }
   }
 
-  void print_values(std::string& out, char tag, const std::vector<std::int64_t>& values)
+  void print_values(std::string&                     out,
+                    char                             tag,
+                    const std::vector<std::int64_t>& values)
   {
     out += tag;
     for (const std::int64_t v : values) {
@@ -264,19 +290,22 @@ namespace {
       const auto domains {csp::propagate(p.m)};
       if (!domains) {
         out += "s UNSAT\n";
-      } else {
+      }
+      else {
         for (const auto& d : *domains) {
           print_values(out, 'd', d);
         }
       }
-    } else if (p.mode == "all") {
+    }
+    else if (p.mode == "all") {
       p.options.max_solutions = p.limit;
       const csp::enumeration e {csp::solve_all(p.m, p.options)};
       out += "n " + std::to_string(e.solutions.size()) + (e.exhausted ? " 1\n" : " 0\n");
       for (const auto& s : e.solutions) {
         print_values(out, 'v', s);
       }
-    } else {
+    }
+    else {
       const csp::result r {csp::solve(p.m, p.options)};
       switch (r.status) {
         case csp::status::satisfiable:
@@ -305,7 +334,6 @@ namespace {
     }
     return out;
   }
-
 } // namespace
 
 int main()
@@ -323,7 +351,8 @@ int main()
         } catch (const std::exception& ex) {
           out = std::string {"x "} + ex.what() + "\n";
         }
-      } else {
+      }
+      else {
         out = "x " + error + "\n";
       }
       out += "e\n";

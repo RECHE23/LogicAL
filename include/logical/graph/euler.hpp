@@ -32,7 +32,8 @@ namespace logical::graph {
 
     //! \brief Hierholzer's walk from \p start; nothing if it leaves an edge unused.
     template <bool Directed>
-    constexpr std::optional<euler_walk> hierholzer(const basic_graph<Directed>& g, std::uint32_t start)
+    constexpr std::optional<euler_walk> hierholzer(const basic_graph<Directed>& g,
+                                                   std::uint32_t                start)
     {
       const std::size_t                                    m {g.edge_count()};
       std::vector<bool>                                    used(m, false);
@@ -41,10 +42,10 @@ namespace logical::graph {
       euler_walk                                           walk;
       stack.emplace_back(start, no_vertex);
       while (!stack.empty()) {
-        const std::uint32_t v {stack.back().first};
+        const std::uint32_t v    {stack.back().first};
         const auto          next {g.neighbors(v)};
-        const auto          ids {g.arc_edges(v)};
-        std::size_t&        k {position[v]};
+        const auto          ids  {g.arc_edges(v)};
+        std::size_t&        k    {position[v]};
         while (k < next.size() && used[ids[k]]) {
           ++k;
         }
@@ -71,7 +72,8 @@ namespace logical::graph {
     //! \brief The vertex an Euler walk must start from (a circuit's: the first vertex with an edge), or `no_vertex`
     //!        when the degrees forbid one; \p circuit refuses the degrees of a path that is not closed.
     template <bool Directed>
-    constexpr std::uint32_t euler_start(const basic_graph<Directed>& g, bool circuit)
+    constexpr std::uint32_t euler_start(const basic_graph<Directed>& g,
+                                        bool                         circuit)
     {
       const std::size_t                n {g.vertex_count()};
       std::vector<std::int64_t>        balance(n, 0); // out minus in, or the degree's parity
@@ -79,13 +81,14 @@ namespace logical::graph {
         ++balance[e.source];
         if constexpr (Directed) {
           --balance[e.target];
-        } else {
+        }
+        else {
           ++balance[e.target];
         }
       }
       std::uint32_t first {no_vertex};
       std::uint32_t start {no_vertex};
-      std::size_t   odd {0};
+      std::size_t   odd   {0};
       for (std::size_t v {0}; v < n; ++v) {
         if (first == no_vertex && g.degree(index(v)) > 0) {
           first = index(v);
@@ -97,11 +100,13 @@ namespace logical::graph {
           }
           if (b == 1 && start == no_vertex) {
             start = index(v);
-          } else if (b != -1) {
+          }
+          else if (b != -1) {
             return no_vertex;
           }
           ++odd;
-        } else {
+        }
+        else {
           if (b % 2 == 0) {
             continue;
           }
@@ -124,7 +129,6 @@ namespace logical::graph {
       }
       return start;
     }
-
   } // namespace detail
 
   /*!
@@ -167,7 +171,6 @@ namespace logical::graph {
     }
     return detail::hierholzer(g, start);
   }
-
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_EULER_HPP

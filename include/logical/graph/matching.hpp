@@ -101,7 +101,8 @@ namespace logical::graph {
           const std::uint32_t w {m.right_mate[v]};
           if (w == no_vertex) {
             reachable = true;
-          } else if (layer[w] == no_vertex) {
+          }
+          else if (layer[w] == no_vertex) {
             layer[w] = layer[u] + 1;
             queue.push_back(w);
           }
@@ -133,7 +134,7 @@ namespace logical::graph {
           if (w == no_vertex) {
             rights.push_back(v);
             for (std::size_t k {0}; k < lefts.size(); ++k) {
-              m.left_mate[lefts[k]]  = rights[k];
+              m.left_mate[lefts[k]]   = rights[k];
               m.right_mate[rights[k]] = lefts[k];
             }
             ++m.size;
@@ -188,75 +189,76 @@ namespace logical::graph {
       }
     }
     const auto common_base = [&](std::uint32_t a, std::uint32_t b) {
-      on_path.assign(n, false);
-      while (true) {
-        a          = base[a];
-        on_path[a] = true;
-        if (m.mate[a] == no_vertex) {
-          break;
-        }
-        a = parent[m.mate[a]];
-      }
-      while (true) {
-        b = base[b];
-        if (on_path[b]) {
-          return b;
-        }
-        b = parent[m.mate[b]];
-      }
-    };
+                               on_path.assign(n, false);
+                               while (true) {
+                                 a          = base[a];
+                                 on_path[a] = true;
+                                 if (m.mate[a] == no_vertex) {
+                                   break;
+                                 }
+                                 a = parent[m.mate[a]];
+                               }
+                               while (true) {
+                                 b = base[b];
+                                 if (on_path[b]) {
+                                   return b;
+                                 }
+                                 b = parent[m.mate[b]];
+                               }
+                             };
     const auto mark_path = [&](std::uint32_t v, std::uint32_t b, std::uint32_t child) {
-      while (base[v] != b) {
-        in_blossom[base[v]]         = true;
-        in_blossom[base[m.mate[v]]] = true;
-        parent[v]                   = child;
-        child                       = m.mate[v];
-        v                           = parent[m.mate[v]];
-      }
-    };
+                             while (base[v] != b) {
+                               in_blossom[base[v]]         = true;
+                               in_blossom[base[m.mate[v]]] = true;
+                               parent[v]                   = child;
+                               child                       = m.mate[v];
+                               v                           = parent[m.mate[v]];
+                             }
+                           };
     // The free end of an augmenting path from `root`, or no_vertex; the path runs back through `parent` and `mate`.
     const auto find_path = [&](std::uint32_t root) {
-      used.assign(n, false);
-      std::ranges::fill(parent, no_vertex);
-      for (std::size_t i {0}; i < n; ++i) {
-        base[i] = detail::index(i);
-      }
-      used[root] = true;
-      queue.assign(1, root);
-      for (std::size_t front {0}; front < queue.size(); ++front) {
-        const std::uint32_t v {queue[front]};
-        for (const std::uint32_t to : g.neighbors(v)) {
-          if (base[v] == base[to] || m.mate[v] == to) {
-            continue;
-          }
-          // Both ends even: an odd cycle, contracted. (The root needs no test of its own: its neighbours become odd
-          // first, and one turns even only inside a blossom based at the root, which the test above skips.)
-          if (m.mate[to] != no_vertex && parent[m.mate[to]] != no_vertex) {
-            const std::uint32_t joint {common_base(v, to)};
-            in_blossom.assign(n, false);
-            mark_path(v, joint, to);
-            mark_path(to, joint, v);
-            for (std::size_t i {0}; i < n; ++i) {
-              if (in_blossom[base[i]]) {
-                base[i] = joint;
-                if (!used[i]) {
-                  used[i] = true;
-                  queue.push_back(detail::index(i));
-                }
-              }
-            }
-          } else if (parent[to] == no_vertex) {
-            parent[to] = v;
-            if (m.mate[to] == no_vertex) {
-              return to;
-            }
-            used[m.mate[to]] = true;
-            queue.push_back(m.mate[to]);
-          }
-        }
-      }
-      return no_vertex;
-    };
+                             used.assign(n, false);
+                             std::ranges::fill(parent, no_vertex);
+                             for (std::size_t i {0}; i < n; ++i) {
+                               base[i] = detail::index(i);
+                             }
+                             used[root] = true;
+                             queue.assign(1, root);
+                             for (std::size_t front {0}; front < queue.size(); ++front) {
+                               const std::uint32_t v {queue[front]};
+                               for (const std::uint32_t to : g.neighbors(v)) {
+                                 if (base[v] == base[to] || m.mate[v] == to) {
+                                   continue;
+                                 }
+                                 // Both ends even: an odd cycle, contracted. (The root needs no test of its own: its neighbours become odd
+                                 // first, and one turns even only inside a blossom based at the root, which the test above skips.)
+                                 if (m.mate[to] != no_vertex && parent[m.mate[to]] != no_vertex) {
+                                   const std::uint32_t joint {common_base(v, to)};
+                                   in_blossom.assign(n, false);
+                                   mark_path(v, joint, to);
+                                   mark_path(to, joint, v);
+                                   for (std::size_t i {0}; i < n; ++i) {
+                                     if (in_blossom[base[i]]) {
+                                       base[i] = joint;
+                                       if (!used[i]) {
+                                         used[i] = true;
+                                         queue.push_back(detail::index(i));
+                                       }
+                                     }
+                                   }
+                                 }
+                                 else if (parent[to] == no_vertex) {
+                                   parent[to] = v;
+                                   if (m.mate[to] == no_vertex) {
+                                     return to;
+                                   }
+                                   used[m.mate[to]] = true;
+                                   queue.push_back(m.mate[to]);
+                                 }
+                               }
+                             }
+                             return no_vertex;
+                           };
     for (std::size_t root {0}; root < n; ++root) {
       if (m.mate[root] != no_vertex) {
         continue;
@@ -266,7 +268,7 @@ namespace logical::graph {
         ++m.size;
       }
       while (v != no_vertex) {
-        const std::uint32_t pv {parent[v]};
+        const std::uint32_t pv    {parent[v]};
         const std::uint32_t after {m.mate[pv]};
         m.mate[v]  = pv;
         m.mate[pv] = v;
@@ -275,7 +277,6 @@ namespace logical::graph {
     }
     return m;
   }
-
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_MATCHING_HPP

@@ -29,6 +29,7 @@ namespace {
     }
     return {2 * std::size_t {k}, edges};
   }
+
   static_assert(logical::graph::dsatur_coloring(crown(5)).color_count == 2);
   static_assert(logical::graph::greedy_coloring(crown(5)).color_count == 5);
 
@@ -42,7 +43,6 @@ namespace {
     }
     return {std::size_t {rim} + 1, edges};
   }
-
 } // namespace
 
 TEST(graph_greedy_coloring)
@@ -50,7 +50,7 @@ TEST(graph_greedy_coloring)
   const auto c {logical::graph::greedy_coloring(crown(4))};
   EXPECT_EQ(c.color_count, 4);
   EXPECT(logical::graph::is_proper_coloring(crown(4), c.color));
-  const u32  order {0, 2, 4, 6, 1, 3, 5, 7};
+  const u32  order   {0, 2, 4, 6, 1, 3, 5, 7};
   const auto ordered {logical::graph::greedy_coloring(crown(4), order)};
   EXPECT_EQ(ordered.color_count, 2);
   EXPECT(logical::graph::is_proper_coloring(crown(4), ordered.color));

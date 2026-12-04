@@ -27,12 +27,12 @@ namespace logical::graph {
   //! \brief A maximum flow and a minimum cut that proves it.
   struct flow_result
   {
-    std::int64_t               value {0}; //!< The flow's value: what leaves the source, net.
-    std::vector<std::int64_t>  flow;      //!< Per edge, the flow on it from `source` to `target` (negative on an
-                                          //!< undirected edge that carries flow the other way).
+    std::int64_t               value {0};   //!< The flow's value: what leaves the source, net.
+    std::vector<std::int64_t>  flow;        //!< Per edge, the flow on it from `source` to `target` (negative on an
+                                            //!< undirected edge that carries flow the other way).
     std::vector<std::uint32_t> source_side; //!< The vertices on the source side of a minimum cut, increasing.
-    std::vector<std::uint32_t> cut; //!< The indices of the edges that cross it from the source side, increasing;
-                                    //!< their capacities sum to `value`.
+    std::vector<std::uint32_t> cut;         //!< The indices of the edges that cross it from the source side, increasing;
+                                            //!< their capacities sum to `value`.
   };
 
   /*!
@@ -50,16 +50,18 @@ namespace logical::graph {
    * \throws std::length_error     if the graph has `2^31` edges or more (twice that many residual arcs).
    */
   template <bool Directed>
-  [[nodiscard]] constexpr flow_result max_flow(const basic_graph<Directed>& g, std::uint32_t source, std::uint32_t sink)
+  [[nodiscard]] constexpr flow_result max_flow(const basic_graph<Directed>& g,
+                                               std::uint32_t                source,
+                                               std::uint32_t                sink)
   {
     g.check_vertex(source);
     g.check_vertex(sink);
     if (source == sink) {
       throw std::invalid_argument("logical::graph::max_flow: the source is the sink");
     }
-    const std::vector<edge>& edges {g.edges()};
-    const std::size_t        n {g.vertex_count()};
-    const std::size_t        arcs {2 * edges.size()};
+    const std::vector<edge>& edges  {g.edges()};
+    const std::size_t        n      {g.vertex_count()};
+    const std::size_t        arcs   {2 * edges.size()};
     detail::check_count(arcs, "logical::graph::max_flow: too many edges for their residual arcs");
     constexpr std::int64_t     most {std::numeric_limits<std::int64_t>::max()};
     std::vector<std::uint32_t> head(arcs, 0);
@@ -87,17 +89,18 @@ namespace logical::graph {
     }
     // Arc 2i may carry c - f more, arc 2i + 1 may carry f back (and, undirected, c more the other way): capped.
     const auto residual = [&](std::uint32_t a) {
-      const std::int64_t c {edges[a / 2].weight};
-      const std::int64_t f {carried[a / 2]};
-      if ((a & 1U) == 0) {
-        return f < 0 && c > most + f ? most : c - f;
-      }
-      if constexpr (Directed) {
-        return f;
-      } else {
-        return f > 0 && c > most - f ? most : c + f;
-      }
-    };
+                            const std::int64_t c {edges[a / 2].weight};
+                            const std::int64_t f {carried[a / 2]};
+                            if ((a & 1U) == 0) {
+                              return f < 0 && c > most + f ? most : c - f;
+                            }
+                            if constexpr (Directed) {
+                              return f;
+                            }
+                            else {
+                              return f > 0 && c > most - f ? most : c + f;
+                            }
+                          };
     flow_result                result;
     std::vector<std::uint32_t> level(n, no_vertex);
     std::vector<std::uint32_t> queue;
@@ -105,22 +108,22 @@ namespace logical::graph {
     std::vector<std::uint32_t> path;
     queue.reserve(n);
     const auto build_levels = [&]() {
-      std::ranges::fill(level, no_vertex);
-      queue.clear();
-      level[source] = 0;
-      queue.push_back(source);
-      for (std::size_t front {0}; front < queue.size(); ++front) {
-        const std::uint32_t u {queue[front]};
-        for (std::size_t k {offsets[u]}; k < offsets[u + 1]; ++k) {
-          const std::uint32_t a {out[k]};
-          if (residual(a) > 0 && level[head[a]] == no_vertex) {
-            level[head[a]] = level[u] + 1;
-            queue.push_back(head[a]);
-          }
-        }
-      }
-      return level[sink] != no_vertex;
-    };
+                                std::ranges::fill(level, no_vertex);
+                                queue.clear();
+                                level[source] = 0;
+                                queue.push_back(source);
+                                for (std::size_t front {0}; front < queue.size(); ++front) {
+                                  const std::uint32_t u {queue[front]};
+                                  for (std::size_t k {offsets[u]}; k < offsets[u + 1]; ++k) {
+                                    const std::uint32_t a {out[k]};
+                                    if (residual(a) > 0 && level[head[a]] == no_vertex) {
+                                      level[head[a]] = level[u] + 1;
+                                      queue.push_back(head[a]);
+                                    }
+                                  }
+                                }
+                                return level[sink] != no_vertex;
+                              };
     while (build_levels()) {
       std::ranges::copy(offsets.begin(), offsets.end() - 1, current.begin());
       std::uint32_t v {source};
@@ -176,10 +179,10 @@ namespace logical::graph {
     }
     result.flow.resize(edges.size());
     for (std::size_t i {0}; i < edges.size(); ++i) {
-      const edge& e {edges[i]};
+      const edge& e        {edges[i]};
       result.flow[i] = carried[i];
       const bool from_side {level[e.source] != no_vertex};
-      bool       crosses {from_side != (level[e.target] != no_vertex)};
+      bool       crosses   {from_side != (level[e.target] != no_vertex)};
       if constexpr (Directed) {
         crosses = crosses && from_side; // an arc into the source side carries nothing and does not count
       }
@@ -189,7 +192,6 @@ namespace logical::graph {
     }
     return result;
   }
-
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_FLOW_HPP

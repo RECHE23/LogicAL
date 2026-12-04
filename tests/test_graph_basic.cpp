@@ -25,11 +25,12 @@ namespace {
   // The CSR layout, read during compilation.
   constexpr bool csr_layout()
   {
-    const graph g(3, {{0, 1, 4}, {1, 2, 5}, {2, 2, 6}});
+    const graph g(3,   {{0, 1, 4}, {1, 2, 5}, {2, 2, 6}});
     const auto  around {g.neighbors(2)};
     return g.vertex_count() == 3 && g.arc_count() == 6 && g.degree(2) == 3 && around[0] == 1 && around[1] == 2
            && around[2] == 2 && g.arc_weights(2)[0] == 5 && g.arc_edges(2)[2] == 2;
   }
+
   static_assert(csr_layout());
 
   constexpr std::size_t merged_sets()
@@ -40,8 +41,8 @@ namespace {
     }
     return (sets.set_count() * 100) + sets.set_size(4);
   }
-  static_assert(merged_sets() == 605);
 
+  static_assert(merged_sets() == 605);
 } // namespace
 
 TEST(graph_basic_empty)
@@ -104,7 +105,7 @@ TEST(graph_basic_refusals)
 TEST(graph_basic_transpose_and_underlying)
 {
   const digraph d(3, {{0, 1, 4}, {1, 2, 5}});
-  const digraph t {logical::graph::transpose(d)};
+  const digraph t    {logical::graph::transpose(d)};
   EXPECT_EQ(t.edge_count(), 2);
   EXPECT(t.edges()[0] == (edge {1, 0, 4}));
   EXPECT_EQ(as_vector(t.neighbors(2)), (std::vector<std::uint32_t> {1}));

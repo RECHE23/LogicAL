@@ -15,11 +15,19 @@ namespace {
 
   using sat::literal;
 
-  literal pos(std::uint32_t v) { return literal::positive(v); }
-  literal neg(std::uint32_t v) { return literal::negative(v); }
+  literal pos(std::uint32_t v)
+  {
+    return literal::positive(v);
+  }
+
+  literal neg(std::uint32_t v)
+  {
+    return literal::negative(v);
+  }
 
   //! \brief Whether `formula` (at most 20 variables) has a model making every assumption true, by enumeration.
-  bool brute_force(const sat::cnf& formula, const std::vector<literal>& assumptions = {})
+  bool brute_force(const sat::cnf&             formula,
+                   const std::vector<literal>& assumptions = {})
   {
     const std::uint32_t n {formula.num_vars()};
     std::vector<bool>   assignment(n);
@@ -37,28 +45,28 @@ namespace {
     }
     return false;
   }
-
 } // namespace
 
 TEST(solver_agrees_with_brute_force_on_random_formulas)
 {
-  int satisfiable {0};
+  int satisfiable   {0};
   int unsatisfiable {0};
   for (std::uint64_t seed {0}; seed < 120; ++seed) {
-    const std::uint32_t n {6 + static_cast<std::uint32_t>(seed % 9)};
-    const std::uint32_t k {2 + static_cast<std::uint32_t>(seed % 3)};
+    const std::uint32_t                n                        {6 + static_cast<std::uint32_t>(seed % 9)};
+    const std::uint32_t                k                        {2 + static_cast<std::uint32_t>(seed % 3)};
     const std::array<std::uint32_t, 3> clauses_per_variable_x10 {10, 43, 100}; // near each k's threshold
-    const std::uint32_t m {(n * clauses_per_variable_x10[k - 2]) / 10};
-    const sat::cnf      formula {sat::random_k_cnf(n, m, k, seed)};
-    sat::solver         solver {formula};
-    const sat::status   answer {solver.solve()};
-    const bool          expected {brute_force(formula)};
+    const std::uint32_t                m                        {(n * clauses_per_variable_x10[k - 2]) / 10};
+    const sat::cnf                     formula                  {sat::random_k_cnf(n, m, k, seed)};
+    sat::solver                        solver                   {formula};
+    const sat::status                  answer                   {solver.solve()};
+    const bool                         expected                 {brute_force(formula)};
     EXPECT(answer == (expected ? sat::status::satisfiable : sat::status::unsatisfiable));
     if (answer == sat::status::satisfiable) {
       ++satisfiable;
       EXPECT(sat::satisfies(formula, solver.model()));
       EXPECT_EQ(solver.model().size(), n);
-    } else {
+    }
+    else {
       ++unsatisfiable;
       EXPECT(solver.model().empty());
       EXPECT(solver.core().empty());
@@ -72,9 +80,9 @@ TEST(solver_decides_threshold_random_3sat_and_pigeonhole)
 {
   int satisfiable {0};
   for (std::uint64_t seed {0}; seed < 8; ++seed) {
-    const sat::cnf formula {sat::random_k_cnf(100, 426, 3, seed)};
-    sat::solver    solver {formula};
-    const sat::status answer {solver.solve()};
+    const sat::cnf    formula {sat::random_k_cnf(100, 426, 3, seed)};
+    sat::solver       solver  {formula};
+    const sat::status answer  {solver.solve()};
     EXPECT(answer != sat::status::unknown);
     if (answer == sat::status::satisfiable) {
       ++satisfiable;
@@ -96,19 +104,19 @@ TEST(add_clause_simplifies_at_the_root)
 {
   sat::solver solver;
   EXPECT_EQ(solver.num_vars(), 0U);
-  EXPECT(solver.solve() == sat::status::satisfiable); // no variable: the empty model
+  EXPECT(solver.solve() == sat::status::satisfiable);  // no variable: the empty model
   EXPECT(solver.model().empty());
-  EXPECT(solver.add_clause({pos(0), neg(0)}));          // a tautology: not stored
+  EXPECT(solver.add_clause({pos(0), neg(0)}));         // a tautology: not stored
   EXPECT_EQ(solver.num_clauses(), 0U);
   EXPECT_EQ(solver.num_vars(), 1U);
-  EXPECT(solver.add_clause({pos(1), pos(1), pos(2)}));  // duplicates merged
+  EXPECT(solver.add_clause({pos(1), pos(1), pos(2)})); // duplicates merged
   EXPECT_EQ(solver.num_clauses(), 1U);
-  EXPECT(solver.add_clause({neg(3)}));                  // a unit: assigned at the root
-  EXPECT(solver.add_clause({neg(3), pos(1)}));          // satisfied at the root: not stored
+  EXPECT(solver.add_clause({neg(3)}));                 // a unit: assigned at the root
+  EXPECT(solver.add_clause({neg(3), pos(1)}));         // satisfied at the root: not stored
   EXPECT_EQ(solver.num_clauses(), 1U);
-  EXPECT(solver.add_clause({pos(3), pos(4), pos(5)}));  // shortened to (4 ∨ 5)
+  EXPECT(solver.add_clause({pos(3), pos(4), pos(5)})); // shortened to (4 ∨ 5)
   EXPECT_EQ(solver.num_clauses(), 2U);
-  EXPECT(solver.add_clause({pos(3), pos(6)}));          // shortened to a unit
+  EXPECT(solver.add_clause({pos(3), pos(6)}));         // shortened to a unit
   EXPECT(solver.solve() == sat::status::satisfiable);
   EXPECT(!solver.model_value(pos(3)));
   EXPECT(solver.model_value(pos(6)));
@@ -182,8 +190,8 @@ TEST(assumptions_restrict_models_and_yield_cores)
   int cores {0};
   for (std::uint64_t seed {0}; seed < 60; ++seed) {
     const sat::cnf      formula {sat::random_k_cnf(12, 30, 3, seed)};
-    sat::solver         solver {formula};
-    logical::splitmix64 random {seed};
+    sat::solver         solver  {formula};
+    logical::splitmix64 random  {seed};
     for (int round {0}; round < 6; ++round) {
       std::vector<literal> assumptions;
       const auto           count {random.below(7)};
@@ -191,7 +199,7 @@ TEST(assumptions_restrict_models_and_yield_cores)
         const auto variable {static_cast<std::uint32_t>(random.below(12))};
         assumptions.push_back(literal::make(variable, (random.next() & 1U) != 0));
       }
-      const sat::status answer {solver.solve(assumptions)};
+      const sat::status answer   {solver.solve(assumptions)};
       const bool        expected {brute_force(formula, assumptions)};
       EXPECT(answer == (expected ? sat::status::satisfiable : sat::status::unsatisfiable));
       if (answer == sat::status::satisfiable) {
@@ -247,9 +255,9 @@ TEST(incremental_solving_keeps_learnt_clauses)
 {
   // Grow a random formula clause by clause, solving after each batch: answers match a fresh brute force, and once
   // UNSAT, the solver stays so.
-  const sat::cnf all {sat::random_k_cnf(14, 90, 3, 1234)};
+  const sat::cnf all       {sat::random_k_cnf(14, 90, 3, 1234)};
   sat::solver    solver;
-  sat::cnf       prefix {14};
+  sat::cnf       prefix    {14};
   bool           was_unsat {false};
   for (std::size_t c {0}; c < all.num_clauses(); ++c) {
     solver.add_clause(all.clauses()[c]);
@@ -257,7 +265,7 @@ TEST(incremental_solving_keeps_learnt_clauses)
     if (c % 10 != 9) {
       continue;
     }
-    const sat::status answer {solver.solve()};
+    const sat::status answer   {solver.solve()};
     const bool        expected {brute_force(prefix)};
     EXPECT(answer == (expected ? sat::status::satisfiable : sat::status::unsatisfiable));
     EXPECT(!(was_unsat && expected));
@@ -278,7 +286,7 @@ TEST(conflict_budget_returns_unknown_and_keeps_progress)
   EXPECT(solver.okay());
   EXPECT(solver.solve({}, 0) == sat::status::unknown); // a zero budget still stops at the first conflict
   EXPECT_EQ(solver.stats().conflicts, 11U);
-  std::uint64_t calls {2};
+  std::uint64_t calls  {2};
   sat::status   answer {sat::status::unknown};
   while (answer == sat::status::unknown) {
     answer = solver.solve({}, 500);
@@ -298,12 +306,12 @@ TEST(conflict_budget_returns_unknown_and_keeps_progress)
 TEST(drat_proofs_check_on_unsatisfiable_formulas)
 {
   sat::solver_options options;
-  options.record_proof = true;
-  options.first_reduce = 30;
+  options.record_proof     = true;
+  options.first_reduce     = 30;
   options.reduce_increment = 10;
   for (std::uint32_t holes {2}; holes <= 5; ++holes) {
     const sat::cnf formula {sat::pigeonhole(holes + 1, holes)};
-    sat::solver    solver {formula, options};
+    sat::solver    solver  {formula, options};
     EXPECT(solver.solve() == sat::status::unsatisfiable);
     EXPECT(!solver.proof().empty());
     EXPECT(solver.proof().back().literals.empty());
@@ -312,7 +320,7 @@ TEST(drat_proofs_check_on_unsatisfiable_formulas)
   int checked {0};
   for (std::uint64_t seed {0}; seed < 40; ++seed) {
     const sat::cnf formula {sat::random_k_cnf(30, 150, 3, seed)};
-    sat::solver    solver {formula, options};
+    sat::solver    solver  {formula, options};
     if (solver.solve() == sat::status::unsatisfiable) {
       EXPECT(sat::check_rup_proof(formula, solver.proof()));
       ++checked;
@@ -347,11 +355,11 @@ TEST(proofs_survive_root_simplification_and_incremental_additions)
   int checked {0};
   for (std::uint64_t seed {0}; seed < 30; ++seed) {
     sat::cnf            formula {sat::random_k_cnf(25, 90, 3, seed + 100)};
-    sat::solver         solver {formula, options};
-    logical::splitmix64 random {seed};
+    sat::solver         solver  {formula, options};
+    logical::splitmix64 random  {seed};
     while (solver.solve() == sat::status::satisfiable) {
       const auto    variable {static_cast<std::uint32_t>(random.below(25))};
-      const literal unit {literal::make(variable, (random.next() & 1U) != 0)};
+      const literal unit     {literal::make(variable, (random.next() & 1U) != 0)};
       formula.add_clause({unit});
       solver.add_clause({unit});
     }
@@ -367,9 +375,9 @@ TEST(luby_restarts_decide_the_same_formulas)
   options.restarts  = sat::restart_policy::luby;
   options.luby_unit = 4;
   for (std::uint64_t seed {0}; seed < 30; ++seed) {
-    const sat::cnf formula {sat::random_k_cnf(14, 60, 3, seed)};
-    sat::solver    solver {formula, options};
-    const sat::status answer {solver.solve()};
+    const sat::cnf    formula {sat::random_k_cnf(14, 60, 3, seed)};
+    sat::solver       solver  {formula, options};
+    const sat::status answer  {solver.solve()};
     EXPECT(answer == (brute_force(formula) ? sat::status::satisfiable : sat::status::unsatisfiable));
   }
   sat::solver php {sat::pigeonhole(7, 6), options};
@@ -393,15 +401,15 @@ TEST(database_maintenance_under_aggressive_options)
   options.clause_decay     = 0.5;
   options.first_reduce     = 20;
   options.reduce_increment = 5;
-  const sat::cnf php {sat::pigeonhole(8, 7)};
+  const sat::cnf php    {sat::pigeonhole(8, 7)};
   sat::solver    solver {php, options};
   EXPECT(solver.solve() == sat::status::unsatisfiable);
   EXPECT(solver.stats().reductions > 10);
   int satisfiable {0};
   for (std::uint64_t seed {0}; seed < 6; ++seed) {
-    const sat::cnf formula {sat::random_k_cnf(120, 500, 3, seed)};
-    sat::solver    random_solver {formula, options};
-    const sat::status answer {random_solver.solve()};
+    const sat::cnf    formula       {sat::random_k_cnf(120, 500, 3, seed)};
+    sat::solver       random_solver {formula, options};
+    const sat::status answer        {random_solver.solve()};
     EXPECT(answer != sat::status::unknown);
     if (answer == sat::status::satisfiable) {
       EXPECT(sat::satisfies(formula, random_solver.model()));
@@ -420,9 +428,9 @@ TEST(glucose_restart_blocking_postpones_restarts_on_deep_trails)
   options.blocking_after = 100;
   std::uint64_t blocked {0};
   for (std::uint64_t seed {0}; seed < 10; ++seed) {
-    const sat::cnf formula {sat::random_k_cnf(150, 600, 3, seed)};
-    sat::solver    solver {formula, options};
-    const sat::status answer {solver.solve()};
+    const sat::cnf    formula {sat::random_k_cnf(150, 600, 3, seed)};
+    sat::solver       solver  {formula, options};
+    const sat::status answer  {solver.solve()};
     EXPECT(answer != sat::status::unknown);
     if (answer == sat::status::satisfiable) {
       EXPECT(sat::satisfies(formula, solver.model()));
@@ -454,7 +462,7 @@ TEST(the_clause_arena_offsets_are_bounded)
 TEST(copies_are_independent)
 {
   sat::solver original {sat::random_k_cnf(10, 30, 3, 5)};
-  sat::solver copy {original};
+  sat::solver copy     {original};
   copy.add_clause({pos(0)});
   copy.add_clause({neg(0)});
   EXPECT(copy.solve() == sat::status::unsatisfiable);

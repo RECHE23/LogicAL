@@ -33,6 +33,7 @@ namespace logical::sat {
   class cnf
   {
   public:
+
     constexpr cnf() = default;
 
     /*!
@@ -48,13 +49,22 @@ namespace logical::sat {
     }
 
     //! \brief The number of variables.
-    [[nodiscard]] constexpr std::uint32_t num_vars() const noexcept { return num_vars_; }
+    [[nodiscard]] constexpr std::uint32_t num_vars() const noexcept
+    {
+      return num_vars_;
+    }
 
     //! \brief The number of clauses.
-    [[nodiscard]] constexpr std::size_t num_clauses() const noexcept { return clauses_.size(); }
+    [[nodiscard]] constexpr std::size_t num_clauses() const noexcept
+    {
+      return clauses_.size();
+    }
 
     //! \brief The clauses, in the order they were added.
-    [[nodiscard]] constexpr const std::vector<clause>& clauses() const noexcept { return clauses_; }
+    [[nodiscard]] constexpr const std::vector<clause>& clauses() const noexcept
+    {
+      return clauses_;
+    }
 
     /*!
      * \brief Adds a fresh variable.
@@ -100,9 +110,11 @@ namespace logical::sat {
       add_clause(std::span<const literal> {literals.begin(), literals.size()});
     }
 
-    [[nodiscard]] friend constexpr bool operator==(const cnf&, const cnf&) = default;
+    [[nodiscard]] friend constexpr bool operator==(const cnf&,
+                                                   const cnf&) = default;
 
   private:
+
     std::uint32_t       num_vars_ {0};
     std::vector<clause> clauses_;
   };
@@ -114,7 +126,8 @@ namespace logical::sat {
    * \return `true` if every clause holds a literal the assignment makes true.
    * \throws std::invalid_argument If `assignment` has fewer than `formula.num_vars()` values.
    */
-  [[nodiscard]] constexpr bool satisfies(const cnf& formula, const std::vector<bool>& assignment)
+  [[nodiscard]] constexpr bool satisfies(const cnf&               formula,
+                                         const std::vector<bool>& assignment)
   {
     if (assignment.size() < formula.num_vars()) {
       throw std::invalid_argument("logical::sat::satisfies: assignment shorter than the formula");
@@ -133,7 +146,6 @@ namespace logical::sat {
     }
     return true;
   }
-
 } // namespace logical::sat
 
 #endif // LOGICAL_SAT_CNF_HPP

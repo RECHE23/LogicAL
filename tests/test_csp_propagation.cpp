@@ -24,7 +24,6 @@ namespace {
   }
 
   const domains failed {values {}};
-
 } // namespace
 
 TEST(csp_propagate_linear)
@@ -120,11 +119,11 @@ TEST(csp_propagate_reified)
   // b fixed: the constraint, its negation (le, eq, ne), or nothing (implication).
   {
     csp::model m;
-    const var  x {m.int_var(0, 9)};
-    const var  y {m.int_var(0, 9)};
-    const var  z {m.int_var(0, 9)};
-    const var  w {m.int_var(0, 9)};
-    const var  one {m.int_var(1, 1)};
+    const var  x    {m.int_var(0, 9)};
+    const var  y    {m.int_var(0, 9)};
+    const var  z    {m.int_var(0, 9)};
+    const var  w    {m.int_var(0, 9)};
+    const var  one  {m.int_var(1, 1)};
     const var  zero {m.int_var(0, 0)};
     m.reify(one, x <= 4);
     m.reify(zero, y <= 4);  // y >= 5
@@ -136,10 +135,10 @@ TEST(csp_propagate_reified)
   // Equality truth: all fixed (holds, fails), rhs outside the bounds, one free variable (not divisible, not in the
   // domain, possible), several free.
   {
-    csp::model m;
-    const var  f {m.int_var(2, 2)};
-    const var  x {m.int_var(values {0, 1, 3})};
-    const var  y {m.int_var(0, 4)};
+    csp::model       m;
+    const var        f {m.int_var(2, 2)};
+    const var        x {m.int_var(values {0, 1, 3})};
+    const var        y {m.int_var(0, 4)};
     std::vector<var> bs;
     for (int i {0}; i < 9; ++i) {
       bs.push_back(m.bool_var());
@@ -176,7 +175,7 @@ TEST(csp_propagate_reified)
   {
     // b = 0 with an entailed constraint: its negation fails.
     csp::model m;
-    const var  x {m.int_var(5, 9)};
+    const var  x    {m.int_var(5, 9)};
     const var  zero {m.int_var(0, 0)};
     m.reify(zero, x <= 9);
     EXPECT_EQ(root(m), failed);
@@ -192,7 +191,7 @@ TEST(csp_propagate_reified)
   }
   {
     csp::model m;
-    const var  x {m.int_var(5, 9)};
+    const var  x   {m.int_var(5, 9)};
     const var  one {m.int_var(1, 1)};
     m.reify(one, x <= 2);
     EXPECT_EQ(root(m), failed);
@@ -339,9 +338,9 @@ TEST(csp_propagate_table)
   }
   {
     // More than 64 tuples: several words of live tuples; the last value alone survives.
-    csp::model m;
-    const var  x {m.int_var(0, 99)};
-    const var  y {m.int_var(0, 199)};
+    csp::model                             m;
+    const var                              x {m.int_var(0, 99)};
+    const var                              y {m.int_var(0, 199)};
     std::vector<std::vector<std::int64_t>> tuples;
     for (std::int64_t v {0}; v < 100; ++v) {
       tuples.push_back({v, 2 * v});
@@ -455,9 +454,9 @@ TEST(csp_propagate_times)
   {
     // z in [4, 5], y in [0, 10]: x = 3 has no multiple in range, x = 4 and 5 do (y = 1); x = 0 cannot (z > 0).
     csp::model m;
-    const var  z {m.int_var(4, 5)};
-    const var  x {m.int_var(values {0, 3, 4, 5, 7})};
-    const var  y {m.int_var(0, 10)};
+    const var  z    {m.int_var(4, 5)};
+    const var  x    {m.int_var(values {0, 3, 4, 5, 7})};
+    const var  y    {m.int_var(0, 10)};
     m.times(z, x, y);
     const domains d {root(m)};
     EXPECT_EQ(d[1], (values {4, 5}));
@@ -466,9 +465,9 @@ TEST(csp_propagate_times)
   {
     // Negative factors; z may be 0, so x = 0 is supported.
     csp::model m;
-    const var  z {m.int_var(-6, 0)};
-    const var  x {m.int_var(-3, 3)};
-    const var  y {m.int_var(2, 3)};
+    const var  z    {m.int_var(-6, 0)};
+    const var  x    {m.int_var(-3, 3)};
+    const var  y    {m.int_var(2, 3)};
     m.times(z, x, y);
     const domains d {root(m)};
     EXPECT_EQ(d[0], (values {-6, -5, -4, -3, -2, -1, 0}));

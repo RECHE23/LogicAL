@@ -14,7 +14,11 @@ using logical::sets::pair;
 using logical::sets::relation;
 
 namespace {
-  relation make(std::size_t n, const std::vector<pair>& pairs) { return relation::from_pairs(n, pairs); }
+  relation make(std::size_t              n,
+                const std::vector<pair>& pairs)
+  {
+    return relation::from_pairs(n, pairs);
+  }
 } // namespace
 
 TEST(sets_relation_construction)
@@ -112,9 +116,9 @@ TEST(sets_relation_endo_properties)
   // Short circuits of the composite properties.
   const relation symmetric_not_transitive {make(3, {{0, 0}, {1, 1}, {2, 2}, {0, 1}, {1, 0}, {1, 2}, {2, 1}})};
   EXPECT(!symmetric_not_transitive.is_equivalence());
-  const relation reflexive_not_symmetric {reflexive_closure(less)};
+  const relation reflexive_not_symmetric  {reflexive_closure(less)};
   EXPECT(!reflexive_not_symmetric.is_equivalence());
-  const relation preorder {make(2, {{0, 0}, {1, 1}, {0, 1}, {1, 0}})};
+  const relation preorder                 {make(2, {{0, 0}, {1, 1}, {0, 1}, {1, 0}})};
   EXPECT(preorder.is_preorder());
   EXPECT(!preorder.is_partial_order());
   EXPECT(!make(2, {{0, 0}, {1, 1}, {0, 1}, {1, 0}, {0, 1}}).is_total_order());

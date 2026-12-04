@@ -45,7 +45,7 @@ namespace logical::csp {
   struct term
   {
     std::int64_t coef {0}; //!< The coefficient.
-    var          x {};     //!< The variable.
+    var          x    {};  //!< The variable.
   };
 
   namespace detail {
@@ -60,7 +60,8 @@ namespace logical::csp {
     }
 
     //! \brief `a · k`, `a` within `linear_limit`. \throws std::out_of_range if the product exceeds it.
-    constexpr std::int64_t checked_product(std::int64_t a, std::int64_t k)
+    constexpr std::int64_t checked_product(std::int64_t a,
+                                           std::int64_t k)
     {
       const std::int64_t magnitude {a < 0 ? -a : a}; // `a` is within linear_limit, its negation exact
       if (magnitude != 0 && (k > linear_limit / magnitude || k < -(linear_limit / magnitude))) {
@@ -68,7 +69,6 @@ namespace logical::csp {
       }
       return a * k;
     }
-
   } // namespace detail
 
   /*!
@@ -88,10 +88,12 @@ namespace logical::csp {
     constexpr linear_expr() = default;
 
     //! \brief The constant expression `c`. \throws std::out_of_range if `|c|` exceeds `linear_limit`.
-    constexpr linear_expr(std::int64_t c) : constant {detail::checked_linear(c)} {} // NOLINT(hicpp-explicit-conversions): `x + 1`
+    constexpr linear_expr(std::int64_t c) : constant {detail::checked_linear(c)}
+    {}                                                                              // NOLINT(hicpp-explicit-conversions): `x + 1`
 
     //! \brief The expression `x`.
-    constexpr linear_expr(var x) : terms {term {.coef = 1, .x = x}} {} // NOLINT(hicpp-explicit-conversions): `2 * x`
+    constexpr linear_expr(var x) : terms {term {.coef = 1, .x = x}}
+    {}                                                                 // NOLINT(hicpp-explicit-conversions): `2 * x`
 
     //! \brief This expression, every coefficient and the constant checked against `linear_limit`.
     //! \throws std::out_of_range if one exceeds it (possible only for an expression whose fields were set directly).
@@ -106,7 +108,8 @@ namespace logical::csp {
   };
 
   //! \brief `a + b`. \throws std::out_of_range if an operand or the constant exceeds `linear_limit`.
-  [[nodiscard]] constexpr linear_expr operator+(linear_expr a, const linear_expr& b)
+  [[nodiscard]] constexpr linear_expr operator+(linear_expr        a,
+                                                const linear_expr& b)
   {
     (void)a.checked();
     (void)b.checked();
@@ -127,10 +130,15 @@ namespace logical::csp {
   }
 
   //! \brief `a - b`. \throws std::out_of_range as `+` does.
-  [[nodiscard]] constexpr linear_expr operator-(linear_expr a, const linear_expr& b) { return std::move(a) + -b; }
+  [[nodiscard]] constexpr linear_expr operator-(linear_expr        a,
+                                                const linear_expr& b)
+  {
+    return std::move(a) + -b;
+  }
 
   //! \brief `k * a`. \throws std::out_of_range if a coefficient, the constant or a product exceeds `linear_limit`.
-  [[nodiscard]] constexpr linear_expr operator*(std::int64_t k, linear_expr a)
+  [[nodiscard]] constexpr linear_expr operator*(std::int64_t k,
+                                                linear_expr  a)
   {
     (void)a.checked();
     for (term& t : a.terms) {
@@ -141,7 +149,11 @@ namespace logical::csp {
   }
 
   //! \brief `a * k`. \throws std::out_of_range as `k * a` does.
-  [[nodiscard]] constexpr linear_expr operator*(linear_expr a, std::int64_t k) { return k * std::move(a); }
+  [[nodiscard]] constexpr linear_expr operator*(linear_expr  a,
+                                                std::int64_t k)
+  {
+    return k * std::move(a);
+  }
 
   //! \brief How a linear constraint compares its expression with zero.
   enum class relation : std::uint8_t
@@ -159,37 +171,43 @@ namespace logical::csp {
   };
 
   //! \brief `a <= b`.
-  [[nodiscard]] constexpr linear_constraint operator<=(const linear_expr& a, const linear_expr& b)
+  [[nodiscard]] constexpr linear_constraint operator<=(const linear_expr& a,
+                                                       const linear_expr& b)
   {
     return {.expr = a - b, .rel = relation::less_equal};
   }
 
   //! \brief `a >= b`.
-  [[nodiscard]] constexpr linear_constraint operator>=(const linear_expr& a, const linear_expr& b)
+  [[nodiscard]] constexpr linear_constraint operator>=(const linear_expr& a,
+                                                       const linear_expr& b)
   {
     return {.expr = b - a, .rel = relation::less_equal};
   }
 
   //! \brief `a < b`, that is `a + 1 <= b`.
-  [[nodiscard]] constexpr linear_constraint operator<(const linear_expr& a, const linear_expr& b)
+  [[nodiscard]] constexpr linear_constraint operator<(const linear_expr& a,
+                                                      const linear_expr& b)
   {
     return {.expr = a - b + 1, .rel = relation::less_equal};
   }
 
   //! \brief `a > b`, that is `a >= b + 1`.
-  [[nodiscard]] constexpr linear_constraint operator>(const linear_expr& a, const linear_expr& b)
+  [[nodiscard]] constexpr linear_constraint operator>(const linear_expr& a,
+                                                      const linear_expr& b)
   {
     return {.expr = b - a + 1, .rel = relation::less_equal};
   }
 
   //! \brief `a == b`.
-  [[nodiscard]] constexpr linear_constraint operator==(const linear_expr& a, const linear_expr& b)
+  [[nodiscard]] constexpr linear_constraint operator==(const linear_expr& a,
+                                                       const linear_expr& b)
   {
     return {.expr = a - b, .rel = relation::equal};
   }
 
   //! \brief `a != b`.
-  [[nodiscard]] constexpr linear_constraint operator!=(const linear_expr& a, const linear_expr& b)
+  [[nodiscard]] constexpr linear_constraint operator!=(const linear_expr& a,
+                                                       const linear_expr& b)
   {
     return {.expr = a - b, .rel = relation::not_equal};
   }
@@ -226,14 +244,14 @@ namespace logical::csp {
   //! \brief One posted constraint, as plain data. The meaning of each field depends on `kind`.
   struct constraint
   {
-    constraint_kind            kind {constraint_kind::linear};    //!< What it constrains.
-    relation                   rel {relation::less_equal};        //!< The comparison (linear kinds).
-    reification                mode {reification::equivalence};  //!< The tie to `b` (reified_linear).
-    consistency                level {consistency::domain};       //!< The filtering strength (all_different).
-    std::uint32_t              b {0};                             //!< The Boolean variable (reified_linear).
-    std::int64_t               rhs {0};                           //!< The right-hand side (linear kinds).
-    std::vector<std::uint32_t> vars;                              //!< The variables.
-    std::vector<std::int64_t>  data;                              //!< Coefficients, offsets, values or tuples.
+    constraint_kind            kind  {constraint_kind::linear};  //!< What it constrains.
+    relation                   rel   {relation::less_equal};     //!< The comparison (linear kinds).
+    reification                mode  {reification::equivalence}; //!< The tie to `b` (reified_linear).
+    consistency                level {consistency::domain};      //!< The filtering strength (all_different).
+    std::uint32_t              b     {0};                        //!< The Boolean variable (reified_linear).
+    std::int64_t               rhs   {0};                        //!< The right-hand side (linear kinds).
+    std::vector<std::uint32_t> vars;                             //!< The variables.
+    std::vector<std::int64_t>  data;                             //!< Coefficients, offsets, values or tuples.
   };
 
   /*!
@@ -245,13 +263,18 @@ namespace logical::csp {
   class model
   {
   public:
+
     /*!
      * \brief A new integer variable with domain `[lo, hi]`.
      * \throws std::invalid_argument if `lo > hi`.
      * \throws std::out_of_range     if a bound lies outside `[-value_limit, value_limit]`.
      * \throws std::length_error     if the domain has more than `max_domain_width` values.
      */
-    constexpr var int_var(std::int64_t lo, std::int64_t hi) { return var {domains_.add_interval(lo, hi)}; }
+    constexpr var int_var(std::int64_t lo,
+                          std::int64_t hi)
+    {
+      return var {domains_.add_interval(lo, hi)};
+    }
 
     /*!
      * \brief A new integer variable whose domain is exactly \p values (in any order).
@@ -259,13 +282,22 @@ namespace logical::csp {
      * \throws std::out_of_range     if a value lies outside `[-value_limit, value_limit]`.
      * \throws std::length_error     if the values span more than `max_domain_width` integers.
      */
-    constexpr var int_var(const std::vector<std::int64_t>& values) { return var {domains_.add_values(values)}; }
+    constexpr var int_var(const std::vector<std::int64_t>& values)
+    {
+      return var {domains_.add_values(values)};
+    }
 
     //! \brief A new Boolean variable: an integer variable over `{0, 1}`, 1 meaning true.
-    constexpr var bool_var() { return int_var(0, 1); }
+    constexpr var bool_var()
+    {
+      return int_var(0, 1);
+    }
 
     //! \brief The number of variables.
-    [[nodiscard]] constexpr std::size_t var_count() const noexcept { return domains_.var_count(); }
+    [[nodiscard]] constexpr std::size_t var_count() const noexcept
+    {
+      return domains_.var_count();
+    }
 
     /*!
      * \brief The initial domain of \p x, in increasing order.
@@ -282,21 +314,32 @@ namespace logical::csp {
      * \throws std::out_of_range if a variable is not of this model, or a coefficient, the constant or the sum of the
      *         terms' magnitudes exceeds `linear_limit`.
      */
-    constexpr void add(const linear_constraint& c) { constraints_.push_back(make_linear(c)); }
+    constexpr void add(const linear_constraint& c)
+    {
+      constraints_.push_back(make_linear(c));
+    }
 
     /*!
      * \brief Posts `b ↔ c`: the Boolean variable \p b is 1 exactly when \p c holds.
      * \throws std::invalid_argument if \p b is not Boolean (its domain not within `{0, 1}`).
      * \throws std::out_of_range     as `add` does.
      */
-    constexpr void reify(var b, const linear_constraint& c) { add_reified(b, c, reification::equivalence); }
+    constexpr void reify(var                      b,
+                         const linear_constraint& c)
+    {
+      add_reified(b, c, reification::equivalence);
+    }
 
     /*!
      * \brief Posts `b → c`: when the Boolean variable \p b is 1, \p c holds.
      * \throws std::invalid_argument if \p b is not Boolean.
      * \throws std::out_of_range     as `add` does.
      */
-    constexpr void imply(var b, const linear_constraint& c) { add_reified(b, c, reification::implication); }
+    constexpr void imply(var                      b,
+                         const linear_constraint& c)
+    {
+      add_reified(b, c, reification::implication);
+    }
 
     /*!
      * \brief Posts that the variables of \p xs take pairwise distinct values.
@@ -304,7 +347,8 @@ namespace logical::csp {
      * \param level `domain` (Régin's filtering) or `value` (removal of fixed values).
      * \throws std::out_of_range if a variable is not of this model.
      */
-    constexpr void all_different(const std::vector<var>& xs, consistency level = consistency::domain)
+    constexpr void all_different(const std::vector<var>& xs,
+                                 consistency             level = consistency::domain)
     {
       all_different(xs, std::vector<std::int64_t>(xs.size(), 0), level);
     }
@@ -315,8 +359,9 @@ namespace logical::csp {
      * \throws std::out_of_range     if a variable is not of this model, or an offset exceeds `value_limit` in
      *                               magnitude.
      */
-    constexpr void all_different(const std::vector<var>& xs, const std::vector<std::int64_t>& offsets,
-                                 consistency level = consistency::domain)
+    constexpr void all_different(const std::vector<var>&          xs,
+                                 const std::vector<std::int64_t>& offsets,
+                                 consistency                      level = consistency::domain)
     {
       if (offsets.size() != xs.size()) {
         throw std::invalid_argument("logical::csp::model::all_different: one offset per variable is needed");
@@ -338,7 +383,9 @@ namespace logical::csp {
      * \throws std::invalid_argument if \p values is empty.
      * \throws std::out_of_range     if a variable is not of this model.
      */
-    constexpr void element(var index, const std::vector<std::int64_t>& values, var result)
+    constexpr void element(var                              index,
+                           const std::vector<std::int64_t>& values,
+                           var                              result)
     {
       if (values.empty()) {
         throw std::invalid_argument("logical::csp::model::element: the array is empty");
@@ -355,7 +402,8 @@ namespace logical::csp {
      * \throws std::invalid_argument if \p xs is empty or a tuple's length is not that of \p xs.
      * \throws std::out_of_range     if a variable is not of this model.
      */
-    constexpr void table(const std::vector<var>& xs, const std::vector<std::vector<std::int64_t>>& tuples)
+    constexpr void table(const std::vector<var>&                       xs,
+                         const std::vector<std::vector<std::int64_t>>& tuples)
     {
       if (xs.empty()) {
         throw std::invalid_argument("logical::csp::model::table: no variable");
@@ -377,7 +425,8 @@ namespace logical::csp {
      * \throws std::invalid_argument if a variable is not Boolean.
      * \throws std::out_of_range     if a variable is not of this model.
      */
-    constexpr void clause(const std::vector<var>& positive, const std::vector<var>& negative)
+    constexpr void clause(const std::vector<var>& positive,
+                          const std::vector<var>& negative)
     {
       constraint c {make(constraint_kind::clause)};
       for (const var x : positive) {
@@ -396,20 +445,29 @@ namespace logical::csp {
      * \throws std::invalid_argument if \p xs is empty.
      * \throws std::out_of_range     if a variable is not of this model.
      */
-    constexpr void minimum(var y, const std::vector<var>& xs) { post_extremum(constraint_kind::minimum, y, xs); }
+    constexpr void minimum(var                     y,
+                           const std::vector<var>& xs)
+    {
+      post_extremum(constraint_kind::minimum, y, xs);
+    }
 
     /*!
      * \brief Posts `y = max(xs)`.
      * \throws std::invalid_argument if \p xs is empty.
      * \throws std::out_of_range     if a variable is not of this model.
      */
-    constexpr void maximum(var y, const std::vector<var>& xs) { post_extremum(constraint_kind::maximum, y, xs); }
+    constexpr void maximum(var                     y,
+                           const std::vector<var>& xs)
+    {
+      post_extremum(constraint_kind::maximum, y, xs);
+    }
 
     /*!
      * \brief Posts `y = |x|`.
      * \throws std::out_of_range if a variable is not of this model.
      */
-    constexpr void abs(var y, var x)
+    constexpr void abs(var y,
+                       var x)
     {
       constraint c {make(constraint_kind::abs)};
       c.vars = ids({y, x});
@@ -420,7 +478,9 @@ namespace logical::csp {
      * \brief Posts `z = x · y` (bounds consistency).
      * \throws std::out_of_range if a variable is not of this model.
      */
-    constexpr void times(var z, var x, var y)
+    constexpr void times(var z,
+                         var x,
+                         var y)
     {
       constraint c {make(constraint_kind::times)};
       c.vars = ids({z, x, y});
@@ -431,7 +491,9 @@ namespace logical::csp {
      * \brief Posts `n = |{i : xs[i] = value}|`, decomposed into one reified equality per variable and a sum.
      * \throws std::out_of_range if a variable is not of this model, or \p value exceeds `value_limit` in magnitude.
      */
-    constexpr void count(const std::vector<var>& xs, std::int64_t value, var n)
+    constexpr void count(const std::vector<var>& xs,
+                         std::int64_t            value,
+                         var                     n)
     {
       if (value < -value_limit || value > value_limit) {
         throw std::out_of_range("logical::csp::model::count: the value exceeds value_limit");
@@ -450,30 +512,52 @@ namespace logical::csp {
      * \brief Makes the model an optimisation problem: minimise \p objective. Replaces an earlier objective.
      * \throws std::out_of_range as `add` does.
      */
-    constexpr void minimize(const linear_expr& objective) { set_objective(objective, false); }
+    constexpr void minimize(const linear_expr& objective)
+    {
+      set_objective(objective, false);
+    }
 
     /*!
      * \brief Makes the model an optimisation problem: maximise \p objective. Replaces an earlier objective.
      * \throws std::out_of_range as `add` does.
      */
-    constexpr void maximize(const linear_expr& objective) { set_objective(objective, true); }
+    constexpr void maximize(const linear_expr& objective)
+    {
+      set_objective(objective, true);
+    }
 
     //! \brief Whether the model has an objective.
-    [[nodiscard]] constexpr bool has_objective() const noexcept { return has_objective_; }
+    [[nodiscard]] constexpr bool has_objective() const noexcept
+    {
+      return has_objective_;
+    }
 
     //! \brief Whether the objective is maximised (rather than minimised).
-    [[nodiscard]] constexpr bool maximizing() const noexcept { return maximize_; }
+    [[nodiscard]] constexpr bool maximizing() const noexcept
+    {
+      return maximize_;
+    }
 
     //! \brief The objective, its like terms merged and sorted by variable (meaningful when `has_objective()`).
-    [[nodiscard]] constexpr const linear_expr& objective() const noexcept { return objective_; }
+    [[nodiscard]] constexpr const linear_expr& objective() const noexcept
+    {
+      return objective_;
+    }
 
     //! \brief The posted constraints, in order.
-    [[nodiscard]] constexpr const std::vector<constraint>& constraints() const noexcept { return constraints_; }
+    [[nodiscard]] constexpr const std::vector<constraint>& constraints() const noexcept
+    {
+      return constraints_;
+    }
 
     //! \brief The initial domains, for the solver.
-    [[nodiscard]] constexpr const detail::domain_store& domains() const noexcept { return domains_; }
+    [[nodiscard]] constexpr const detail::domain_store& domains() const noexcept
+    {
+      return domains_;
+    }
 
   private:
+
     constexpr void check_var(var x) const
     {
       if (x.id >= domains_.var_count()) {
@@ -505,7 +589,7 @@ namespace logical::csp {
     // linear_limit.
     [[nodiscard]] constexpr linear_expr normalize(const linear_expr& e) const
     {
-      linear_expr out {e.constant};
+      linear_expr       out   {e.constant};
       std::vector<term> terms {e.terms};
       for (const term& t : terms) {
         check_var(t.x);
@@ -514,14 +598,14 @@ namespace logical::csp {
       std::int64_t magnitude {0};
       for (std::size_t i {0}; i < terms.size();) {
         std::int64_t coef {0};
-        std::size_t  j {i};
+        std::size_t  j    {i};
         for (; j < terms.size() && terms[j].x.id == terms[i].x.id; ++j) {
           check_magnitude(terms[j].coef);
           coef += terms[j].coef;
           check_magnitude(coef);
         }
         if (coef != 0) {
-          const std::uint32_t x {terms[i].x.id};
+          const std::uint32_t x     {terms[i].x.id};
           const std::int64_t  reach {std::max(-domains_.min(x), domains_.max(x))};
           magnitude += (coef < 0 ? -coef : coef) > linear_limit / std::max<std::int64_t>(reach, 1)
                        ? linear_limit + 1
@@ -551,7 +635,7 @@ namespace logical::csp {
 
     [[nodiscard]] constexpr constraint make_linear(const linear_constraint& c) const
     {
-      const linear_expr e {normalize(c.expr)};
+      const linear_expr e   {normalize(c.expr)};
       constraint        out {make(constraint_kind::linear)};
       out.rel = c.rel;
       out.rhs = -e.constant;
@@ -562,7 +646,9 @@ namespace logical::csp {
       return out;
     }
 
-    constexpr void add_reified(var b, const linear_constraint& c, reification mode)
+    constexpr void add_reified(var                      b,
+                               const linear_constraint& c,
+                               reification              mode)
     {
       constraint out {make_linear(c)};
       out.kind = constraint_kind::reified_linear;
@@ -571,19 +657,22 @@ namespace logical::csp {
       constraints_.push_back(std::move(out));
     }
 
-    constexpr void post_extremum(constraint_kind kind, var y, const std::vector<var>& xs)
+    constexpr void post_extremum(constraint_kind         kind,
+                                 var                     y,
+                                 const std::vector<var>& xs)
     {
       if (xs.empty()) {
         throw std::invalid_argument("logical::csp::model: minimum or maximum of no variable");
       }
-      constraint c {make(kind)};
+      constraint c                          {make(kind)};
       c.vars = ids({y});
       const std::vector<std::uint32_t> rest {ids(xs)};
       c.vars.insert(c.vars.end(), rest.begin(), rest.end());
       constraints_.push_back(std::move(c));
     }
 
-    constexpr void set_objective(const linear_expr& objective, bool maximize)
+    constexpr void set_objective(const linear_expr& objective,
+                                 bool               maximize)
     {
       objective_     = normalize(objective);
       has_objective_ = true;
@@ -594,9 +683,8 @@ namespace logical::csp {
     std::vector<constraint> constraints_;
     linear_expr             objective_;
     bool                    has_objective_ {false};
-    bool                    maximize_ {false};
+    bool                    maximize_      {false};
   };
-
 } // namespace logical::csp
 
 #endif // LOGICAL_CSP_MODEL_HPP

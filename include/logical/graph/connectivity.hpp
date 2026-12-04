@@ -58,11 +58,11 @@ namespace logical::graph {
       ++clock;
       frames.push_back({detail::index(root), no_vertex, 0});
       while (true) { // ends when the root's frame closes
-        const frame top {frames.back()};
+        const frame top  {frames.back()};
         const auto  next {g.neighbors(top.vertex)};
         if (top.position < next.size()) {
           ++frames.back().position;
-          const std::uint32_t w {next[top.position]};
+          const std::uint32_t w  {next[top.position]};
           const std::uint32_t id {g.arc_edges(top.vertex)[top.position]};
           if (id == top.via) {
             continue;
@@ -73,7 +73,8 @@ namespace logical::graph {
             ++clock;
             frames.push_back({w, id, 0});
             root_children += top.vertex == root ? 1U : 0U;
-          } else {
+          }
+          else {
             low[top.vertex] = std::min(low[top.vertex], discovered[w]);
           }
           continue;
@@ -123,7 +124,6 @@ namespace logical::graph {
   {
     return articulation_points_and_bridges(g).bridges;
   }
-
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_CONNECTIVITY_HPP

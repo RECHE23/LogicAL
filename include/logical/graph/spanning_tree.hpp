@@ -37,11 +37,12 @@ namespace logical::graph {
     class exact_sum
     {
     public:
+
       //! \brief Adds \p term.
       constexpr void add(std::int64_t term) noexcept
       {
         const std::uint64_t before {low_};
-        low_ += static_cast<std::uint64_t>(term);
+        low_  += static_cast<std::uint64_t>(term);
         high_ += (term < 0 ? -1 : 0) + (low_ < before ? 1 : 0);
       }
 
@@ -59,10 +60,10 @@ namespace logical::graph {
       }
 
     private:
-      std::int64_t  high_ {0};
-      std::uint64_t low_ {0};
-    };
 
+      std::int64_t  high_ {0};
+      std::uint64_t low_  {0};
+    };
   } // namespace detail
 
   /*!
@@ -80,8 +81,8 @@ namespace logical::graph {
       order[i] = detail::index(i);
     }
     std::ranges::sort(order, [&edges](std::uint32_t a, std::uint32_t b) {
-      return edges[a].weight != edges[b].weight ? edges[a].weight < edges[b].weight : a < b;
-    });
+                        return edges[a].weight != edges[b].weight ? edges[a].weight < edges[b].weight : a < b;
+                      });
     union_find        sets(g.vertex_count());
     spanning_forest   forest;
     detail::exact_sum total;
@@ -101,7 +102,10 @@ namespace logical::graph {
    * \return The forest, as `kruskal` returns it.
    * \throws std::out_of_range if the total weight does not fit a `std::int64_t` (a partial sum need not).
    */
-  [[nodiscard]] constexpr spanning_forest minimum_spanning_forest(const graph& g) { return kruskal(g); }
+  [[nodiscard]] constexpr spanning_forest minimum_spanning_forest(const graph& g)
+  {
+    return kruskal(g);
+  }
 
   /*!
    * \brief A minimum spanning forest by Prim's algorithm, growing a tree from each component's smallest vertex; a
@@ -120,17 +124,17 @@ namespace logical::graph {
     spanning_forest    forest;
     detail::exact_sum  total;
     const auto         take = [&](std::uint32_t v) {
-      in_tree[v]       = true;
-      const auto next {g.neighbors(v)};
-      const auto weights {g.arc_weights(v)};
-      const auto ids {g.arc_edges(v)};
-      for (std::size_t k {0}; k < next.size(); ++k) {
-        if (!in_tree[next[k]]) {
-          heap.emplace_back(weights[k], ids[k], next[k]);
-          std::ranges::push_heap(heap, later);
-        }
-      }
-    };
+                                in_tree[v]       = true;
+                                const auto next    {g.neighbors(v)};
+                                const auto weights {g.arc_weights(v)};
+                                const auto ids     {g.arc_edges(v)};
+                                for (std::size_t k {0}; k < next.size(); ++k) {
+                                  if (!in_tree[next[k]]) {
+                                    heap.emplace_back(weights[k], ids[k], next[k]);
+                                    std::ranges::push_heap(heap, later);
+                                  }
+                                }
+                              };
     for (std::size_t root {0}; root < n; ++root) {
       if (in_tree[root]) {
         continue;
@@ -151,7 +155,6 @@ namespace logical::graph {
     forest.total_weight = total.value("logical::graph::prim: the total weight exceeds std::int64_t");
     return forest;
   }
-
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_SPANNING_TREE_HPP

@@ -31,7 +31,7 @@ namespace {
     ancestor(X, Y) :- parent(X, Z), ancestor(Z, Y).
   )"};
 
-  constexpr std::string_view lists {R"(
+  constexpr std::string_view lists  {R"(
     append([], L, L).
     append([H|T], L, [H|R]) :- append(T, L, R).
     nrev([], []).
@@ -43,11 +43,13 @@ namespace {
   )"};
 
   // The answers of `goal` against `source`, each printed, joined by " ; ".
-  constexpr std::string answers(std::string_view source, std::string_view goal, const sld_options& options = {})
+  constexpr std::string answers(std::string_view   source,
+                                std::string_view   goal,
+                                const sld_options& options = {})
   {
-    const program p {source};
+    const program    p {source};
     const sld_result r {p.solve(goal, options)};
-    std::string out;
+    std::string      out;
     for (const sld_answer& a : r.answers) {
       if (!out.empty()) {
         out += " ; ";
@@ -57,12 +59,15 @@ namespace {
     return out;
   }
 
-  constexpr sld_status status_of(std::string_view source, std::string_view goal, const sld_options& options = {})
+  constexpr sld_status status_of(std::string_view   source,
+                                 std::string_view   goal,
+                                 const sld_options& options = {})
   {
     return program {source}.solve(goal, options).status;
   }
 
-  constexpr std::size_t count(std::string_view source, std::string_view goal)
+  constexpr std::size_t count(std::string_view source,
+                              std::string_view goal)
   {
     return program {source}.solve(goal).answers.size();
   }
@@ -75,15 +80,15 @@ namespace {
   static_assert(answers(lists, "nrev([1, 2, 3], R)") == "R = [3,2,1]");
 
   // The printed lengths of the prefixes of a list ("[]", "[a]", "[a,b]", "[a,b,c]"), frozen into the program.
-  constexpr auto prefix_widths {logical::freeze<[] {
-    const program            p {"app([], L, L). app([H|T], L, [H|R]) :- app(T, L, R)."};
-    std::vector<std::size_t> out;
-    sld_engine               e {p, "app(X, _, [a, b, c])"};
-    while (const std::optional<sld_answer> a {e.next()}) {
-      out.push_back(a->bindings[0].value.size());
-    }
-    return out;
-  }>()};
+  constexpr auto prefix_widths {logical::freeze <[] {
+                                  const program            p {"app([], L, L). app([H|T], L, [H|R]) :- app(T, L, R)."};
+                                  std::vector<std::size_t> out;
+                                  sld_engine               e {p, "app(X, _, [a, b, c])"};
+                                  while (const std::optional<sld_answer> a {e.next()}) {
+                                    out.push_back(a->bindings[0].value.size());
+                                  }
+                                  return out;
+                                } > ()};
   static_assert(prefix_widths.size() == 4 && prefix_widths[3] == 7);
 } // namespace
 
@@ -187,7 +192,7 @@ TEST(logic_sld_builtins)
   EXPECT_EQ(answers(none, "3 is 1 + 2, \\+ 4 is 1 + 2"), std::string {"true"});
   EXPECT_EQ(answers(none, "X is 9223372036854775807 - 1 + 1"), std::string {"X = 9223372036854775807"});
   EXPECT_EQ(answers(none, "var(X), nonvar(a), atom(a), integer(3), atomic(a), atomic(3), compound(f(x)), "
-                          "callable(a), callable(f(x))"),
+                    "callable(a), callable(f(x))"),
             std::string {"X = _0"});
   for (const std::string_view failing : {"var(a)", "nonvar(_)", "atom(1)", "integer(a)", "atomic(f(x))",
                                          "compound(a)", "callable(3)"}) {
@@ -243,7 +248,7 @@ TEST(logic_sld_errors)
 TEST(logic_sld_budgets_and_statuses)
 {
   const std::string_view loop {"nat(0). nat(N) :- nat(M), N is M + 1. forever :- forever."};
-  const sld_result       r {program {loop}.solve("forever", sld_options {.max_inferences = 1000})};
+  const sld_result       r    {program {loop}.solve("forever", sld_options {.max_inferences = 1000})};
   EXPECT(r.status == sld_status::inference_limit);
   EXPECT_EQ(r.inferences, 1000U);
   const sld_result s {program {loop}.solve("nat(X)", sld_options {.max_inferences = 100000, .max_solutions = 5})};
@@ -284,7 +289,7 @@ TEST(logic_sld_occurs_check_and_term_work)
   EXPECT_EQ(answers(none, "X = f(X)", sld_options {.occurs_check = false}), std::string {"X = f(...)"});
   // Cyclic terms without the occurs check: every walk is capped and ends the query with an error.
   const sld_options open {.max_inferences = 1000, .occurs_check = false, .max_term_work = 1000};
-  const program     p {none};
+  const program     p    {none};
   for (const std::string_view goal : {"X = f(X), Y = f(Y), X = Y", "X = f(X), Y = f(Y), X == Y",
                                       "X = f(X), Y = f(Y), p(X, Y)", "X = X + 1, Y is X",
                                       "X = f(X), Y = f(Y), w(f(X), Y)"}) {
@@ -359,6 +364,6 @@ TEST(logic_sld_arithmetic_edges)
   EXPECT_EQ(answers("r(a, X, X).", "r(Y, Y, Z)"), std::string {"Y = a, Z = a"});
   // \= whose unification exceeds the work cap.
   EXPECT(program {none}.solve("X = f(X), Y = f(Y), X \\= Y", sld_options {.occurs_check = false, .max_term_work = 100})
-           .status
+         .status
          == sld_status::error);
 }

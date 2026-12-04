@@ -32,6 +32,7 @@ namespace {
     const cnf c {formula::parse("(a -> b) & (b -> c) & a & !c").tseitin()};
     return !c.satisfiable() && c.variable_count > 3;
   }
+
   static_assert(tseitin_refutes_chain());
 
   constexpr bool tseitin_counts_models()
@@ -39,21 +40,24 @@ namespace {
     const formula f {formula::parse("(a -> b) <-> (c ^ !a)")};
     return f.tseitin().model_count() == f.model_count() && f.to_cnf().model_count() == f.model_count();
   }
+
   static_assert(tseitin_counts_models());
 
   // The models of a majority function over three variables, frozen as assignment indices.
-  constexpr auto majority_models {logical::freeze<[] {
-    const auto                 table {formula::parse("a & b | a & c | b & c").truth_table()};
-    std::vector<std::uint32_t> out;
-    for (std::size_t k {table.find_first()}; k != logical::dynamic_bitset::npos; k = table.find_next(k)) {
-      out.push_back(static_cast<std::uint32_t>(k));
-    }
-    return out;
-  }>()};
+  constexpr auto majority_models {logical::freeze <[] {
+                                    const auto                 table {formula::parse("a & b | a & c | b & c").truth_table()};
+                                    std::vector<std::uint32_t> out;
+                                    for (std::size_t k {table.find_first()}; k != logical::dynamic_bitset::npos; k = table.find_next(k)) {
+                                      out.push_back(static_cast<std::uint32_t>(k));
+                                    }
+                                    return out;
+                                  } > ()};
   static_assert(majority_models.size() == 4 && majority_models[0] == 3 && majority_models[3] == 7);
 
   // A random formula over `n` variables with about `size` connectives, every kind of node represented.
-  formula random_formula(logical::splitmix64& rng, std::size_t n, std::size_t size)
+  formula random_formula(logical::splitmix64& rng,
+                         std::size_t          n,
+                         std::size_t          size)
   {
     if (size == 0 || rng.below(8) == 0) {
       const std::uint64_t pick {rng.below(n + 2)};
@@ -63,25 +67,26 @@ namespace {
       return formula::variable("v" + std::to_string(pick));
     }
     const std::size_t left {static_cast<std::size_t>(rng.below(size))};
-    const formula     a {random_formula(rng, n, left)};
+    const formula     a    {random_formula(rng, n, left)};
     switch (rng.below(6)) {
-    case 0:
-      return !a;
-    case 1:
-      return a & random_formula(rng, n, size - 1 - left);
-    case 2:
-      return a | random_formula(rng, n, size - 1 - left);
-    case 3:
-      return a ^ random_formula(rng, n, size - 1 - left);
-    case 4:
-      return implies(a, random_formula(rng, n, size - 1 - left));
-    default:
-      return iff(a, random_formula(rng, n, size - 1 - left));
+      case 0:
+        return !a;
+      case 1:
+        return a & random_formula(rng, n, size - 1 - left);
+      case 2:
+        return a | random_formula(rng, n, size - 1 - left);
+      case 3:
+        return a ^ random_formula(rng, n, size - 1 - left);
+      case 4:
+        return implies(a, random_formula(rng, n, size - 1 - left));
+      default:
+        return iff(a, random_formula(rng, n, size - 1 - left));
     }
   }
 
   // The truth table of a CNF over the formula's first n variables, projected (exists over the others).
-  std::vector<bool> projected_models(const cnf& c, std::size_t n)
+  std::vector<bool> projected_models(const cnf&  c,
+                                     std::size_t n)
   {
     std::vector<bool> out(std::size_t {1} << n, false);
     for (std::uint64_t k {0}; k < (std::uint64_t {1} << c.variable_count); ++k) {
@@ -207,7 +212,7 @@ TEST(logic_prop_evaluation_and_tables)
 
 TEST(logic_prop_nodes_and_sharing)
 {
-  const formula f {formula::parse("(a & b) | (a & b)")};
+  const formula f  {formula::parse("(a & b) | (a & b)")};
   EXPECT_EQ(f.size(), 4U); // a, b, a & b, and the disjunction: the conjunction is shared
   const auto nodes {f.nodes()};
   EXPECT(nodes[f.root()].op == prop_op::disjunction);
@@ -287,15 +292,15 @@ TEST(logic_prop_random_transformations_agree)
 {
   logical::splitmix64 rng {20261203};
   for (int round {0}; round < 300; ++round) {
-    const std::size_t n {1 + static_cast<std::size_t>(rng.below(5))};
-    const formula     f {random_formula(rng, n, static_cast<std::size_t>(rng.below(14)))};
-    const std::size_t m {f.variable_count()};
+    const std::size_t n     {1 + static_cast<std::size_t>(rng.below(5))};
+    const formula     f     {random_formula(rng, n, static_cast<std::size_t>(rng.below(14)))};
+    const std::size_t m     {f.variable_count()};
     const auto        table {f.truth_table()};
     EXPECT(equivalent(f, f.nnf()));
     EXPECT(equivalent(f, f.simplify()));
     EXPECT(formula::parse(f.to_string()).to_string() == f.to_string());
     const cnf plain {f.to_cnf()};
-    const cnf ts {f.tseitin()};
+    const cnf ts    {f.tseitin()};
     EXPECT_EQ(plain.model_count(), f.model_count());
     EXPECT_EQ(ts.model_count(), f.model_count());
     const std::vector<bool> projected {projected_models(ts, m)};

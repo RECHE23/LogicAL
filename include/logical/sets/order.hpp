@@ -28,7 +28,8 @@ namespace logical::sets {
   namespace detail {
 
     //! \brief Throws `std::invalid_argument` with `what` unless `order` is a partial order.
-    constexpr void require_partial_order(const relation& order, const char* what)
+    constexpr void require_partial_order(const relation& order,
+                                         const char    * what)
     {
       if (!order.is_homogeneous() || !order.is_partial_order()) {
         throw std::invalid_argument(what);
@@ -36,7 +37,9 @@ namespace logical::sets {
     }
 
     //! \brief Throws `std::invalid_argument` with `what` unless `s` is over the universe of `order`.
-    constexpr void require_over(const relation& order, const finite_set& s, const char* what)
+    constexpr void require_over(const relation&   order,
+                                const finite_set& s,
+                                const char      * what)
     {
       if (s.universe_size() != order.source_size()) {
         throw std::invalid_argument(what);
@@ -44,7 +47,8 @@ namespace logical::sets {
     }
 
     //! \brief The x of `s` with `s ⊆ rows.row(x)`, if any: the least element when `rows` is ≤, the greatest when ≥.
-    [[nodiscard]] constexpr std::optional<element> bottom_of(const relation& rows, const finite_set& s)
+    [[nodiscard]] constexpr std::optional<element> bottom_of(const relation&   rows,
+                                                             const finite_set& s)
     {
       for (const element x : s) {
         if (s.is_subset_of(rows.row(x))) {
@@ -56,7 +60,8 @@ namespace logical::sets {
 
     //! \brief The x of `s` whose row in `rows` meets `s` in `{x}` alone: the maximal elements when `rows` is ≤, the
     //!        minimal ones when it is ≥.
-    [[nodiscard]] constexpr finite_set tops_of(const relation& rows, const finite_set& s)
+    [[nodiscard]] constexpr finite_set tops_of(const relation&   rows,
+                                               const finite_set& s)
     {
       finite_set out {s.universe_size()};
       for (const element x : s) {
@@ -68,7 +73,8 @@ namespace logical::sets {
     }
 
     //! \brief `∩ rows.row(x)` over `x ∈ s`, the whole universe when `s` is empty: the upper bounds when `rows` is ≤.
-    [[nodiscard]] constexpr finite_set common_successors(const relation& rows, const finite_set& s)
+    [[nodiscard]] constexpr finite_set common_successors(const relation&   rows,
+                                                         const finite_set& s)
     {
       finite_set out {finite_set::full(s.universe_size())};
       for (const element x : s) {
@@ -93,12 +99,13 @@ namespace logical::sets {
     struct chain_matching
     {
       static constexpr std::size_t none {dynamic_bitset::npos}; //!< No partner.
-      std::vector<std::size_t>     successor;   //!< The y matched to left x, or `none`.
-      std::vector<std::size_t>     predecessor; //!< The x matched to right y, or `none`.
+      std::vector<std::size_t>     successor;                   //!< The y matched to left x, or `none`.
+      std::vector<std::size_t>     predecessor;                 //!< The x matched to right y, or `none`.
     };
 
     //! \brief The first set position at or after `from`, or `npos`.
-    [[nodiscard]] constexpr std::size_t scan(const dynamic_bitset& bits, std::size_t from) noexcept
+    [[nodiscard]] constexpr std::size_t scan(const dynamic_bitset& bits,
+                                             std::size_t           from) noexcept
     {
       return from == 0 ? bits.find_first() : bits.find_next(from - 1);
     }
@@ -123,9 +130,9 @@ namespace logical::sets {
         visited.reset_all();
         stack.assign(1, frame {.left = x, .cursor = 0, .via = chain_matching::none});
         while (!stack.empty()) {
-          frame&      top {stack.back()};
+          frame&      top        {stack.back()};
           const auto& candidates {strict[top.left].bits()};
-          std::size_t y {scan(candidates, top.cursor)};
+          std::size_t y          {scan(candidates, top.cursor)};
           while (y != dynamic_bitset::npos && visited.test(y)) {
             y = candidates.find_next(y);
           }
@@ -148,7 +155,6 @@ namespace logical::sets {
       }
       return m;
     }
-
   } // namespace detail
 
   /*!
@@ -177,7 +183,8 @@ namespace logical::sets {
    * \brief The minimal elements of `s`: those with no smaller element in `s`.
    * \throws std::invalid_argument If `order` is not a partial order or `s` is not over its universe.
    */
-  [[nodiscard]] constexpr finite_set minimal_elements(const relation& order, const finite_set& s)
+  [[nodiscard]] constexpr finite_set minimal_elements(const relation&   order,
+                                                      const finite_set& s)
   {
     detail::require_partial_order(order, "logical::sets::minimal_elements: not a partial order");
     detail::require_over(order, s, "logical::sets::minimal_elements: set not over the order's universe");
@@ -197,7 +204,8 @@ namespace logical::sets {
    * \brief The maximal elements of `s`: those with no larger element in `s`.
    * \throws std::invalid_argument If `order` is not a partial order or `s` is not over its universe.
    */
-  [[nodiscard]] constexpr finite_set maximal_elements(const relation& order, const finite_set& s)
+  [[nodiscard]] constexpr finite_set maximal_elements(const relation&   order,
+                                                      const finite_set& s)
   {
     detail::require_partial_order(order, "logical::sets::maximal_elements: not a partial order");
     detail::require_over(order, s, "logical::sets::maximal_elements: set not over the order's universe");
@@ -217,7 +225,8 @@ namespace logical::sets {
    * \brief The least element of `s` (below every element of `s`), if it has one.
    * \throws std::invalid_argument If `order` is not a partial order or `s` is not over its universe.
    */
-  [[nodiscard]] constexpr std::optional<element> least_element(const relation& order, const finite_set& s)
+  [[nodiscard]] constexpr std::optional<element> least_element(const relation&   order,
+                                                               const finite_set& s)
   {
     detail::require_partial_order(order, "logical::sets::least_element: not a partial order");
     detail::require_over(order, s, "logical::sets::least_element: set not over the order's universe");
@@ -237,7 +246,8 @@ namespace logical::sets {
    * \brief The greatest element of `s` (above every element of `s`), if it has one.
    * \throws std::invalid_argument If `order` is not a partial order or `s` is not over its universe.
    */
-  [[nodiscard]] constexpr std::optional<element> greatest_element(const relation& order, const finite_set& s)
+  [[nodiscard]] constexpr std::optional<element> greatest_element(const relation&   order,
+                                                                  const finite_set& s)
   {
     detail::require_partial_order(order, "logical::sets::greatest_element: not a partial order");
     detail::require_over(order, s, "logical::sets::greatest_element: set not over the order's universe");
@@ -257,7 +267,8 @@ namespace logical::sets {
    * \brief The upper bounds of `s`: the u with `x ≤ u` for every x in `s` (the whole universe when `s` is empty).
    * \throws std::invalid_argument If `order` is not a partial order or `s` is not over its universe.
    */
-  [[nodiscard]] constexpr finite_set upper_bounds(const relation& order, const finite_set& s)
+  [[nodiscard]] constexpr finite_set upper_bounds(const relation&   order,
+                                                  const finite_set& s)
   {
     detail::require_partial_order(order, "logical::sets::upper_bounds: not a partial order");
     detail::require_over(order, s, "logical::sets::upper_bounds: set not over the order's universe");
@@ -268,7 +279,8 @@ namespace logical::sets {
    * \brief The lower bounds of `s`: the l with `l ≤ x` for every x in `s` (the whole universe when `s` is empty).
    * \throws std::invalid_argument If `order` is not a partial order or `s` is not over its universe.
    */
-  [[nodiscard]] constexpr finite_set lower_bounds(const relation& order, const finite_set& s)
+  [[nodiscard]] constexpr finite_set lower_bounds(const relation&   order,
+                                                  const finite_set& s)
   {
     detail::require_partial_order(order, "logical::sets::lower_bounds: not a partial order");
     detail::require_over(order, s, "logical::sets::lower_bounds: set not over the order's universe");
@@ -279,7 +291,8 @@ namespace logical::sets {
    * \brief The supremum (join, least upper bound) of `s`, if it has one; that of the empty set is the least element.
    * \throws std::invalid_argument If `order` is not a partial order or `s` is not over its universe.
    */
-  [[nodiscard]] constexpr std::optional<element> supremum(const relation& order, const finite_set& s)
+  [[nodiscard]] constexpr std::optional<element> supremum(const relation&   order,
+                                                          const finite_set& s)
   {
     return detail::bottom_of(order, upper_bounds(order, s));
   }
@@ -289,7 +302,8 @@ namespace logical::sets {
    *        element.
    * \throws std::invalid_argument If `order` is not a partial order or `s` is not over its universe.
    */
-  [[nodiscard]] constexpr std::optional<element> infimum(const relation& order, const finite_set& s)
+  [[nodiscard]] constexpr std::optional<element> infimum(const relation&   order,
+                                                         const finite_set& s)
   {
     return detail::bottom_of(inverse(order), lower_bounds(order, s));
   }
@@ -303,7 +317,7 @@ namespace logical::sets {
   {
     detail::require_partial_order(order, "logical::sets::is_lattice: not a partial order");
     const relation    above {inverse(order)};
-    const std::size_t n {order.source_size()};
+    const std::size_t n     {order.source_size()};
     for (std::size_t a {0}; a < n; ++a) {
       for (std::size_t b {a + 1}; b < n; ++b) {
         const finite_set pair_set {n, {static_cast<element>(a), static_cast<element>(b)}};
@@ -320,26 +334,28 @@ namespace logical::sets {
    * \brief Whether every two elements of `s` are comparable.
    * \throws std::invalid_argument If `order` is not a partial order or `s` is not over its universe.
    */
-  [[nodiscard]] constexpr bool is_chain(const relation& order, const finite_set& s)
+  [[nodiscard]] constexpr bool is_chain(const relation&   order,
+                                        const finite_set& s)
   {
     detail::require_partial_order(order, "logical::sets::is_chain: not a partial order");
     detail::require_over(order, s, "logical::sets::is_chain: set not over the order's universe");
     return std::ranges::all_of(s, [&](element x) {
-      return std::ranges::all_of(s, [&](element y) { return order.contains(x, y) || order.contains(y, x); });
-    });
+                                 return std::ranges::all_of(s, [&](element y) { return order.contains(x, y) || order.contains(y, x); });
+                               });
   }
 
   /*!
    * \brief Whether no two distinct elements of `s` are comparable.
    * \throws std::invalid_argument If `order` is not a partial order or `s` is not over its universe.
    */
-  [[nodiscard]] constexpr bool is_antichain(const relation& order, const finite_set& s)
+  [[nodiscard]] constexpr bool is_antichain(const relation&   order,
+                                            const finite_set& s)
   {
     detail::require_partial_order(order, "logical::sets::is_antichain: not a partial order");
     detail::require_over(order, s, "logical::sets::is_antichain: set not over the order's universe");
     return std::ranges::all_of(s, [&](element x) {
-      return std::ranges::all_of(s, [&](element y) { return x == y || !order.contains(x, y); });
-    });
+                                 return std::ranges::all_of(s, [&](element y) { return x == y || !order.contains(x, y); });
+                               });
   }
 
   /*!
@@ -393,8 +409,8 @@ namespace logical::sets {
   [[nodiscard]] constexpr std::vector<element> longest_chain(const relation& order)
   {
     detail::require_partial_order(order, "logical::sets::longest_chain: not a partial order");
-    constexpr std::size_t    none {dynamic_bitset::npos};
-    const std::size_t        n {order.source_size()};
+    constexpr std::size_t    none  {dynamic_bitset::npos};
+    const std::size_t        n     {order.source_size()};
     const relation           below {inverse(order)};
     std::vector<std::size_t> length(n, 0);
     std::vector<std::size_t> previous(n, none);
@@ -450,11 +466,11 @@ namespace logical::sets {
   {
     detail::require_partial_order(order, "logical::sets::maximum_antichain: not a partial order");
     const std::vector<finite_set> strict {detail::strict_rows(order)};
-    const detail::chain_matching  m {detail::match_chains(strict)};
-    const std::size_t             n {strict.size()};
+    const detail::chain_matching  m      {detail::match_chains(strict)};
+    const std::size_t             n      {strict.size()};
     // König: the left vertices reachable from an unmatched left vertex by alternating paths (Z_L) and the right
     // vertices they reach (Z_R); the minimum vertex cover is (L \ Z_L) ∪ Z_R, the antichain what it leaves out.
-    finite_set               left_reached {n};
+    finite_set               left_reached  {n};
     finite_set               right_reached {n};
     std::vector<std::size_t> queue;
     for (std::size_t x {0}; x < n; ++x) {
@@ -476,7 +492,6 @@ namespace logical::sets {
     }
     return left_reached - right_reached;
   }
-
 } // namespace logical::sets
 
 #endif // LOGICAL_SETS_ORDER_HPP

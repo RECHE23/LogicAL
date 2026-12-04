@@ -26,7 +26,7 @@ namespace logical::graph {
   {
     std::vector<std::uint32_t> clique;         //!< The largest clique found, its vertices increasing.
     bool                       optimal {true}; //!< Whether it is proved maximum (false when the budget ran out).
-    std::uint64_t              nodes {0};      //!< The number of search nodes spent.
+    std::uint64_t              nodes   {0};    //!< The number of search nodes spent.
   };
 
   namespace detail {
@@ -51,7 +51,7 @@ namespace logical::graph {
     //! \brief A degeneracy order: repeatedly the vertex of least remaining degree (bucket queue, `O(V + E)`).
     constexpr std::vector<std::uint32_t> degeneracy_order(const std::vector<std::vector<std::uint32_t>>& adjacency)
     {
-      const std::size_t        n {adjacency.size()};
+      const std::size_t        n   {adjacency.size()};
       std::vector<std::size_t> degree(n, 0);
       std::size_t              top {0};
       for (std::size_t v {0}; v < n; ++v) {
@@ -81,9 +81,9 @@ namespace logical::graph {
         const std::uint32_t v {sorted[i]};
         for (const std::uint32_t w : adjacency[v]) {
           if (degree[w] > degree[v]) {
-            const std::size_t   d {degree[w]};
+            const std::size_t   d     {degree[w]};
             const std::size_t   front {start[d]};
-            const std::uint32_t u {sorted[front]};
+            const std::uint32_t u     {sorted[front]};
             std::swap(sorted[front], sorted[position[w]]);
             position[u] = position[w];
             position[w] = front;
@@ -102,7 +102,6 @@ namespace logical::graph {
       dynamic_bitset branches;
       std::size_t    cursor {dynamic_bitset::npos};
     };
-
   } // namespace detail
 
   /*!
@@ -116,10 +115,10 @@ namespace logical::graph {
   [[nodiscard]] constexpr clique_result maximum_clique(const graph&  g,
                                                        std::uint64_t node_limit = std::numeric_limits<std::uint64_t>::max())
   {
-    const std::size_t                              n {g.vertex_count()};
-    const std::vector<std::vector<std::uint32_t>> adjacency {detail::simple_adjacency(g)};
-    const std::vector<std::uint32_t>              order {detail::degeneracy_order(adjacency)};
-    std::vector<std::size_t>                      rank(n, 0);
+    const std::size_t                              n         {g.vertex_count()};
+    const std::vector<std::vector<std::uint32_t>>  adjacency {detail::simple_adjacency(g)};
+    const std::vector<std::uint32_t>               order     {detail::degeneracy_order(adjacency)};
+    std::vector<std::size_t>                       rank(n, 0);
     for (std::size_t i {0}; i < n; ++i) {
       rank[order[i]] = i;
     }
@@ -161,28 +160,28 @@ namespace logical::graph {
       // Opens a node over `candidates`: records `chosen` if it is the best so far, then prepares to branch on the
       // candidates outside the neighbourhood of the pivot that sees most of them, unless the bound prunes it.
       const auto open = [&](dynamic_bitset candidates) {
-        ++result.nodes;
-        if (chosen.size() > result.clique.size()) {
-          result.clique = chosen;
-        }
-        const std::size_t size {candidates.count()};
-        if (size == 0 || chosen.size() + size <= result.clique.size()) {
-          return false;
-        }
-        std::size_t pivot {candidates.find_first()};
-        std::size_t best {0};
-        for (std::size_t u {pivot}; u != dynamic_bitset::npos; u = candidates.find_next(u)) {
-          const std::size_t seen {(candidates & around[u]).count()};
-          if (seen > best) {
-            best  = seen;
-            pivot = u;
-          }
-        }
-        dynamic_bitset branches {candidates};
-        branches.subtract(around[pivot]);
-        frames.push_back({std::move(candidates), std::move(branches), dynamic_bitset::npos});
-        return true;
-      };
+                          ++result.nodes;
+                          if (chosen.size() > result.clique.size()) {
+                            result.clique = chosen;
+                          }
+                          const std::size_t size {candidates.count()};
+                          if (size == 0 || chosen.size() + size <= result.clique.size()) {
+                            return false;
+                          }
+                          std::size_t pivot {candidates.find_first()};
+                          std::size_t best  {0};
+                          for (std::size_t u {pivot}; u != dynamic_bitset::npos; u = candidates.find_next(u)) {
+                            const std::size_t seen {(candidates & around[u]).count()};
+                            if (seen > best) {
+                              best  = seen;
+                              pivot = u;
+                            }
+                          }
+                          dynamic_bitset branches {candidates};
+                          branches.subtract(around[pivot]);
+                          frames.push_back({std::move(candidates), std::move(branches), dynamic_bitset::npos});
+                          return true;
+                        };
       if (result.nodes >= node_limit) {
         result.optimal = false;
         break;
@@ -190,7 +189,7 @@ namespace logical::graph {
       open(dynamic_bitset(k, true));
       while (!frames.empty()) {
         detail::clique_frame& top {frames.back()};
-        const std::size_t     u {top.cursor == dynamic_bitset::npos ? top.branches.find_first()
+        const std::size_t     u   {top.cursor == dynamic_bitset::npos ? top.branches.find_first()
                                                                     : top.branches.find_next(top.cursor)};
         if (u == dynamic_bitset::npos || chosen.size() + top.candidates.count() <= result.clique.size()) {
           frames.pop_back();
@@ -213,7 +212,6 @@ namespace logical::graph {
     std::ranges::sort(result.clique);
     return result;
   }
-
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_CLIQUE_HPP

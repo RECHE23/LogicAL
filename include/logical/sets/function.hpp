@@ -28,6 +28,7 @@ namespace logical::sets {
   class function
   {
   public:
+
     //! \brief The empty function from the empty universe to the empty universe.
     constexpr function() = default;
 
@@ -38,7 +39,8 @@ namespace logical::sets {
      * \throws std::length_error If `codomain` or `images.size()` exceeds `max_universe`.
      * \throws std::out_of_range If an image is not below `codomain`.
      */
-    constexpr function(std::size_t codomain, std::vector<element> images)
+    constexpr function(std::size_t          codomain,
+                       std::vector<element> images)
       : images_ {std::move(images)}, codomain_ {codomain}
     {
       check_size(codomain_);
@@ -91,13 +93,22 @@ namespace logical::sets {
     }
 
     //! \brief The size of the domain.
-    [[nodiscard]] constexpr std::size_t domain_size() const noexcept { return images_.size(); }
+    [[nodiscard]] constexpr std::size_t domain_size() const noexcept
+    {
+      return images_.size();
+    }
 
     //! \brief The size of the codomain.
-    [[nodiscard]] constexpr std::size_t codomain_size() const noexcept { return codomain_; }
+    [[nodiscard]] constexpr std::size_t codomain_size() const noexcept
+    {
+      return codomain_;
+    }
 
     //! \brief The images, `images()[x] = f(x)`.
-    [[nodiscard]] constexpr const std::vector<element>& images() const noexcept { return images_; }
+    [[nodiscard]] constexpr const std::vector<element>& images() const noexcept
+    {
+      return images_;
+    }
 
     /*!
      * \brief f(x).
@@ -164,18 +175,26 @@ namespace logical::sets {
     }
 
     //! \brief Whether the function is injective and surjective.
-    [[nodiscard]] constexpr bool is_bijective() const { return is_injective() && is_surjective(); }
+    [[nodiscard]] constexpr bool is_bijective() const
+    {
+      return is_injective() && is_surjective();
+    }
 
     //! \brief Whether the function is a bijection of a universe onto itself.
-    [[nodiscard]] constexpr bool is_permutation() const { return images_.size() == codomain_ && is_injective(); }
+    [[nodiscard]] constexpr bool is_permutation() const
+    {
+      return images_.size() == codomain_ && is_injective();
+    }
 
     //! \brief Whether the domains, the codomains and the images are equal.
-    [[nodiscard]] friend constexpr bool operator==(const function& f, const function& g) noexcept
+    [[nodiscard]] friend constexpr bool operator==(const function& f,
+                                                   const function& g) noexcept
     {
       return f.codomain_ == g.codomain_ && f.images_ == g.images_;
     }
 
   private:
+
     static constexpr void check_size(std::size_t n)
     {
       if (n > max_universe) {
@@ -191,7 +210,8 @@ namespace logical::sets {
    * \brief The composition "f then g": `x ↦ g(f(x))`, written g ∘ f.
    * \throws std::invalid_argument If f's codomain is not g's domain.
    */
-  [[nodiscard]] constexpr function compose(const function& f, const function& g)
+  [[nodiscard]] constexpr function compose(const function& f,
+                                           const function& g)
   {
     if (f.codomain_size() != g.domain_size()) {
       throw std::invalid_argument("logical::sets::compose: the first function's codomain is not the second's domain");
@@ -262,7 +282,6 @@ namespace logical::sets {
     }
     return out;
   }
-
 } // namespace logical::sets
 
 #endif // LOGICAL_SETS_FUNCTION_HPP

@@ -32,7 +32,10 @@ namespace {
     return m;
   }
 
-  constexpr std::vector<std::int64_t> queens_solution(int n) { return csp::solve(queens(n)).values; }
+  constexpr std::vector<std::int64_t> queens_solution(int n)
+  {
+    return csp::solve(queens(n)).values;
+  }
 
   template <typename Range>
   constexpr bool non_attacking(const Range& v)
@@ -50,7 +53,10 @@ namespace {
 
   static_assert(non_attacking(queens_solution(8)));
 
-  constexpr std::size_t queens_count(int n) { return csp::solve_all(queens(n)).solutions.size(); }
+  constexpr std::size_t queens_count(int n)
+  {
+    return csp::solve_all(queens(n)).solutions.size();
+  }
 
   static_assert(queens_count(6) == 4);
 
@@ -62,14 +68,14 @@ namespace {
     for (int i {0}; i < 8; ++i) {
       l.push_back(m.int_var(0, 9));
     }
-    const var s {l[0]};
-    const var e {l[1]};
-    const var n {l[2]};
-    const var d {l[3]};
+    const var s  {l[0]};
+    const var e  {l[1]};
+    const var n  {l[2]};
+    const var d  {l[3]};
     const var mm {l[4]};
-    const var o {l[5]};
-    const var r {l[6]};
-    const var y {l[7]};
+    const var o  {l[5]};
+    const var r  {l[6]};
+    const var y  {l[7]};
     m.all_different(l);
     m.add(s >= 1);
     m.add(mm >= 1);
@@ -83,11 +89,11 @@ namespace {
   // A 0/1 knapsack of six items proven optimal: capacity 15.
   constexpr std::int64_t knapsack_optimum()
   {
-    csp::model                      m;
+    csp::model                        m;
     const std::array<std::int64_t, 6> weight {4, 3, 5, 7, 2, 6};
-    const std::array<std::int64_t, 6> value {7, 4, 8, 11, 3, 9};
-    csp::linear_expr                w;
-    csp::linear_expr                v;
+    const std::array<std::int64_t, 6> value  {7, 4, 8, 11, 3, 9};
+    csp::linear_expr                  w;
+    csp::linear_expr                  v;
     for (std::size_t i {0}; i < weight.size(); ++i) {
       const var t {m.bool_var()};
       w = w + weight[i] * csp::linear_expr {t};
@@ -137,7 +143,6 @@ namespace {
   constexpr auto frozen_queens {logical::freeze<[] { return queens_solution(6); }>()};
 
   static_assert(frozen_queens.size() == 6);
-
 } // namespace
 
 TEST(csp_compile_time_frozen_queens)

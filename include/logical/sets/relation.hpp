@@ -36,6 +36,7 @@ namespace logical::sets {
   class relation
   {
   public:
+
     //! \brief The empty relation on the empty universe.
     constexpr relation() = default;
 
@@ -43,13 +44,16 @@ namespace logical::sets {
      * \brief The empty relation on `{0, …, n-1}`.
      * \throws std::length_error If `n` exceeds `max_universe`.
      */
-    constexpr explicit relation(std::size_t n) : relation(n, n) {}
+    constexpr explicit relation(std::size_t n) : relation(n,
+                                                          n)
+    {}
 
     /*!
      * \brief The empty relation between `{0, …, source-1}` and `{0, …, target-1}`.
      * \throws std::length_error If `source` or `target` exceeds `max_universe`.
      */
-    constexpr relation(std::size_t source, std::size_t target) : target_ {target}
+    constexpr relation(std::size_t source,
+                       std::size_t target) : target_ {target}
     {
       if (source > max_universe) {
         throw std::length_error("logical::sets::relation: universe too large");
@@ -62,7 +66,8 @@ namespace logical::sets {
      * \throws std::length_error If `source` or `target` exceeds `max_universe`.
      * \throws std::out_of_range If a pair lies outside A × B.
      */
-    [[nodiscard]] static constexpr relation from_pairs(std::size_t source, std::size_t target,
+    [[nodiscard]] static constexpr relation from_pairs(std::size_t              source,
+                                                       std::size_t              target,
                                                        const std::vector<pair>& pairs)
     {
       relation r {source, target};
@@ -77,7 +82,8 @@ namespace logical::sets {
      * \throws std::length_error If `n` exceeds `max_universe`.
      * \throws std::out_of_range If a pair lies outside the universe.
      */
-    [[nodiscard]] static constexpr relation from_pairs(std::size_t n, const std::vector<pair>& pairs)
+    [[nodiscard]] static constexpr relation from_pairs(std::size_t              n,
+                                                       const std::vector<pair>& pairs)
     {
       return from_pairs(n, n, pairs);
     }
@@ -99,7 +105,8 @@ namespace logical::sets {
      * \brief The universal relation A × B.
      * \throws std::length_error If `source` or `target` exceeds `max_universe`.
      */
-    [[nodiscard]] static constexpr relation universal(std::size_t source, std::size_t target)
+    [[nodiscard]] static constexpr relation universal(std::size_t source,
+                                                      std::size_t target)
     {
       relation r {source, target};
       for (finite_set& row : r.rows_) {
@@ -109,16 +116,26 @@ namespace logical::sets {
     }
 
     //! \brief The size of A.
-    [[nodiscard]] constexpr std::size_t source_size() const noexcept { return rows_.size(); }
+    [[nodiscard]] constexpr std::size_t source_size() const noexcept
+    {
+      return rows_.size();
+    }
 
     //! \brief The size of B.
-    [[nodiscard]] constexpr std::size_t target_size() const noexcept { return target_; }
+    [[nodiscard]] constexpr std::size_t target_size() const noexcept
+    {
+      return target_;
+    }
 
     //! \brief Whether A = B.
-    [[nodiscard]] constexpr bool is_homogeneous() const noexcept { return rows_.size() == target_; }
+    [[nodiscard]] constexpr bool is_homogeneous() const noexcept
+    {
+      return rows_.size() == target_;
+    }
 
     //! \brief Whether `a R b`; a pair outside A × B is not in R.
-    [[nodiscard]] constexpr bool contains(element a, element b) const noexcept
+    [[nodiscard]] constexpr bool contains(element a,
+                                          element b) const noexcept
     {
       return a < rows_.size() && rows_[a].contains(b);
     }
@@ -128,14 +145,22 @@ namespace logical::sets {
      * \return Whether it was absent before.
      * \throws std::out_of_range If the pair lies outside A × B.
      */
-    constexpr bool add(element a, element b) { return checked_row(a).insert(b); }
+    constexpr bool add(element a,
+                       element b)
+    {
+      return checked_row(a).insert(b);
+    }
 
     /*!
      * \brief Removes the pair `(a, b)`.
      * \return Whether it was present before.
      * \throws std::out_of_range If the pair lies outside A × B.
      */
-    constexpr bool remove(element a, element b) { return checked_row(a).erase(b); }
+    constexpr bool remove(element a,
+                          element b)
+    {
+      return checked_row(a).erase(b);
+    }
 
     //! \brief The number of pairs.
     [[nodiscard]] constexpr std::size_t size() const noexcept
@@ -148,7 +173,10 @@ namespace logical::sets {
     }
 
     //! \brief Whether R holds no pair.
-    [[nodiscard]] constexpr bool empty() const noexcept { return size() == 0; }
+    [[nodiscard]] constexpr bool empty() const noexcept
+    {
+      return size() == 0;
+    }
 
     /*!
      * \brief The successors of `a`: `{b : a R b}`, a set over B.
@@ -371,7 +399,10 @@ namespace logical::sets {
      * \brief Whether R is a preorder: reflexive and transitive.
      * \throws std::invalid_argument If R is heterogeneous.
      */
-    [[nodiscard]] constexpr bool is_preorder() const { return is_reflexive() && is_transitive(); }
+    [[nodiscard]] constexpr bool is_preorder() const
+    {
+      return is_reflexive() && is_transitive();
+    }
 
     /*!
      * \brief Whether R is a partial order: reflexive, antisymmetric and transitive.
@@ -386,7 +417,10 @@ namespace logical::sets {
      * \brief Whether R is a total order: a connex partial order.
      * \throws std::invalid_argument If R is heterogeneous.
      */
-    [[nodiscard]] constexpr bool is_total_order() const { return is_partial_order() && is_connex(); }
+    [[nodiscard]] constexpr bool is_total_order() const
+    {
+      return is_partial_order() && is_connex();
+    }
 
     // -------------------------------------------------------------------------------------------------------------
     // Properties of a relation between two sets
@@ -405,7 +439,10 @@ namespace logical::sets {
     }
 
     //! \brief Whether R is a (total) function from A to B: functional and left-total.
-    [[nodiscard]] constexpr bool is_function() const noexcept { return is_functional() && is_left_total(); }
+    [[nodiscard]] constexpr bool is_function() const noexcept
+    {
+      return is_functional() && is_left_total();
+    }
 
     //! \brief Whether R is injective (left-unique): each b is related from at most one a.
     [[nodiscard]] constexpr bool is_injective() const
@@ -421,10 +458,16 @@ namespace logical::sets {
     }
 
     //! \brief Whether R is surjective (right-total): each b is related from at least one a.
-    [[nodiscard]] constexpr bool is_surjective() const { return range().size() == target_; }
+    [[nodiscard]] constexpr bool is_surjective() const
+    {
+      return range().size() == target_;
+    }
 
     //! \brief Whether R is a bijection from A onto B: functional, left-total, injective and surjective.
-    [[nodiscard]] constexpr bool is_bijective() const { return is_function() && is_injective() && is_surjective(); }
+    [[nodiscard]] constexpr bool is_bijective() const
+    {
+      return is_function() && is_injective() && is_surjective();
+    }
 
     // -------------------------------------------------------------------------------------------------------------
     // Algebra
@@ -457,25 +500,36 @@ namespace logical::sets {
     }
 
     //! \brief The union. \throws std::invalid_argument If the shapes differ.
-    [[nodiscard]] friend constexpr relation operator|(relation r, const relation& s) { return r |= s; }
+    [[nodiscard]] friend constexpr relation operator|(relation        r,
+                                                      const relation& s)
+    {
+      return r |= s;
+    }
 
     //! \brief The intersection. \throws std::invalid_argument If the shapes differ.
-    [[nodiscard]] friend constexpr relation operator&(relation r, const relation& s) { return r &= s; }
+    [[nodiscard]] friend constexpr relation operator&(relation        r,
+                                                      const relation& s)
+    {
+      return r &= s;
+    }
 
     //! \brief Whether the shapes and the pairs are equal.
-    [[nodiscard]] friend constexpr bool operator==(const relation& r, const relation& s) noexcept
+    [[nodiscard]] friend constexpr bool operator==(const relation& r,
+                                                   const relation& s) noexcept
     {
       return r.target_ == s.target_ && r.rows_ == s.rows_;
     }
 
     // The constructions below are free functions of the namespace, declared friends for access to the rows.
     friend constexpr relation inverse(const relation& r);
-    friend constexpr relation compose(const relation& r, const relation& s);
+    friend constexpr relation compose(const relation& r,
+                                      const relation& s);
     friend constexpr relation reflexive_closure(relation r);
     friend constexpr relation symmetric_closure(relation r);
     friend constexpr relation transitive_closure(relation r);
 
   private:
+
     [[nodiscard]] constexpr finite_set& checked_row(element a)
     {
       check_source(a);
@@ -537,7 +591,8 @@ namespace logical::sets {
    * \brief The composition "r then s": `{(a, c) : ∃b, a r b ∧ b s c}` ⊆ A × C, written r ; s (or s ∘ r).
    * \throws std::invalid_argument If r's target is not s's source.
    */
-  [[nodiscard]] constexpr relation compose(const relation& r, const relation& s)
+  [[nodiscard]] constexpr relation compose(const relation& r,
+                                           const relation& s)
   {
     if (r.target_ != s.rows_.size()) {
       throw std::invalid_argument("logical::sets::compose: the first relation's target is not the second's source");
@@ -654,9 +709,10 @@ namespace logical::sets {
    * \param blocks Nonempty, pairwise disjoint sets over the universe that cover it, in any order.
    * \throws std::invalid_argument If `blocks` is not a partition of the universe.
    */
-  [[nodiscard]] constexpr relation equivalence_from_partition(std::size_t n, const std::vector<finite_set>& blocks)
+  [[nodiscard]] constexpr relation equivalence_from_partition(std::size_t                    n,
+                                                              const std::vector<finite_set>& blocks)
   {
-    relation   r {n};
+    relation   r       {n};
     finite_set covered {n};
     for (const finite_set& block : blocks) {
       if (block.universe_size() != n || block.empty() || !block.is_disjoint_from(covered)) {
@@ -692,7 +748,6 @@ namespace logical::sets {
     }
     return r;
   }
-
 } // namespace logical::sets
 
 #endif // LOGICAL_SETS_RELATION_HPP

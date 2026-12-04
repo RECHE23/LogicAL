@@ -54,12 +54,12 @@ namespace logical::csp::detail {
   };
 
   //! \brief The events a watch waits for, as a mask over a change: any removal, a bound move, fixing.
-  inline constexpr std::uint8_t on_domain {1};
-  inline constexpr std::uint8_t on_bounds {2};
-  inline constexpr std::uint8_t on_fix {4};
+  inline constexpr std::uint8_t on_domain    {1};
+  inline constexpr std::uint8_t on_bounds    {2};
+  inline constexpr std::uint8_t on_fix       {4};
   //! \brief The watches a bound move wakes, and those fixing wakes: each event includes the weaker ones.
   inline constexpr std::uint8_t bound_events {3};
-  inline constexpr std::uint8_t fix_events {7};
+  inline constexpr std::uint8_t fix_events   {7};
 
   //! \brief No propagator.
   inline constexpr std::uint32_t no_prop {~std::uint32_t {0}};
@@ -67,32 +67,32 @@ namespace logical::csp::detail {
   //! \brief One propagator: its kind and the ranges of its variables and integers in the engine's pools.
   struct propagator
   {
-    prop_kind     kind {prop_kind::linear};          //!< What it filters.
-    relation      rel {relation::less_equal};        //!< The comparison (linear kinds).
-    reification   mode {reification::equivalence};   //!< The tie to `b` (reified linear).
-    std::uint8_t  band {0};                          //!< Its priority band, 0 (cheapest, first) to 3.
-    bool          idempotent {false}; //!< Whether one run reaches its own fixed point (no self-wake).
-    std::uint32_t b {0};              //!< The Boolean of a reified linear constraint.
-    std::uint32_t table {0};          //!< The index of its compact-table data.
-    std::size_t   state {0};          //!< Its first word of backtrackable state (all_different by value).
-    std::int64_t  rhs {0};            //!< The right-hand side (linear kinds; the objective's bound).
-    std::size_t   vars_begin {0};     //!< Its first variable in the engine's pool.
-    std::size_t   vars_end {0};       //!< One past its last variable.
-    std::size_t   data_begin {0};     //!< Its first integer (coefficient, offset, value, polarity) in the pool.
-    std::size_t   data_end {0};       //!< One past its last integer.
+    prop_kind     kind       {prop_kind::linear};        //!< What it filters.
+    relation      rel        {relation::less_equal};     //!< The comparison (linear kinds).
+    reification   mode       {reification::equivalence}; //!< The tie to `b` (reified linear).
+    std::uint8_t  band       {0};                        //!< Its priority band, 0 (cheapest, first) to 3.
+    bool          idempotent {false};                    //!< Whether one run reaches its own fixed point (no self-wake).
+    std::uint32_t b          {0};                        //!< The Boolean of a reified linear constraint.
+    std::uint32_t table      {0};                        //!< The index of its compact-table data.
+    std::size_t   state      {0};                        //!< Its first word of backtrackable state (all_different by value).
+    std::int64_t  rhs        {0};                        //!< The right-hand side (linear kinds; the objective's bound).
+    std::size_t   vars_begin {0};                        //!< Its first variable in the engine's pool.
+    std::size_t   vars_end   {0};                        //!< One past its last variable.
+    std::size_t   data_begin {0};                        //!< Its first integer (coefficient, offset, value, polarity) in the pool.
+    std::size_t   data_end   {0};                        //!< One past its last integer.
   };
 
   //! \brief A propagator waiting on a variable for some events.
   struct watch
   {
-    std::uint32_t prop {0};   //!< The propagator.
+    std::uint32_t prop   {0}; //!< The propagator.
     std::uint8_t  events {0}; //!< `on_domain`, `on_bounds` or `on_fix`.
   };
 
   //! \brief The static data of a compact-table propagator: one bitset of tuples per (variable, value).
   struct table_data
   {
-    std::size_t                words {0};       //!< Words per bitset of tuples.
+    std::size_t                words      {0};  //!< Words per bitset of tuples.
     std::size_t                live_begin {0};  //!< The live tuples' first word in the backtrackable state.
     std::vector<std::int64_t>  low;             //!< Per column, the lowest value with a bitset.
     std::vector<std::size_t>   base;            //!< Per column, the first word of its lowest value's bitset.
@@ -113,6 +113,7 @@ namespace logical::csp::detail {
   class engine
   {
   public:
+
     //! \brief Compiles \p m: its domains, and one propagator per constraint, every propagator queued.
     constexpr explicit engine(const model& m) : store_ {m.domains()}, watches_(m.var_count())
     {
@@ -133,22 +134,40 @@ namespace logical::csp::detail {
     }
 
     //! \brief The domains.
-    [[nodiscard]] constexpr const domain_store& domains() const noexcept { return store_; }
+    [[nodiscard]] constexpr const domain_store& domains() const noexcept
+    {
+      return store_;
+    }
 
     //! \brief The number of propagators.
-    [[nodiscard]] constexpr std::size_t prop_count() const noexcept { return props_.size(); }
+    [[nodiscard]] constexpr std::size_t prop_count() const noexcept
+    {
+      return props_.size();
+    }
 
     //! \brief The number of propagator runs so far.
-    [[nodiscard]] constexpr std::uint64_t propagations() const noexcept { return propagations_; }
+    [[nodiscard]] constexpr std::uint64_t propagations() const noexcept
+    {
+      return propagations_;
+    }
 
     //! \brief The propagator whose run failed last, or `no_prop` before any failure.
-    [[nodiscard]] constexpr std::uint32_t failed_prop() const noexcept { return failed_; }
+    [[nodiscard]] constexpr std::uint32_t failed_prop() const noexcept
+    {
+      return failed_;
+    }
 
     //! \brief The propagators watching `x`, with their events.
-    [[nodiscard]] constexpr const std::vector<watch>& watches(std::uint32_t x) const noexcept { return watches_[x]; }
+    [[nodiscard]] constexpr const std::vector<watch>& watches(std::uint32_t x) const noexcept
+    {
+      return watches_[x];
+    }
 
     //! \brief The objective's propagator (`Σ c·x <= bound`), or `no_prop`.
-    [[nodiscard]] constexpr std::uint32_t objective() const noexcept { return objective_; }
+    [[nodiscard]] constexpr std::uint32_t objective() const noexcept
+    {
+      return objective_;
+    }
 
     //! \brief Tightens the objective to `Σ c·x <= bound` for the rest of the search (never undone) and queues it.
     constexpr void bound_objective(std::int64_t bound)
@@ -202,29 +221,55 @@ namespace logical::csp::detail {
     }
 
     //! \brief Removes `v` from `x`'s domain, waking its watchers; false if the domain would empty.
-    constexpr bool remove(std::uint32_t x, std::int64_t v) { return note(x, store_.remove(x, v)); }
+    constexpr bool remove(std::uint32_t x,
+                          std::int64_t  v)
+    {
+      return note(x, store_.remove(x, v));
+    }
 
     //! \brief Removes from `x`'s domain every value below `lo`; false if the domain would empty.
-    constexpr bool restrict_min(std::uint32_t x, std::int64_t lo) { return note(x, store_.restrict_min(x, lo)); }
+    constexpr bool restrict_min(std::uint32_t x,
+                                std::int64_t  lo)
+    {
+      return note(x, store_.restrict_min(x, lo));
+    }
 
     //! \brief Removes from `x`'s domain every value above `hi`; false if the domain would empty.
-    constexpr bool restrict_max(std::uint32_t x, std::int64_t hi) { return note(x, store_.restrict_max(x, hi)); }
+    constexpr bool restrict_max(std::uint32_t x,
+                                std::int64_t  hi)
+    {
+      return note(x, store_.restrict_max(x, hi));
+    }
 
     //! \brief Reduces `x`'s domain to `{v}`; false if `v` is not in it.
-    constexpr bool assign(std::uint32_t x, std::int64_t v) { return note(x, store_.assign(x, v)); }
+    constexpr bool assign(std::uint32_t x,
+                          std::int64_t  v)
+    {
+      return note(x, store_.assign(x, v));
+    }
 
     //! \brief The current position of the trail.
-    [[nodiscard]] constexpr std::size_t mark() const noexcept { return store_.mark(); }
+    [[nodiscard]] constexpr std::size_t mark() const noexcept
+    {
+      return store_.mark();
+    }
 
     //! \brief Restores the domains to a trail position.
-    constexpr void undo(std::size_t position) noexcept { store_.undo(position); }
+    constexpr void undo(std::size_t position) noexcept
+    {
+      store_.undo(position);
+    }
 
   private:
+
     // ---------------------------------------------------------------------------------------------------------------
     // Compilation
     // ---------------------------------------------------------------------------------------------------------------
 
-    constexpr std::uint32_t add_prop(const constraint& c, prop_kind kind, std::uint8_t band, bool idempotent)
+    constexpr std::uint32_t add_prop(const constraint& c,
+                                     prop_kind         kind,
+                                     std::uint8_t      band,
+                                     bool              idempotent)
     {
       propagator p;
       p.kind       = kind;
@@ -254,7 +299,8 @@ namespace logical::csp::detail {
       return std::ranges::adjacent_find(vars) != vars.end();
     }
 
-    constexpr void watch_all(std::uint32_t p, std::uint8_t events)
+    constexpr void watch_all(std::uint32_t p,
+                             std::uint8_t  events)
     {
       for (std::size_t i {props_[p].vars_begin}; i < props_[p].vars_end; ++i) {
         watches_[vars_[i]].push_back(watch {.prop = p, .events = events});
@@ -276,7 +322,8 @@ namespace logical::csp::detail {
         case constraint_kind::all_different:
           if (c.level == consistency::domain) {
             watch_all(add_prop(c, prop_kind::all_different_domain, 3, true), on_domain);
-          } else {
+          }
+          else {
             const std::uint32_t p {add_prop(c, prop_kind::all_different_value, 0, false)};
             props_[p].state = store_.add_state((c.vars.size() + 63) / 64);
             watch_all(p, on_fix);
@@ -311,7 +358,7 @@ namespace logical::csp::detail {
     constexpr void compile_table(const constraint& c)
     {
       const std::size_t arity {c.vars.size()};
-      std::size_t       kept {0};
+      std::size_t       kept  {0};
       std::vector<bool> valid(c.data.size() / arity, false);
       for (std::size_t t {0}; t < valid.size(); ++t) {
         bool ok {true};
@@ -319,7 +366,7 @@ namespace logical::csp::detail {
           ok = ok && store_.contains(c.vars[k], c.data[(t * arity) + k]);
         }
         valid[t] = ok;
-        kept += ok ? 1 : 0;
+        kept    += ok ? 1 : 0;
       }
       table_data d;
       d.words = (kept + 63) / 64;
@@ -347,7 +394,7 @@ namespace logical::csp::detail {
       }
       constraint without_tuples {c};
       without_tuples.data.clear();
-      const std::uint32_t p {add_prop(without_tuples, prop_kind::table, 3, true)};
+      const std::uint32_t p     {add_prop(without_tuples, prop_kind::table, 3, true)};
       props_[p].table = static_cast<std::uint32_t>(tables_.size());
       tables_.push_back(std::move(d));
       watch_all(p, on_domain);
@@ -357,7 +404,8 @@ namespace logical::csp::detail {
     // Propagation
     // ---------------------------------------------------------------------------------------------------------------
 
-    constexpr bool note(std::uint32_t x, change c)
+    constexpr bool note(std::uint32_t x,
+                        change        c)
     {
       if (c == change::failed) {
         return false;
@@ -376,17 +424,22 @@ namespace logical::csp::detail {
       return true;
     }
 
-    [[nodiscard]] constexpr std::uint32_t var_at(const propagator& p, std::size_t i) const noexcept
+    [[nodiscard]] constexpr std::uint32_t var_at(const propagator& p,
+                                                 std::size_t       i) const noexcept
     {
       return vars_[p.vars_begin + i];
     }
 
-    [[nodiscard]] constexpr std::int64_t data_at(const propagator& p, std::size_t i) const noexcept
+    [[nodiscard]] constexpr std::int64_t data_at(const propagator& p,
+                                                 std::size_t       i) const noexcept
     {
       return data_[p.data_begin + i];
     }
 
-    [[nodiscard]] static constexpr std::size_t arity(const propagator& p) noexcept { return p.vars_end - p.vars_begin; }
+    [[nodiscard]] static constexpr std::size_t arity(const propagator& p) noexcept
+    {
+      return p.vars_end - p.vars_begin;
+    }
 
     constexpr bool run(const propagator& p)
     {
@@ -418,7 +471,9 @@ namespace logical::csp::detail {
 
     // sign · Σ a·x <= c, bounds consistency. One pass is a fixed point: tightening a variable's far bound leaves the
     // minimum of the sum unchanged, so no bound computed here can empty a domain.
-    constexpr bool linear_le(const propagator& p, std::int64_t sign, std::int64_t c)
+    constexpr bool linear_le(const propagator& p,
+                             std::int64_t      sign,
+                             std::int64_t      c)
     {
       std::int64_t low {0};
       for (std::size_t i {0}; i < arity(p); ++i) {
@@ -434,7 +489,8 @@ namespace logical::csp::detail {
         const std::int64_t  slack {c - low + (k * (k > 0 ? store_.min(x) : store_.max(x)))};
         if (k > 0) {
           (void)restrict_max(x, floor_div(slack, k));
-        } else {
+        }
+        else {
           (void)restrict_min(x, ceil_div(slack, k));
         }
       }
@@ -444,14 +500,15 @@ namespace logical::csp::detail {
     // Σ a·x != c: forward checking, once at most one variable is free.
     constexpr bool linear_ne(const propagator& p)
     {
-      std::int64_t fixed_sum {0};
+      std::int64_t fixed_sum  {0};
       std::size_t  free_count {0};
-      std::size_t  last {0};
+      std::size_t  last       {0};
       for (std::size_t i {0}; i < arity(p); ++i) {
         const std::uint32_t x {var_at(p, i)};
         if (store_.fixed(x)) {
           fixed_sum += data_at(p, i) * store_.min(x);
-        } else {
+        }
+        else {
           ++free_count;
           last = i;
         }
@@ -469,7 +526,9 @@ namespace logical::csp::detail {
     }
 
     // The constraint `Σ a·x rel rhs`, or its negation.
-    constexpr bool enforce(const propagator& p, relation rel, bool negated)
+    constexpr bool enforce(const propagator& p,
+                           relation          rel,
+                           bool              negated)
     {
       if (negated) {
         if (rel == relation::less_equal) {
@@ -491,19 +550,20 @@ namespace logical::csp::detail {
     // with one free variable, from that variable's domain).
     [[nodiscard]] constexpr truth linear_truth(const propagator& p) const
     {
-      std::int64_t low {0};
-      std::int64_t high {0};
-      std::int64_t fixed_sum {0};
+      std::int64_t low        {0};
+      std::int64_t high       {0};
+      std::int64_t fixed_sum  {0};
       std::size_t  free_count {0};
-      std::size_t  last {0};
+      std::size_t  last       {0};
       for (std::size_t i {0}; i < arity(p); ++i) {
         const std::uint32_t x {var_at(p, i)};
         const std::int64_t  a {data_at(p, i)};
-        low += a * (a > 0 ? store_.min(x) : store_.max(x));
+        low  += a * (a > 0 ? store_.min(x) : store_.max(x));
         high += a * (a > 0 ? store_.max(x) : store_.min(x));
         if (store_.fixed(x)) {
           fixed_sum += a * store_.min(x);
-        } else {
+        }
+        else {
           ++free_count;
           last = i;
         }
@@ -517,11 +577,13 @@ namespace logical::csp::detail {
       truth equal {truth::open};
       if (free_count == 0) {
         equal = fixed_sum == p.rhs ? truth::holds : truth::fails;
-      } else if (p.rhs < low || p.rhs > high) {
+      }
+      else if (p.rhs < low || p.rhs > high) {
         equal = truth::fails;
-      } else if (free_count == 1) {
+      }
+      else if (free_count == 1) {
         const std::int64_t rest {p.rhs - fixed_sum};
-        const std::int64_t a {data_at(p, last)};
+        const std::int64_t a    {data_at(p, last)};
         equal = (rest % a != 0 || !store_.contains(var_at(p, last), rest / a)) ? truth::fails : truth::open;
       }
       if (p.rel == relation::equal || equal == truth::open) {
@@ -541,7 +603,8 @@ namespace logical::csp::detail {
       const truth t {linear_truth(p)};
       if (t == truth::fails) {
         (void)assign(p.b, 0);
-      } else if (t == truth::holds && p.mode == reification::equivalence) {
+      }
+      else if (t == truth::holds && p.mode == reification::equivalence) {
         (void)assign(p.b, 1);
       }
       return true;
@@ -550,13 +613,14 @@ namespace logical::csp::detail {
     constexpr bool clause(const propagator& p)
     {
       std::size_t free_count {0};
-      std::size_t last {0};
+      std::size_t last       {0};
       for (std::size_t i {0}; i < arity(p); ++i) {
         const std::uint32_t x {var_at(p, i)};
         if (!store_.fixed(x)) {
           ++free_count;
           last = i;
-        } else if (store_.min(x) == data_at(p, i)) {
+        }
+        else if (store_.min(x) == data_at(p, i)) {
           return true;
         }
       }
@@ -571,9 +635,9 @@ namespace logical::csp::detail {
     constexpr bool all_different_value(const propagator& p)
     {
       for (std::size_t i {0}; i < arity(p); ++i) {
-        const std::uint32_t x {var_at(p, i)};
+        const std::uint32_t x    {var_at(p, i)};
         const std::size_t   word {p.state + (i / 64)};
-        const std::uint64_t bit {std::uint64_t {1} << (i % 64)};
+        const std::uint64_t bit  {std::uint64_t {1} << (i % 64)};
         if (!store_.fixed(x) || (store_.state(word) & bit) != 0) {
           continue;
         }
@@ -602,7 +666,7 @@ namespace logical::csp::detail {
         }
       }
       std::ranges::sort(values_);
-      const auto repeated {std::ranges::unique(values_)};
+      const auto repeated                       {std::ranges::unique(values_)};
       values_.erase(repeated.begin(), repeated.end());
       const std::size_t                       m {values_.size()};
       std::vector<std::vector<std::uint32_t>> adjacency(n);
@@ -624,7 +688,8 @@ namespace logical::csp::detail {
         for (const std::uint32_t j : adjacency[i]) {
           if (matching.left_mate[i] == j) {
             edges.emplace_back(static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(n + j));
-          } else {
+          }
+          else {
             edges.emplace_back(static_cast<std::uint32_t>(n + j), static_cast<std::uint32_t>(i));
             to_vars[j].push_back(static_cast<std::uint32_t>(i));
           }
@@ -671,8 +736,8 @@ namespace logical::csp::detail {
     // y = values[x]: x keeps the indices whose value y can take, y the values some index of x gives.
     constexpr bool element(const propagator& p)
     {
-      const std::uint32_t x {var_at(p, 0)};
-      const std::uint32_t y {var_at(p, 1)};
+      const std::uint32_t x     {var_at(p, 0)};
+      const std::uint32_t y     {var_at(p, 1)};
       const auto          count {static_cast<std::int64_t>(p.data_end - p.data_begin)};
       if (!restrict_min(x, 0) || !restrict_max(x, count - 1)) {
         return false;
@@ -723,7 +788,7 @@ namespace logical::csp::detail {
       for (std::size_t k {0}; k < arity(p); ++k) {
         const std::uint32_t x {var_at(p, k)};
         for (std::int64_t v {store_.min(x)}; v <= store_.max(x); v = store_.next(x, v)) {
-          const std::size_t row {d.base[k] + (static_cast<std::size_t>(v - d.low[k]) * d.words)};
+          const std::size_t row       {d.base[k] + (static_cast<std::size_t>(v - d.low[k]) * d.words)};
           bool              supported {false};
           for (std::size_t w {0}; w < d.words && !supported; ++w) {
             supported = (d.supports[row + w] & store_.state(d.live_begin + w)) != 0;
@@ -738,14 +803,15 @@ namespace logical::csp::detail {
     }
 
     // y = min(xs), or y = max(xs) read through the negated values (`mirror`): bounds consistency.
-    constexpr bool extremum(const propagator& p, bool mirror)
+    constexpr bool extremum(const propagator& p,
+                            bool              mirror)
     {
-      const auto lo = [&](std::uint32_t x) { return mirror ? -store_.max(x) : store_.min(x); };
-      const auto hi = [&](std::uint32_t x) { return mirror ? -store_.min(x) : store_.max(x); };
-      const auto raise = [&](std::uint32_t x, std::int64_t v) { return mirror ? restrict_max(x, -v) : restrict_min(x, v); };
-      const auto lower = [&](std::uint32_t x, std::int64_t v) { return mirror ? restrict_min(x, -v) : restrict_max(x, v); };
-      const std::uint32_t y {var_at(p, 0)};
-      std::int64_t        least_low {hi(var_at(p, 1))};
+      const auto          lo = [&](std::uint32_t x) { return mirror ? -store_.max(x) : store_.min(x); };
+      const auto          hi = [&](std::uint32_t x) { return mirror ? -store_.min(x) : store_.max(x); };
+      const auto          raise = [&](std::uint32_t x, std::int64_t v) { return mirror ? restrict_max(x, -v) : restrict_min(x, v); };
+      const auto          lower = [&](std::uint32_t x, std::int64_t v) { return mirror ? restrict_min(x, -v) : restrict_max(x, v); };
+      const std::uint32_t y          {var_at(p, 0)};
+      std::int64_t        least_low  {hi(var_at(p, 1))};
       std::int64_t        least_high {hi(var_at(p, 1))};
       for (std::size_t i {1}; i < arity(p); ++i) {
         least_low  = std::min(least_low, lo(var_at(p, i)));
@@ -755,7 +821,7 @@ namespace logical::csp::detail {
         return false;
       }
       std::size_t candidates {0};
-      std::size_t last {0};
+      std::size_t last       {0};
       for (std::size_t i {1}; i < arity(p); ++i) {
         const std::uint32_t x {var_at(p, i)};
         (void)raise(x, lo(y));
@@ -792,7 +858,9 @@ namespace logical::csp::detail {
     }
 
     // Whether x = v has a support in z = x·y with y and z within their bounds.
-    [[nodiscard]] constexpr bool product_support(std::int64_t v, std::uint32_t y, std::uint32_t z) const noexcept
+    [[nodiscard]] constexpr bool product_support(std::int64_t  v,
+                                                 std::uint32_t y,
+                                                 std::uint32_t z) const noexcept
     {
       const std::int64_t z_lo {store_.min(z)};
       const std::int64_t z_hi {store_.max(z)};
@@ -805,7 +873,9 @@ namespace logical::csp::detail {
     }
 
     // Moves x's bounds inward to the nearest values with a support in z = x·y.
-    constexpr bool product_factor(std::uint32_t x, std::uint32_t y, std::uint32_t z)
+    constexpr bool product_factor(std::uint32_t x,
+                                  std::uint32_t y,
+                                  std::uint32_t z)
     {
       std::int64_t lo {store_.min(x)};
       while (lo <= store_.max(x) && !product_support(lo, y, z)) {
@@ -829,31 +899,30 @@ namespace logical::csp::detail {
       const std::uint32_t z {var_at(p, 0)};
       const std::uint32_t x {var_at(p, 1)};
       const std::uint32_t y {var_at(p, 2)};
-      const std::int64_t a {store_.min(x) * store_.min(y)};
-      const std::int64_t b {store_.min(x) * store_.max(y)};
-      const std::int64_t c {store_.max(x) * store_.min(y)};
-      const std::int64_t d {store_.max(x) * store_.max(y)};
+      const std::int64_t  a {store_.min(x) * store_.min(y)};
+      const std::int64_t  b {store_.min(x) * store_.max(y)};
+      const std::int64_t  c {store_.max(x) * store_.min(y)};
+      const std::int64_t  d {store_.max(x) * store_.max(y)};
       return restrict_min(z, std::min({a, b, c, d})) && restrict_max(z, std::max({a, b, c, d}))
              && product_factor(x, y, z) && product_factor(y, x, z);
     }
 
-    domain_store                           store_;
-    std::vector<std::vector<watch>>        watches_;
-    std::vector<propagator>                props_;
-    std::vector<std::uint32_t>             vars_;
-    std::vector<std::int64_t>              data_;
-    std::vector<table_data>                tables_;
-    std::array<std::vector<std::uint32_t>, 4> queue_ {};
-    std::array<std::size_t, 4>             head_ {};
-    dynamic_bitset                         queued_;
-    std::uint32_t                          current_ {no_prop};
-    std::uint32_t                          failed_ {no_prop};
-    std::uint32_t                          objective_ {no_prop};
-    std::uint64_t                          propagations_ {0};
-    std::vector<std::int64_t>              values_;
-    std::vector<std::uint64_t>             mask_;
+    domain_store                              store_;
+    std::vector<std::vector<watch>>           watches_;
+    std::vector<propagator>                   props_;
+    std::vector<std::uint32_t>                vars_;
+    std::vector<std::int64_t>                 data_;
+    std::vector<table_data>                   tables_;
+    std::array<std::vector<std::uint32_t>, 4> queue_        {};
+    std::array<std::size_t, 4>                head_         {};
+    dynamic_bitset                            queued_;
+    std::uint32_t                             current_      {no_prop};
+    std::uint32_t                             failed_       {no_prop};
+    std::uint32_t                             objective_    {no_prop};
+    std::uint64_t                             propagations_ {0};
+    std::vector<std::int64_t>                 values_;
+    std::vector<std::uint64_t>                mask_;
   };
-
 } // namespace logical::csp::detail
 
 #endif // LOGICAL_CSP_ENGINE_HPP

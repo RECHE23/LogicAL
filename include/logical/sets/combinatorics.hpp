@@ -32,7 +32,9 @@ namespace logical::sets {
   namespace detail {
 
     //! \brief `a + b`, or `std::overflow_error` naming `what` when it exceeds `std::uint64_t`.
-    [[nodiscard]] constexpr std::uint64_t checked_add(std::uint64_t a, std::uint64_t b, const char* what)
+    [[nodiscard]] constexpr std::uint64_t checked_add(std::uint64_t a,
+                                                      std::uint64_t b,
+                                                      const char  * what)
     {
       if (a > std::numeric_limits<std::uint64_t>::max() - b) {
         throw std::overflow_error(what);
@@ -41,7 +43,9 @@ namespace logical::sets {
     }
 
     //! \brief `a * b`, or `std::overflow_error` naming `what` when it exceeds `std::uint64_t`.
-    [[nodiscard]] constexpr std::uint64_t checked_mul(std::uint64_t a, std::uint64_t b, const char* what)
+    [[nodiscard]] constexpr std::uint64_t checked_mul(std::uint64_t a,
+                                                      std::uint64_t b,
+                                                      const char  * what)
     {
       if (a != 0 && b > std::numeric_limits<std::uint64_t>::max() / a) {
         throw std::overflow_error(what);
@@ -50,7 +54,8 @@ namespace logical::sets {
     }
 
     //! \brief Throws `std::out_of_range` naming `what` when an enumerator past its end is read.
-    constexpr void check_not_done(bool done, const char* what)
+    constexpr void check_not_done(bool        done,
+                                  const char* what)
     {
       if (done) {
         throw std::out_of_range(what);
@@ -58,13 +63,13 @@ namespace logical::sets {
     }
 
     //! \brief Throws `std::length_error` naming `what` when `n` exceeds `max_universe`.
-    constexpr void check_universe(std::size_t n, const char* what)
+    constexpr void check_universe(std::size_t n,
+                                  const char* what)
     {
       if (n > max_universe) {
         throw std::length_error(what);
       }
     }
-
   } // namespace detail
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -78,7 +83,8 @@ namespace logical::sets {
    * \return C(n, k).
    * \throws std::overflow_error If C(n, k) exceeds `std::uint64_t`.
    */
-  [[nodiscard]] constexpr std::uint64_t binomial(std::uint64_t n, std::uint64_t k)
+  [[nodiscard]] constexpr std::uint64_t binomial(std::uint64_t n,
+                                                 std::uint64_t k)
   {
     if (k > n) {
       return 0;
@@ -87,7 +93,7 @@ namespace logical::sets {
     std::uint64_t result {1};
     for (std::uint64_t i {1}; i <= k; ++i) {
       // result * (n - k + i) is divisible by i; dividing the gcd out first keeps every step exact.
-      const std::uint64_t g {std::gcd(result, i)};
+      const std::uint64_t g      {std::gcd(result, i)};
       result /= g;
       const std::uint64_t factor {(n - k + i) / (i / g)};
       result = detail::checked_mul(result, factor, "logical::sets::binomial: result exceeds 64 bits");
@@ -122,7 +128,8 @@ namespace logical::sets {
    * \return S(n, k).
    * \throws std::overflow_error If S(n, k) exceeds `std::uint64_t`.
    */
-  [[nodiscard]] constexpr std::uint64_t stirling2(std::uint64_t n, std::uint64_t k)
+  [[nodiscard]] constexpr std::uint64_t stirling2(std::uint64_t n,
+                                                  std::uint64_t k)
   {
     constexpr const char* overflow {"logical::sets::stirling2: result exceeds 64 bits"};
     if (k > n) {
@@ -213,18 +220,23 @@ namespace logical::sets {
   class power_set_enumerator
   {
   public:
+
     /*!
      * \brief Positions the enumerator on the empty set.
      * \param n     The size of the universe.
      * \param order The order of the subsets.
      * \throws std::length_error If `n > 63` (2^n would not fit a 64-bit rank).
      */
-    constexpr explicit power_set_enumerator(std::size_t n, subset_order order = subset_order::binary)
+    constexpr explicit power_set_enumerator(std::size_t  n,
+                                            subset_order order = subset_order::binary)
       : current_ {checked_size(n)}, order_ {order}
     {}
 
     //! \brief Whether every subset has been visited.
-    [[nodiscard]] constexpr bool done() const noexcept { return done_; }
+    [[nodiscard]] constexpr bool done() const noexcept
+    {
+      return done_;
+    }
 
     /*!
      * \brief The current subset.
@@ -237,7 +249,10 @@ namespace logical::sets {
     }
 
     //! \brief The position of the current subset in the enumeration, from 0.
-    [[nodiscard]] constexpr std::uint64_t rank() const noexcept { return rank_; }
+    [[nodiscard]] constexpr std::uint64_t rank() const noexcept
+    {
+      return rank_;
+    }
 
     //! \brief Moves to the next subset. \return Whether there is one (`!done()`).
     constexpr bool next()
@@ -256,7 +271,8 @@ namespace logical::sets {
         if (!current_.erase(flip)) {
           current_.insert(flip);
         }
-      } else {
+      }
+      else {
         // Binary increment: clear the trailing members, add the first non-member.
         element i {0};
         while (current_.erase(i)) {
@@ -268,6 +284,7 @@ namespace logical::sets {
     }
 
   private:
+
     [[nodiscard]] static constexpr std::size_t checked_size(std::size_t n)
     {
       if (n > 63) {
@@ -290,13 +307,15 @@ namespace logical::sets {
   class combination_enumerator
   {
   public:
+
     /*!
      * \brief Positions the enumerator on the first combination, {0, …, k-1}.
      * \param n The size of the universe.
      * \param k The size of the subsets.
      * \throws std::length_error If `n` exceeds `max_universe`.
      */
-    constexpr combination_enumerator(std::size_t n, std::size_t k) : n_ {n}, done_ {k > n}
+    constexpr combination_enumerator(std::size_t n,
+                                     std::size_t k) : n_ {n}, done_ {k > n}
     {
       detail::check_universe(n, "logical::sets::combination_enumerator: universe too large");
       if (!done_) {
@@ -306,7 +325,10 @@ namespace logical::sets {
     }
 
     //! \brief Whether every combination has been visited.
-    [[nodiscard]] constexpr bool done() const noexcept { return done_; }
+    [[nodiscard]] constexpr bool done() const noexcept
+    {
+      return done_;
+    }
 
     /*!
      * \brief The current combination, ascending.
@@ -326,7 +348,7 @@ namespace logical::sets {
       }
       const std::size_t k {current_.size()};
       // The rightmost position that can still grow: current_[i] < n - k + i.
-      std::size_t i {k};
+      std::size_t i       {k};
       while (i > 0 && current_[i - 1] == n_ - k + i - 1) {
         --i;
       }
@@ -342,6 +364,7 @@ namespace logical::sets {
     }
 
   private:
+
     std::vector<element> current_;
     std::size_t          n_;
     bool                 done_;
@@ -354,6 +377,7 @@ namespace logical::sets {
   class permutation_enumerator
   {
   public:
+
     /*!
      * \brief Positions the enumerator on the identity.
      * \param n The size of the universe.
@@ -367,7 +391,10 @@ namespace logical::sets {
     }
 
     //! \brief Whether every permutation has been visited.
-    [[nodiscard]] constexpr bool done() const noexcept { return done_; }
+    [[nodiscard]] constexpr bool done() const noexcept
+    {
+      return done_;
+    }
 
     /*!
      * \brief The current permutation: `current()[i]` is the image of `i`.
@@ -390,6 +417,7 @@ namespace logical::sets {
     }
 
   private:
+
     std::vector<element> current_;
     bool                 done_ {false};
   };
@@ -404,6 +432,7 @@ namespace logical::sets {
   class partition_enumerator
   {
   public:
+
     /*!
      * \brief Positions the enumerator on the partition with a single block.
      * \param n The size of the universe.
@@ -417,7 +446,10 @@ namespace logical::sets {
     }
 
     //! \brief Whether every partition has been visited.
-    [[nodiscard]] constexpr bool done() const noexcept { return done_; }
+    [[nodiscard]] constexpr bool done() const noexcept
+    {
+      return done_;
+    }
 
     /*!
      * \brief The current partition as its restricted growth string: `current()[i]` is the block of element `i`.
@@ -478,6 +510,7 @@ namespace logical::sets {
     }
 
   private:
+
     std::vector<element> labels_;
     std::vector<element> prefix_max_;
     bool                 done_ {false};
@@ -491,6 +524,7 @@ namespace logical::sets {
   class product_enumerator
   {
   public:
+
     /*!
      * \brief Positions the enumerator on the tuple of zeros.
      * \param extents The size of each factor.
@@ -506,7 +540,10 @@ namespace logical::sets {
     }
 
     //! \brief Whether every tuple has been visited.
-    [[nodiscard]] constexpr bool done() const noexcept { return done_; }
+    [[nodiscard]] constexpr bool done() const noexcept
+    {
+      return done_;
+    }
 
     /*!
      * \brief The current tuple.
@@ -537,11 +574,11 @@ namespace logical::sets {
     }
 
   private:
+
     std::vector<std::size_t> extents_;
     std::vector<element>     current_;
     bool                     done_ {false};
   };
-
 } // namespace logical::sets
 
 #endif // LOGICAL_SETS_COMBINATORICS_HPP

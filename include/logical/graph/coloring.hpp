@@ -39,7 +39,8 @@ namespace logical::graph {
    * \return Whether the colouring is proper.
    * \throws std::invalid_argument if `color.size()` is not the number of vertices.
    */
-  [[nodiscard]] constexpr bool is_proper_coloring(const graph& g, const std::vector<std::uint32_t>& color)
+  [[nodiscard]] constexpr bool is_proper_coloring(const graph&                      g,
+                                                  const std::vector<std::uint32_t>& color)
   {
     if (color.size() != g.vertex_count()) {
       throw std::invalid_argument("logical::graph::is_proper_coloring: one colour per vertex is needed");
@@ -48,13 +49,14 @@ namespace logical::graph {
       return false;
     }
     return std::ranges::none_of(g.edges(),
-                        [&color](const edge& e) { return color[e.source] == color[e.target]; });
+                                [&color](const edge& e) { return color[e.source] == color[e.target]; });
   }
 
   namespace detail {
 
     //! \brief Throws if \p g has a self-loop, which no colouring can make proper.
-    constexpr void check_loopless(const graph& g, const char* what)
+    constexpr void check_loopless(const graph& g,
+                                  const char * what)
     {
       for (const edge& e : g.edges()) {
         if (e.source == e.target) {
@@ -62,7 +64,6 @@ namespace logical::graph {
         }
       }
     }
-
   } // namespace detail
 
   /*!
@@ -73,7 +74,8 @@ namespace logical::graph {
    * \return A proper colouring with at most the largest degree plus one colours.
    * \throws std::invalid_argument if \p order is not a permutation of the vertices, or \p g has a self-loop.
    */
-  [[nodiscard]] constexpr coloring greedy_coloring(const graph& g, const std::vector<std::uint32_t>& order)
+  [[nodiscard]] constexpr coloring greedy_coloring(const graph&                      g,
+                                                   const std::vector<std::uint32_t>& order)
   {
     const std::size_t n {g.vertex_count()};
     detail::check_loopless(g, "logical::graph::greedy_coloring: a self-loop cannot be coloured");
@@ -128,7 +130,7 @@ namespace logical::graph {
   {
     const std::size_t n {g.vertex_count()};
     detail::check_loopless(g, "logical::graph::dsatur_coloring: a self-loop cannot be coloured");
-    coloring result {.color_count = 0, .color = std::vector<std::uint32_t>(n, no_vertex)};
+    coloring result     {.color_count = 0, .color = std::vector<std::uint32_t>(n, no_vertex)};
     // Per vertex, a table of the distinct colours among its neighbours: a power of two at least 2 (degree + 1) slots
     // from `first[v]`, `no_vertex` where empty, probed linearly from the colour times an odd constant (a bijection
     // on the slots, so colours below the size land apart).
@@ -139,13 +141,13 @@ namespace logical::graph {
     std::vector<std::uint32_t> table(first[n], no_vertex);
     // The slot of colour `c` in `v`'s table: where it is, or the empty slot where it would go.
     const auto slot = [&](std::uint32_t v, std::uint32_t c) {
-      const std::size_t mask {first[v + 1] - first[v] - 1};
-      std::size_t       k {(std::size_t {c} * 0x9E3779B1U) & mask};
-      while (table[first[v] + k] != no_vertex && table[first[v] + k] != c) {
-        k = (k + 1) & mask;
-      }
-      return first[v] + k;
-    };
+                        const std::size_t mask {first[v + 1] - first[v] - 1};
+                        std::size_t       k    {(std::size_t {c} *0x9E3779B1U) & mask};
+                        while (table[first[v] + k] != no_vertex && table[first[v] + k] != c) {
+                          k = (k + 1) & mask;
+                        }
+                        return first[v] + k;
+                      };
     std::vector<std::uint32_t> saturation(n, 0);
     using entry = std::tuple<std::uint32_t, std::size_t, std::uint32_t>; // saturation, degree, no_vertex - index
     std::vector<entry> heap;
@@ -183,7 +185,6 @@ namespace logical::graph {
     }
     return result;
   }
-
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_COLORING_HPP

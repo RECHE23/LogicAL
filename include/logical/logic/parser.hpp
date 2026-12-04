@@ -34,24 +34,35 @@ namespace logical::logic {
   class parse_error : public std::invalid_argument
   {
   public:
+
     /*!
      * \brief An error at `line`, `column`.
      * \param message What is wrong.
      * \param line The line, from 1.
      * \param column The column, from 1, in bytes.
      */
-    parse_error(const std::string& message, std::size_t line, std::size_t column)
+    parse_error(const std::string& message,
+                std::size_t        line,
+                std::size_t        column)
       : std::invalid_argument("line " + detail::integer_string(static_cast<std::int64_t>(line)) + ", column "
                               + detail::integer_string(static_cast<std::int64_t>(column)) + ": " + message),
         line_ {line}, column_ {column}
     {}
 
     //! \brief The line of the error, from 1.
-    [[nodiscard]] std::size_t line() const noexcept { return line_; }
+    [[nodiscard]] std::size_t line() const noexcept
+    {
+      return line_;
+    }
+
     //! \brief The column of the error, from 1.
-    [[nodiscard]] std::size_t column() const noexcept { return column_; }
+    [[nodiscard]] std::size_t column() const noexcept
+    {
+      return column_;
+    }
 
   private:
+
     std::size_t line_;
     std::size_t column_;
   };
@@ -59,12 +70,12 @@ namespace logical::logic {
   //! \brief One clause or query read from a program text.
   struct parsed_clause
   {
-    term_id term {no_id}; //!< The clause (`H`, or `:-(H, B)`), or the goal of a query.
-    bool    query {false}; //!< Whether it was a query `?- G.`.
+    term_id term  {no_id};                                   //!< The clause (`H`, or `:-(H, B)`), or the goal of a query.
+    bool    query {false};                                   //!< Whether it was a query `?- G.`.
     //! \brief Its named variables (`_` excluded) and their terms, in order of first occurrence.
     std::vector<std::pair<std::string, term_id>> variables;
-    std::size_t line {0};   //!< The line where it starts.
-    std::size_t column {0}; //!< The column where it starts.
+    std::size_t                                  line   {0}; //!< The line where it starts.
+    std::size_t                                  column {0}; //!< The column where it starts.
   };
 
   //! \brief The associativity class of an operator, as in ISO Prolog.
@@ -134,17 +145,18 @@ namespace logical::logic {
 
     struct token
     {
-      token_kind    kind {token_kind::eof};
+      token_kind    kind          {token_kind::eof};
       std::string   text;
-      std::uint64_t magnitude {0};
-      std::size_t   line {1};
-      std::size_t   column {1};
+      std::uint64_t magnitude     {0};
+      std::size_t   line          {1};
+      std::size_t   column        {1};
       bool          layout_before {false}; //!< Whether layout or a comment precedes it.
-      bool          quoted {false};        //!< Whether it is a quoted atom (never an operator then).
+      bool          quoted        {false}; //!< Whether it is a quoted atom (never an operator then).
     };
 
     //! \brief The table entry of the infix or prefix operator `name`, or an entry of priority 0 when there is none.
-    [[nodiscard]] constexpr operator_def find_operator(std::string_view name, bool prefix)
+    [[nodiscard]] constexpr operator_def find_operator(std::string_view name,
+                                                       bool             prefix)
     {
       for (const operator_def& op : operator_table) {
         const bool is_prefix {op.type == operator_type::fy || op.type == operator_type::fx};
@@ -159,7 +171,9 @@ namespace logical::logic {
     class lexer
     {
     public:
-      constexpr explicit lexer(std::string_view text) : text_ {text} {}
+
+      constexpr explicit lexer(std::string_view text) : text_ {text}
+      {}
 
       [[nodiscard]] constexpr std::vector<token> run()
       {
@@ -187,35 +201,42 @@ namespace logical::logic {
               advance();
             }
             t.magnitude = value;
-          } else if (is_alnum(c)) {
+          }
+          else if (is_alnum(c)) {
             t.kind = is_lower(c) ? token_kind::name : token_kind::variable;
             while (pos_ < text_.size() && is_alnum(text_[pos_])) {
               t.text += text_[pos_];
               advance();
             }
-          } else if (c == '\'') {
+          }
+          else if (c == '\'') {
             t.kind   = token_kind::name;
             t.quoted = true;
             advance();
             read_quoted(t);
-          } else if (c == '.' && end_follows()) {
+          }
+          else if (c == '.' && end_follows()) {
             t.kind = token_kind::end;
             advance();
-          } else if (is_symbol_char(c)) {
+          }
+          else if (is_symbol_char(c)) {
             t.kind = token_kind::name;
             while (pos_ < text_.size() && is_symbol_char(text_[pos_])) {
               t.text += text_[pos_];
               advance();
             }
-          } else if (c == '!' || c == ';') {
+          }
+          else if (c == '!' || c == ';') {
             t.kind = token_kind::name;
             t.text = std::string(1, c);
             advance();
-          } else if (std::string_view {"()[]{},|"}.find(c) != std::string_view::npos) {
+          }
+          else if (std::string_view {"()[]{},|"}.find(c) != std::string_view::npos) {
             t.kind = token_kind::punct;
             t.text = std::string(1, c);
             advance();
-          } else {
+          }
+          else {
             fail(std::string {"unexpected character '"} + c + "'", line_, column_);
           }
           out.push_back(std::move(t));
@@ -223,12 +244,14 @@ namespace logical::logic {
       }
 
     private:
+
       constexpr void advance()
       {
         if (text_[pos_] == '\n') {
           ++line_;
           column_ = 1;
-        } else {
+        }
+        else {
           ++column_;
         }
         ++pos_;
@@ -252,12 +275,14 @@ namespace logical::logic {
           const char c {text_[pos_]};
           if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
             advance();
-          } else if (c == '%') {
+          }
+          else if (c == '%') {
             while (pos_ < text_.size() && text_[pos_] != '\n') {
               advance();
             }
-          } else if (c == '/' && pos_ + 1 < text_.size() && text_[pos_ + 1] == '*') {
-            const std::size_t line {line_};
+          }
+          else if (c == '/' && pos_ + 1 < text_.size() && text_[pos_ + 1] == '*') {
+            const std::size_t line   {line_};
             const std::size_t column {column_};
             advance();
             advance();
@@ -269,7 +294,8 @@ namespace logical::logic {
             }
             advance();
             advance();
-          } else {
+          }
+          else {
             return skipped;
           }
           skipped = true;
@@ -301,11 +327,14 @@ namespace logical::logic {
             advance();
             if (e == 'n') {
               t.text += '\n';
-            } else if (e == 't') {
+            }
+            else if (e == 't') {
               t.text += '\t';
-            } else if (e == '\\' || e == '\'' || e == '"' || e == '`') {
+            }
+            else if (e == '\\' || e == '\'' || e == '"' || e == '`') {
               t.text += e;
-            } else {
+            }
+            else {
               fail(std::string {"unknown escape '\\"} + e + "'", line_, column_ - 1);
             }
             continue;
@@ -317,14 +346,16 @@ namespace logical::logic {
         }
       }
 
-      [[noreturn]] static void fail(const std::string& message, std::size_t line, std::size_t column)
+      [[noreturn]] static void fail(const std::string& message,
+                                    std::size_t        line,
+                                    std::size_t        column)
       {
         throw parse_error(message, line, column);
       }
 
       std::string_view text_;
-      std::size_t      pos_ {0};
-      std::size_t      line_ {1};
+      std::size_t      pos_    {0};
+      std::size_t      line_   {1};
       std::size_t      column_ {1};
     };
 
@@ -332,13 +363,22 @@ namespace logical::logic {
     class reader
     {
     public:
-      constexpr reader(term_store& store, std::vector<token> tokens) : store_ {store}, tokens_ {std::move(tokens)} {}
+
+      constexpr reader(term_store&        store,
+                       std::vector<token> tokens) : store_ {store}, tokens_ {std::move(tokens)}
+      {}
 
       //! \brief The next token, where an error about what follows is reported.
-      [[nodiscard]] constexpr const token& next() const { return peek(); }
+      [[nodiscard]] constexpr const token& next() const
+      {
+        return peek();
+      }
 
       //! \brief Whether only the end of text remains.
-      [[nodiscard]] constexpr bool at_eof() const { return peek().kind == token_kind::eof; }
+      [[nodiscard]] constexpr bool at_eof() const
+      {
+        return peek().kind == token_kind::eof;
+      }
 
       //! \brief Reads one clause ended by `.`; `final_end_optional` accepts the end of text in place of the `.`.
       constexpr parsed_clause clause(bool final_end_optional)
@@ -351,7 +391,8 @@ namespace logical::logic {
         const token& t {peek()};
         if (t.kind == token_kind::end) {
           ++pos_;
-        } else if (!final_end_optional || t.kind != token_kind::eof) {
+        }
+        else if (!final_end_optional || t.kind != token_kind::eof) {
           fail_at(t, "operator expected");
         }
         out.variables = std::move(variables_);
@@ -363,13 +404,15 @@ namespace logical::logic {
       }
 
     private:
+
       [[nodiscard]] constexpr const token& peek(std::size_t ahead = 0) const
       {
         const std::size_t at {pos_ + ahead};
         return tokens_[std::min(at, tokens_.size() - 1)];
       }
 
-      [[noreturn]] static void fail_at(const token& t, const std::string& message)
+      [[noreturn]] static void fail_at(const token&       t,
+                                       const std::string& message)
       {
         throw parse_error(message, t.line, t.column);
       }
@@ -432,48 +475,48 @@ namespace logical::logic {
         const token t {peek()};
         ++pos_;
         switch (t.kind) {
-        case token_kind::integer:
-          if (t.magnitude > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-            fail_at(t, "integer literal out of range");
-          }
-          return {store_.integer(static_cast<std::int64_t>(t.magnitude)), 0};
-        case token_kind::variable:
-          return {variable(t.text), 0};
-        case token_kind::punct:
-          if (t.text == "(") {
-            const term_id inner {parse(1200).first};
-            expect_punct(")");
-            return {inner, 0};
-          }
-          if (t.text == "[") {
-            if (peek().kind == token_kind::punct && peek().text == "]") {
-              ++pos_;
-              return {named(std::string {"[]"}), 0};
+          case token_kind::integer:
+            if (t.magnitude > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+              fail_at(t, "integer literal out of range");
             }
-            const std::vector<term_id> elements {arguments()};
-            term_id                    tail {no_id};
-            if (peek().kind == token_kind::punct && peek().text == "|") {
-              ++pos_;
-              tail = parse(999).first;
+            return {store_.integer(static_cast<std::int64_t>(t.magnitude)), 0};
+          case token_kind::variable:
+            return {variable(t.text), 0};
+          case token_kind::punct:
+            if (t.text == "(") {
+              const term_id inner {parse(1200).first};
+              expect_punct(")");
+              return {inner, 0};
             }
-            expect_punct("]");
-            return {store_.list(elements, tail), 0};
-          }
-          if (t.text == "{") {
-            if (peek().kind == token_kind::punct && peek().text == "}") {
-              ++pos_;
-              return {named(std::string {"{}"}), 0};
+            if (t.text == "[") {
+              if (peek().kind == token_kind::punct && peek().text == "]") {
+                ++pos_;
+                return {named(std::string {"[]"}), 0};
+              }
+              const std::vector<term_id> elements {arguments()};
+              term_id                    tail     {no_id};
+              if (peek().kind == token_kind::punct && peek().text == "|") {
+                ++pos_;
+                tail = parse(999).first;
+              }
+              expect_punct("]");
+              return {store_.list(elements, tail), 0};
             }
-            const term_id inner {parse(1200).first};
-            expect_punct("}");
-            const term_id args[1] {inner};
-            return {store_.compound("{}", args), 0};
-          }
-          fail_at(t, "unexpected '" + t.text + "'");
-        case token_kind::name:
-          return name_term(t, max_priority);
-        default: // the end of a clause or of the text
-          break;
+            if (t.text == "{") {
+              if (peek().kind == token_kind::punct && peek().text == "}") {
+                ++pos_;
+                return {named(std::string {"{}"}), 0};
+              }
+              const term_id inner   {parse(1200).first};
+              expect_punct("}");
+              const term_id args[1] {inner};
+              return {store_.compound("{}", args), 0};
+            }
+            fail_at(t, "unexpected '" + t.text + "'");
+          case token_kind::name:
+            return name_term(t, max_priority);
+          default: // the end of a clause or of the text
+            break;
         }
         fail_at(t, "unexpected end of clause");
       }
@@ -490,7 +533,8 @@ namespace logical::logic {
         return store_.atom(name);
       }
 
-      constexpr std::pair<term_id, int> name_term(const token& t, int max_priority)
+      constexpr std::pair<term_id, int> name_term(const token& t,
+                                                  int          max_priority)
       {
         if (is_open_ct(0)) {
           return {named(t.text), 0};
@@ -506,7 +550,7 @@ namespace logical::logic {
         const operator_def prefix {t.quoted ? operator_def {.name = t.text, .priority = 0, .type = operator_type::fx}
                                               : find_operator(t.text, true)};
         if (prefix.priority != 0 && !ends_term(peek())) {
-          const token& next {peek()};
+          const token& next          {peek()};
           const bool   next_is_infix {next.kind == token_kind::name && !next.quoted && !is_open_ct(1)
                                       && find_operator(next.text, false).priority != 0
                                       && find_operator(next.text, true).priority == 0};
@@ -515,8 +559,8 @@ namespace logical::logic {
               fail_at(t, "operator priority clash");
             }
             const int     operand_max {prefix.type == operator_type::fy ? prefix.priority : prefix.priority - 1};
-            const term_id operand {parse(operand_max).first};
-            const term_id args[1] {operand};
+            const term_id operand     {parse(operand_max).first};
+            const term_id args[1]     {operand};
             return {store_.compound(t.text, args), prefix.priority};
           }
         }
@@ -532,22 +576,24 @@ namespace logical::logic {
           std::string  name;
           if (t.kind == token_kind::name && !t.quoted) {
             name = t.text;
-          } else if (t.kind == token_kind::punct && t.text == ",") {
+          }
+          else if (t.kind == token_kind::punct && t.text == ",") {
             name = ",";
-          } else {
+          }
+          else {
             break;
           }
           const operator_def op {find_operator(name, false)};
           if (op.priority == 0) {
             break;
           }
-          const int left_max {op.type == operator_type::yfx ? op.priority : op.priority - 1};
+          const int left_max  {op.type == operator_type::yfx ? op.priority : op.priority - 1};
           const int right_max {op.type == operator_type::xfy ? op.priority : op.priority - 1};
           if (op.priority > max_priority || left_priority > left_max) {
             break;
           }
           ++pos_;
-          const term_id right {parse(right_max).first};
+          const term_id right   {parse(right_max).first};
           const term_id args[2] {left, right};
           left          = store_.compound(name, args);
           left_priority = op.priority;
@@ -560,7 +606,6 @@ namespace logical::logic {
       std::size_t                                  pos_ {0};
       std::vector<std::pair<std::string, term_id>> variables_;
     };
-
   } // namespace detail
 
   /*!
@@ -570,7 +615,8 @@ namespace logical::logic {
    * \return The clauses and queries in order.
    * \throws parse_error On a syntax error.
    */
-  constexpr std::vector<parsed_clause> parse_program(term_store& store, std::string_view text)
+  constexpr std::vector<parsed_clause> parse_program(term_store&      store,
+                                                     std::string_view text)
   {
     detail::reader             reader {store, detail::lexer {text}.run()};
     std::vector<parsed_clause> out;
@@ -587,16 +633,16 @@ namespace logical::logic {
    * \return It, with its named variables; `query` is set when it was written `?- G`.
    * \throws parse_error On a syntax error, an empty text, or text after the term.
    */
-  constexpr parsed_clause parse_term(term_store& store, std::string_view text)
+  constexpr parsed_clause parse_term(term_store&      store,
+                                     std::string_view text)
   {
     detail::reader reader {store, detail::lexer {text}.run()};
-    parsed_clause  out {reader.clause(true)};
+    parsed_clause  out    {reader.clause(true)};
     if (!reader.at_eof()) {
       throw parse_error("text after the term", reader.next().line, reader.next().column);
     }
     return out;
   }
-
 } // namespace logical::logic
 
 #endif // LOGICAL_LOGIC_PARSER_HPP

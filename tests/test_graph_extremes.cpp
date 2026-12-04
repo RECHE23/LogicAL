@@ -20,26 +20,26 @@ namespace {
   using u32 = std::vector<std::uint32_t>;
   using i64 = std::vector<std::int64_t>;
 
-  constexpr std::int64_t most {std::numeric_limits<std::int64_t>::max()};
+  constexpr std::int64_t most  {std::numeric_limits<std::int64_t>::max()};
   constexpr std::int64_t least {std::numeric_limits<std::int64_t>::min()};
 
   constexpr bool compile_time_extremes()
   {
-    const digraph far(3, {{0, 1, most}, {1, 2, -1}});
-    const auto    bf {logical::graph::bellman_ford(far, 0)};
+    const digraph far(3,  {{0, 1, most}, {1, 2, -1}});
+    const auto    bf      {logical::graph::bellman_ford(far, 0)};
     const graph   path(4, {{0, 1, least}, {1, 2, -1}, {2, 3, most}});
     return bf.paths.reached[1] && bf.paths.distance[1] == most && bf.paths.distance[2] == most - 1
            && logical::graph::kruskal(path).total_weight == -2
            && logical::graph::max_flow(graph(2, {{0, 1, most}}), 0, 1).value == most;
   }
-  static_assert(compile_time_extremes());
 
+  static_assert(compile_time_extremes());
 } // namespace
 
 TEST(graph_extremes_distance_of_int64_max)
 {
   const digraph far(3, {{0, 1, most}, {1, 2, -1}});
-  const auto    bf {logical::graph::bellman_ford(far, 0)};
+  const auto    bf     {logical::graph::bellman_ford(far, 0)};
   EXPECT(!bf.negative_cycle);
   EXPECT_EQ(bf.paths.distance, (i64 {0, most, most - 1}));
   EXPECT(bf.paths.reached[1]);
@@ -61,7 +61,7 @@ TEST(graph_extremes_distance_of_int64_max)
   // Shortest paths assembled by hand must say what they reach.
   const logical::graph::shortest_paths partial {.distance = {0, 1}, .parent = {no_vertex, 0}, .reached = {}};
   EXPECT_THROWS(logical::graph::path_to(partial, 1), std::invalid_argument);
-  const logical::graph::shortest_paths orphan {.distance = {0, 1}, .parent = {}, .reached = {true, true}};
+  const logical::graph::shortest_paths orphan  {.distance = {0, 1}, .parent = {}, .reached = {true, true}};
   EXPECT_THROWS(logical::graph::path_to(orphan, 1), std::invalid_argument);
 }
 
@@ -122,7 +122,7 @@ TEST(graph_extremes_flow)
   const auto reverse {logical::graph::max_flow(graph(2, {{0, 1, most}}), 1, 0)};
   EXPECT_EQ(reverse.flow, (i64 {-most}));
   // An undirected edge already carrying -c offers 2c the other way, capped: flow 0 -> 2 -> 1 -> 3 and back.
-  const graph square(4, {{0, 2, most}, {2, 1, most}, {1, 3, most}, {0, 1, 3}});
+  const graph square(4,     {{0, 2, most}, {2, 1, most}, {1, 3, most}, {0, 1, 3}});
   EXPECT_EQ(logical::graph::max_flow(square, 0, 3).value, most);
   const digraph directed(2, {{0, 1, most}, {1, 0, most}});
   EXPECT_EQ(logical::graph::max_flow(directed, 0, 1).value, most);
@@ -149,8 +149,8 @@ TEST(graph_extremes_dsatur_clique_with_leaves)
       edges.emplace_back(a, k + (a * k) + leaf);
     }
   }
-  const graph g(std::size_t {k} + (std::size_t {k} * k), edges);
-  const auto  c {logical::graph::dsatur_coloring(g)};
+  const graph g(std::size_t {k} + (std::size_t {k} *k), edges);
+  const auto  c             {logical::graph::dsatur_coloring(g)};
   EXPECT_EQ(c.color_count, k);
   EXPECT(logical::graph::is_proper_coloring(g, c.color));
 }

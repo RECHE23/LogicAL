@@ -62,7 +62,8 @@ namespace logical::sat {
      * \return `negative(variable)` if `negated`, `positive(variable)` otherwise.
      * \throws std::length_error If `variable >= max_variables`.
      */
-    [[nodiscard]] static constexpr literal make(std::uint32_t variable, bool negated)
+    [[nodiscard]] static constexpr literal make(std::uint32_t variable,
+                                                bool          negated)
     {
       return negated ? negative(variable) : positive(variable);
     }
@@ -89,10 +90,16 @@ namespace logical::sat {
     }
 
     //! \brief The variable.
-    [[nodiscard]] constexpr std::uint32_t var() const noexcept { return code >> 1U; }
+    [[nodiscard]] constexpr std::uint32_t var() const noexcept
+    {
+      return code >> 1U;
+    }
 
     //! \brief Whether the literal is negative (the negation of its variable).
-    [[nodiscard]] constexpr bool sign() const noexcept { return (code & 1U) != 0; }
+    [[nodiscard]] constexpr bool sign() const noexcept
+    {
+      return (code & 1U) != 0;
+    }
 
     //! \brief The DIMACS integer of the literal: `var() + 1`, negated if `sign()`.
     [[nodiscard]] constexpr std::int64_t to_dimacs() const noexcept
@@ -102,15 +109,21 @@ namespace logical::sat {
     }
 
     //! \brief The negation.
-    [[nodiscard]] constexpr literal operator~() const noexcept { return literal {code ^ 1U}; }
+    [[nodiscard]] constexpr literal operator~() const noexcept
+    {
+      return literal {code ^ 1U};
+    }
 
-    [[nodiscard]] friend constexpr bool                 operator==(literal, literal) noexcept = default;
-    [[nodiscard]] friend constexpr std::strong_ordering operator<=>(literal a, literal b) noexcept
+    [[nodiscard]] friend constexpr bool                 operator==(literal,
+                                                                   literal) noexcept = default;
+    [[nodiscard]] friend constexpr std::strong_ordering operator<=>(literal a,
+                                                                    literal b) noexcept
     {
       return a.code <=> b.code;
     }
 
   private:
+
     static constexpr void check_variable(std::uint32_t variable)
     {
       if (variable >= max_variables) {
@@ -118,7 +131,6 @@ namespace logical::sat {
       }
     }
   };
-
 } // namespace logical::sat
 
 #endif // LOGICAL_SAT_LITERAL_HPP

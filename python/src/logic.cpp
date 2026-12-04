@@ -43,9 +43,9 @@ namespace logical_binding {
 
     struct term_types
     {
-      PyObject* atom {nullptr};        // Atom(name), a str subclass
-      PyObject* variable {nullptr};    // Var(name)
-      PyObject* compound {nullptr};    // Term(functor, args)
+      PyObject* atom        {nullptr}; // Atom(name), a str subclass
+      PyObject* variable    {nullptr}; // Var(name)
+      PyObject* compound    {nullptr}; // Term(functor, args)
       PyObject* parse_error {nullptr}; // ParseError, a SyntaxError subclass
     };
 
@@ -55,24 +55,27 @@ namespace logical_binding {
       return registered;
     }
 
-    PyObject* set_types(PyObject* atom, PyObject* variable, PyObject* compound, PyObject* parse_error)
+    PyObject* set_types(PyObject* atom,
+                        PyObject* variable,
+                        PyObject* compound,
+                        PyObject* parse_error)
     {
       return translated([&] {
-        for (PyObject* type : {atom, variable, compound, parse_error}) {
-          if (PyType_Check(type) == 0) {
-            raise(PyExc_TypeError, "logic_set_types takes four types");
-          }
-        }
-        term_types& t {types()};
-        for (PyObject** slot : {&t.atom, &t.variable, &t.compound, &t.parse_error}) {
-          Py_XDECREF(*slot);
-        }
-        t.atom        = Py_NewRef(atom);
-        t.variable    = Py_NewRef(variable);
-        t.compound    = Py_NewRef(compound);
-        t.parse_error = Py_NewRef(parse_error);
-        Py_RETURN_NONE;
-      });
+                          for (PyObject* type : {atom, variable, compound, parse_error}) {
+                            if (PyType_Check(type) == 0) {
+                              raise(PyExc_TypeError, "logic_set_types takes four types");
+                            }
+                          }
+                          term_types& t {types()};
+                          for (PyObject** slot : {&t.atom, &t.variable, &t.compound, &t.parse_error}) {
+                            Py_XDECREF(*slot);
+                          }
+                          t.atom        = Py_NewRef(atom);
+                          t.variable    = Py_NewRef(variable);
+                          t.compound    = Py_NewRef(compound);
+                          t.parse_error = Py_NewRef(parse_error);
+                          Py_RETURN_NONE;
+                        });
     }
 
     const term_types& ready_types()
@@ -89,13 +92,13 @@ namespace logical_binding {
      * the column) and its std::out_of_range, which can only name a limit here, as ValueError.
      */
     template <class F>
-    decltype(auto) logic_checked(F&& body)
+    decltype(auto) logic_checked(F && body)
     {
       try {
         return std::forward<F>(body)();
       }
       catch (const ll::parse_error& error) {
-        const term_types& t {ready_types()};
+        const term_types& t     {ready_types()};
         const ref         value {checked(Py_BuildValue("(s(zKKz))", error.what(), nullptr,
                                                        static_cast<unsigned long long>(error.line()),
                                                        static_cast<unsigned long long>(error.column()), nullptr))};
@@ -119,11 +122,11 @@ namespace logical_binding {
 
     constexpr std::size_t stack_per_char {std::size_t {2048}};
     //! Texts this short are read on the calling thread: 256 KiB of stack at most, which any thread has.
-    constexpr std::size_t inline_chars {std::size_t {128}};
+    constexpr std::size_t inline_chars   {std::size_t {128}};
 #if defined(_WIN32)
-    constexpr std::size_t largest_stack {std::size_t {3} << 30U}; // _beginthreadex takes an unsigned size
+    constexpr std::size_t largest_stack  {std::size_t {3} << 30U};  // _beginthreadex takes an unsigned size
 #else
-    constexpr std::size_t largest_stack {std::size_t {64} << 30U}; // reserved, committed only where touched
+    constexpr std::size_t largest_stack  {std::size_t {64} << 30U}; // reserved, committed only where touched
 #endif
 
     /*!
@@ -132,7 +135,9 @@ namespace logical_binding {
      * when the caller holds it (`holds_gil`). Its value or its exception is handed back.
      */
     template <class F>
-    auto on_reader_stack(std::size_t length, F&& body, bool holds_gil = true) -> decltype(body())
+    auto on_reader_stack(std::size_t length,
+                         F&&         body,
+                         bool        holds_gil = true) -> decltype(body())
     {
       if (length <= inline_chars) {
         return std::forward<F>(body)();
@@ -162,9 +167,9 @@ namespace logical_binding {
       job work {.body = &body, .result = std::nullopt, .failure = nullptr};
 #if defined(_WIN32)
       const auto start = [](void* p) -> unsigned {
-        static_cast<job*>(p)->run();
-        return 0;
-      };
+                           static_cast<job*>(p)->run();
+                           return 0;
+                         };
       const auto handle {_beginthreadex(nullptr, static_cast<unsigned>(size), start, &work,
                                         STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr)};
       if (handle == 0) {
@@ -187,10 +192,10 @@ namespace logical_binding {
       pthread_attr_init(&attributes);
       pthread_attr_setstack(&attributes, static_cast<char*>(memory) + granule, size);
       const auto start = [](void* p) -> void* {
-        static_cast<job*>(p)->run();
-        return nullptr;
-      };
-      pthread_t thread {};
+                           static_cast<job*>(p)->run();
+                           return nullptr;
+                         };
+      pthread_t thread  {};
       const int created {pthread_create(&thread, &attributes, start, &work)};
       pthread_attr_destroy(&attributes);
       if (created == 0) {
@@ -212,7 +217,8 @@ namespace logical_binding {
     // Terms to Python, iteratively.
     // ----------------------------------------------------------------------------------------------------------------
 
-    ref call(PyObject* type, const ref& a)
+    ref call(PyObject * type,
+             const ref& a)
     {
       return checked(PyObject_CallFunctionObjArgs(type, a.get(), nullptr));
     }
@@ -223,7 +229,8 @@ namespace logical_binding {
     }
 
     //! The name a variable is shown by: its own, or `_G<id>` for an unnamed one.
-    std::string variable_name(const ll::term_store& s, ll::term_id t)
+    std::string variable_name(const ll::term_store& s,
+                              ll::term_id           t)
     {
       const std::string_view name {s.name(t)};
       return name.empty() ? "_G" + std::to_string(t) : std::string {name};
@@ -233,22 +240,24 @@ namespace logical_binding {
      * The Python value of `t` (its variables resolved through `binds` when given): an int, an Atom, a Var, a list for
      * a proper list, a Term otherwise. Built post-order with an explicit stack.
      */
-    ref to_python(const ll::term_store& s, ll::term_id root, const ll::bindings* binds = nullptr)
+    ref to_python(const ll::term_store& s,
+                  ll::term_id           root,
+                  const ll::bindings  * binds = nullptr)
     {
       const term_types& t {ready_types()};
-      const auto deref = [&](ll::term_id x) {
-        if (binds == nullptr) {
-          return x;
-        }
-        while (s.is_variable(x) && binds->value(x) != ll::no_id) {
-          x = binds->value(x);
-        }
-        return x;
-      };
+      const auto        deref = [&](ll::term_id x) {
+                                  if (binds == nullptr) {
+                                    return x;
+                                  }
+                                  while (s.is_variable(x) && binds->value(x) != ll::no_id) {
+                                    x = binds->value(x);
+                                  }
+                                  return x;
+                                };
       // An atom: `[]`, the empty list, as a Python list; any other as an Atom.
       const auto atom_value = [&](ll::term_id x) {
-        return s.symbol(x) == ll::term_store::nil_symbol ? checked(PyList_New(0)) : call(t.atom, new_str(s.name(x)));
-      };
+                                return s.symbol(x) == ll::term_store::nil_symbol ? checked(PyList_New(0)) : call(t.atom, new_str(s.name(x)));
+                              };
       // A frame: the term, whether it is a proper list (elements gathered, then the list) and its children.
       struct frame
       {
@@ -259,29 +268,29 @@ namespace logical_binding {
         std::vector<ref>         done;
       };
       const auto expand = [&](ll::term_id x) {
-        frame f {.term = x, .children = {}, .list = false, .next = 0, .done = {}};
-        if (s.is_compound(x)) {
-          // A proper list: '.'/2 cells ending in [].
-          ll::term_id cursor {x};
-          std::vector<ll::term_id> elements;
-          std::size_t steps {0};
-          while (s.is_compound(cursor) && s.arity(cursor) == 2 && s.symbol(cursor) == ll::term_store::dot_symbol &&
-                 steps < (std::size_t {1} << 26U)) {
-            elements.push_back(s.arg(cursor, 0));
-            cursor = deref(s.arg(cursor, 1));
-            ++steps;
-          }
-          if (s.is_atom(cursor) && s.symbol(cursor) == ll::term_store::nil_symbol) {
-            f.list     = true;
-            f.children = std::move(elements);
-          }
-          else {
-            const auto args {s.args(x)};
-            f.children.assign(args.begin(), args.end());
-          }
-        }
-        return f;
-      };
+                            frame f {.term = x, .children = {}, .list = false, .next = 0, .done = {}};
+                            if (s.is_compound(x)) {
+                              // A proper list: '.'/2 cells ending in [].
+                              ll::term_id              cursor {x};
+                              std::vector<ll::term_id> elements;
+                              std::size_t              steps  {0};
+                              while (s.is_compound(cursor) && s.arity(cursor) == 2 && s.symbol(cursor) == ll::term_store::dot_symbol &&
+                                     steps < (std::size_t {1} << 26U)) {
+                                elements.push_back(s.arg(cursor, 0));
+                                cursor = deref(s.arg(cursor, 1));
+                                ++steps;
+                              }
+                              if (s.is_atom(cursor) && s.symbol(cursor) == ll::term_store::nil_symbol) {
+                                f.list     = true;
+                                f.children = std::move(elements);
+                              }
+                              else {
+                                const auto args {s.args(x)};
+                                f.children.assign(args.begin(), args.end());
+                              }
+                            }
+                            return f;
+                          };
       std::vector<frame> stack;
       stack.push_back(expand(deref(root)));
       ref result;
@@ -308,7 +317,7 @@ namespace logical_binding {
           }
           continue;
         }
-        ref built;
+        ref               built;
         const ll::term_id x {top.term};
         if (s.is_integer(x)) {
           built = new_int(s.value(x));
@@ -366,41 +375,43 @@ namespace logical_binding {
      * The most general unifier of the terms `a` and `b` (texts; a variable named in both is one variable): a dict
      * from each named variable of either to its value, or None when they do not unify.
      */
-    PyObject* unify_text(std::string_view a, std::string_view b, bool occurs_check)
+    PyObject* unify_text(std::string_view a,
+                         std::string_view b,
+                         bool             occurs_check)
     {
       return translated([&] {
-        return logic_checked([&] {
-          ll::term_store          store;
-          const ll::parsed_clause left {on_reader_stack(a.size(), [&] { return ll::parse_term(store, a); })};
-          const ll::parsed_clause right {on_reader_stack(b.size(), [&] { return ll::parse_term(store, b); })};
-          ll::bindings            binds;
-          // A name in both texts is one variable: bind the right's to the left's first.
-          for (const auto& [name, v] : right.variables) {
-            for (const auto& [other, u] : left.variables) {
-              if (name == other) {
-                static_cast<void>(ll::unify(store, binds, v, u, occurs_check));
-              }
-            }
-          }
-          if (!ll::unify(store, binds, left.term, right.term, occurs_check)) {
-            return new_none().release();
-          }
-          ref dict {checked(PyDict_New())};
-          for (const auto* vars : {&left.variables, &right.variables}) {
-            for (const auto& [name, v] : *vars) {
-              const ll::term_id value {ll::resolve(store, binds, v)};
-              const ref         key {new_str(name)};
-              if (PyDict_Contains(dict.get(), key.get()) == 0) {
-                const ref converted {to_python(store, value)};
-                if (PyDict_SetItem(dict.get(), key.get(), converted.get()) != 0) {
-                  throw sb::error_already_set {};
-                }
-              }
-            }
-          }
-          return dict.release();
-        });
-      });
+                          return logic_checked([&] {
+                                                 ll::term_store          store;
+                                                 const ll::parsed_clause left {on_reader_stack(a.size(), [&] { return ll::parse_term(store, a); })};
+                                                 const ll::parsed_clause right {on_reader_stack(b.size(), [&] { return ll::parse_term(store, b); })};
+                                                 ll::bindings            binds;
+                                                 // A name in both texts is one variable: bind the right's to the left's first.
+                                                 for (const auto& [name, v] : right.variables) {
+                                                   for (const auto& [other, u] : left.variables) {
+                                                     if (name == other) {
+                                                       static_cast<void>(ll::unify(store, binds, v, u, occurs_check));
+                                                     }
+                                                   }
+                                                 }
+                                                 if (!ll::unify(store, binds, left.term, right.term, occurs_check)) {
+                                                   return new_none().release();
+                                                 }
+                                                 ref dict {checked(PyDict_New())};
+                                                 for (const auto* vars : {&left.variables, &right.variables}) {
+                                                   for (const auto& [name, v] : *vars) {
+                                                     const ll::term_id value {ll::resolve(store, binds, v)};
+                                                     const ref         key {new_str(name)};
+                                                     if (PyDict_Contains(dict.get(), key.get()) == 0) {
+                                                       const ref converted {to_python(store, value)};
+                                                       if (PyDict_SetItem(dict.get(), key.get(), converted.get()) != 0) {
+                                                         throw sb::error_already_set {};
+                                                       }
+                                                     }
+                                                   }
+                                                 }
+                                                 return dict.release();
+                                               });
+                        });
     }
 
     // ----------------------------------------------------------------------------------------------------------------
@@ -413,14 +424,15 @@ namespace logical_binding {
      */
     struct program_box
     {
-      std::shared_ptr<ll::program> program {std::make_shared<ll::program>()};
-      std::atomic<bool>            busy {false};
+      std::shared_ptr<ll::program> program     {std::make_shared<ll::program>()};
+      std::atomic<bool>            busy        {false};
       std::atomic<bool>            interrupted {false};
 
       program_box() = default;
 
       // The flags do not move: a box moves only before it is shared (into its Python object).
-      program_box(program_box&& other) noexcept : program {std::move(other.program)} {}
+      program_box(program_box&& other) noexcept : program {std::move(other.program)}
+      {}
 
       program_box(const program_box&)            = delete;
       program_box& operator=(const program_box&) = delete;
@@ -433,42 +445,44 @@ namespace logical_binding {
       return sb::class_wrap<program_box>(program_box {});
     }
 
-    PyObject* program_consult(program_box& self, std::string_view source)
+    PyObject* program_consult(program_box&     self,
+                              std::string_view source)
     {
       return translated([&] {
-        const exclusive lock {self.busy, "the program"};
-        return logic_checked([&] {
-          // Copy on write: a query running on the program keeps the version it started with; a consult that fails
-          // leaves the program as it was.
-          auto updated {std::make_shared<ll::program>(*self.program)};
-          on_reader_stack(source.size(), [&] {
-            updated->consult(source);
-            return 0;
-          });
-          self.program = std::move(updated);
-          Py_RETURN_NONE;
-        });
-      });
+                          const exclusive lock {self.busy, "the program"};
+                          return logic_checked([&] {
+                                                 // Copy on write: a query running on the program keeps the version it started with; a consult that fails
+                                                 // leaves the program as it was.
+                                                 auto updated {std::make_shared<ll::program>(*self.program)};
+                                                 on_reader_stack(source.size(), [&] {
+                                                                   updated->consult(source);
+                                                                   return 0;
+                                                                 });
+                                                 self.program = std::move(updated);
+                                                 Py_RETURN_NONE;
+                                               });
+                        });
     }
 
     PyObject* program_counts(program_box& self)
     {
       return translated([&] {
-        const exclusive lock {self.busy, "the program"};
-        return new_tuple(new_uint(self.program->clause_count()), new_uint(self.program->predicate_count()),
-                         new_uint(self.program->queries().size()))
-          .release();
-      });
+                          const exclusive lock {self.busy, "the program"};
+                          return new_tuple(new_uint(self.program->clause_count()), new_uint(self.program->predicate_count()),
+                                           new_uint(self.program->queries().size()))
+                                 .release();
+                        });
     }
 
-    PyObject* program_query_text(program_box& self, PyObject* index)
+    PyObject* program_query_text(program_box& self,
+                                 PyObject   * index)
     {
       return translated([&] {
-        const exclusive lock {self.busy, "the program"};
-        const auto&     queries {self.program->queries()};
-        const auto      i {read_index(index, "query", queries.size())};
-        return new_str(self.program->store().to_string(queries[i].goal)).release();
-      });
+                          const exclusive lock {self.busy, "the program"};
+                          const auto&     queries {self.program->queries()};
+                          const auto      i {read_index(index, "query", queries.size())};
+                          return new_str(self.program->store().to_string(queries[i].goal)).release();
+                        });
     }
 
     PyObject* program_interrupt(program_box& self)
@@ -480,11 +494,11 @@ namespace logical_binding {
     PyObject* new_status(ll::sld_status s)
     {
       switch (s) {
-      case ll::sld_status::running: return new_str("running").release();
-      case ll::sld_status::exhausted: return new_str("exhausted").release();
-      case ll::sld_status::solution_limit: return new_str("solution_limit").release();
-      case ll::sld_status::inference_limit: return new_str("inference_limit").release();
-      default: return new_str("error").release();
+        case ll::sld_status::running: return new_str("running").release();
+        case ll::sld_status::exhausted: return new_str("exhausted").release();
+        case ll::sld_status::solution_limit: return new_str("solution_limit").release();
+        case ll::sld_status::inference_limit: return new_str("inference_limit").release();
+        default: return new_str("error").release();
       }
     }
 
@@ -499,20 +513,23 @@ namespace logical_binding {
     //! A query's search, kept between the batches of its answers.
     struct query_box
     {
-      ref                          owner; // the LogicProgram, for its interrupt flag
-      std::shared_ptr<ll::program> program;
-      std::string                  goal;
-      ll::sld_options              options;
-      std::size_t                  limit; // the caller's inference budget
+      ref                           owner; // the LogicProgram, for its interrupt flag
+      std::shared_ptr<ll::program>  program;
+      std::string                   goal;
+      ll::sld_options               options;
+      std::size_t                   limit; // the caller's inference budget
       std::optional<ll::sld_engine> engine;
-      std::size_t                  given {0};
-      std::size_t                  runs {0};
-      ll::sld_status               status {ll::sld_status::running};
-      std::string                  message;
-      bool                         interrupted {false};
-      std::atomic<bool>            busy {false};
+      std::size_t                   given       {0};
+      std::size_t                   runs        {0};
+      ll::sld_status                status      {ll::sld_status::running};
+      std::string                   message;
+      bool                          interrupted {false};
+      std::atomic<bool>             busy        {false};
 
-      query_box(PyObject* from, std::shared_ptr<ll::program> p, std::string g, const ll::sld_options& o)
+      query_box(PyObject                   * from,
+                std::shared_ptr<ll::program> p,
+                std::string                  g,
+                const ll::sld_options&       o)
         : owner {Py_NewRef(from)}, program {std::move(p)}, goal {std::move(g)}, options {o}, limit {o.max_inferences}
       {}
 
@@ -533,17 +550,17 @@ namespace logical_binding {
       {
         options.max_inferences = budget;
         on_reader_stack(goal.size(), [&] {
-          engine.emplace(*program, goal, options);
-          return 0;
-        });
+                          engine.emplace(*program, goal, options);
+                          return 0;
+                        });
         ++runs;
         without_gil(given > 0, [&] {
-          for (std::size_t i {0}; i < given; ++i) {
-            if (!engine->next()) {
-              break; // cannot happen: a larger budget replays every answer a smaller one gave
-            }
-          }
-        });
+                      for (std::size_t i {0}; i < given; ++i) {
+                        if (!engine->next()) {
+                          break; // cannot happen: a larger budget replays every answer a smaller one gave
+                        }
+                      }
+                    });
       }
     };
 
@@ -552,86 +569,90 @@ namespace logical_binding {
       return sb::class_unwrap<program_box>(object);
     }
 
-    query_box make_query(PyObject* program, std::string_view goal, PyObject* max_inferences, PyObject* max_solutions,
-                         bool occurs_check)
+    query_box make_query(PyObject       * program,
+                         std::string_view goal,
+                         PyObject       * max_inferences,
+                         PyObject       * max_solutions,
+                         bool             occurs_check)
     {
       return translated([&] {
-        program_box&    box {program_of(program)};
-        ll::sld_options options;
-        options.max_inferences = max_inferences == Py_None ? std::numeric_limits<std::size_t>::max()
+                          program_box&    box {program_of(program)};
+                          ll::sld_options options;
+                          options.max_inferences = max_inferences == Py_None ? std::numeric_limits<std::size_t>::max()
                                                            : read_count(max_inferences, "max_inferences",
                                                                         std::numeric_limits<std::size_t>::max());
-        if (max_solutions != Py_None) {
-          options.max_solutions = read_count(max_solutions, "limit", std::numeric_limits<std::size_t>::max());
-        }
-        options.occurs_check = occurs_check;
-        std::shared_ptr<ll::program> snapshot;
-        {
-          const exclusive lock {box.busy, "the program"};
-          snapshot = box.program;
-        }
-        box.interrupted.store(false, std::memory_order_release);
-        query_box q {program, std::move(snapshot), std::string {goal}, options};
-        logic_checked([&] { q.start(std::min(q.limit, first_run_inferences)); });
-        return q;
-      });
+                          if (max_solutions != Py_None) {
+                            options.max_solutions = read_count(max_solutions, "limit", std::numeric_limits<std::size_t>::max());
+                          }
+                          options.occurs_check = occurs_check;
+                          std::shared_ptr<ll::program> snapshot;
+                          {
+                            const exclusive lock {box.busy, "the program"};
+                            snapshot = box.program;
+                          }
+                          box.interrupted.store(false, std::memory_order_release);
+                          query_box q {program, std::move(snapshot), std::string {goal}, options};
+                          logic_checked([&] { q.start(std::min(q.limit, first_run_inferences)); });
+                          return q;
+                        });
     }
 
     //! The next `count` answers at most, each a dict from variable name to value: fewer when the query ends.
-    PyObject* query_take(query_box& self, PyObject* count)
+    PyObject* query_take(query_box& self,
+                         PyObject * count)
     {
       return translated([&] {
-        const exclusive   lock {self.busy, "the query"};
-        const std::size_t wanted {read_count(count, "count", std::size_t {1} << 24U)};
-        ref               batch {checked(PyList_New(0))};
-        std::size_t       taken {0};
-        while (taken < wanted && self.status == ll::sld_status::running) {
-          std::optional<ll::sld_answer> answer {without_gil(true, [&] { return self.engine->next(); })};
-          if (answer) {
-            ref dict {checked(PyDict_New())};
-            for (const ll::sld_binding& b : answer->bindings) {
-              const ref value {text_to_python(b.value)};
-              if (PyDict_SetItemString(dict.get(), b.variable.c_str(), value.get()) != 0) {
-                throw sb::error_already_set {};
-              }
-            }
-            if (PyList_Append(batch.get(), dict.get()) != 0) {
-              throw sb::error_already_set {};
-            }
-            ++self.given;
-            ++taken;
-            continue;
-          }
-          const ll::sld_status ended {self.engine->status()};
-          const std::size_t    budget {self.options.max_inferences};
-          if (ended == ll::sld_status::inference_limit && budget < self.limit) {
-            if (PyErr_CheckSignals() != 0) {
-              throw sb::error_already_set {};
-            }
-            if (program_of(self.owner.get()).interrupted.load(std::memory_order_acquire)) {
-              self.interrupted = true;
-              self.status      = ll::sld_status::inference_limit;
-              break;
-            }
-            const std::size_t next_budget {budget > self.limit / 4 ? self.limit : budget * 4};
-            self.start(next_budget);
-            continue;
-          }
-          self.status  = ended;
-          self.message = self.engine->message();
-        }
-        return batch.release();
-      });
+                          const exclusive   lock {self.busy, "the query"};
+                          const std::size_t wanted {read_count(count, "count", std::size_t {1} << 24U)};
+                          ref               batch {checked(PyList_New(0))};
+                          std::size_t       taken {0};
+                          while (taken < wanted && self.status == ll::sld_status::running) {
+                            std::optional<ll::sld_answer> answer {without_gil(true, [&] { return self.engine->next(); })};
+                            if (answer) {
+                              ref dict {checked(PyDict_New())};
+                              for (const ll::sld_binding& b : answer->bindings) {
+                                const ref value {text_to_python(b.value)};
+                                if (PyDict_SetItemString(dict.get(), b.variable.c_str(), value.get()) != 0) {
+                                  throw sb::error_already_set {};
+                                }
+                              }
+                              if (PyList_Append(batch.get(), dict.get()) != 0) {
+                                throw sb::error_already_set {};
+                              }
+                              ++self.given;
+                              ++taken;
+                              continue;
+                            }
+                            const ll::sld_status ended {self.engine->status()};
+                            const std::size_t    budget {self.options.max_inferences};
+                            if (ended == ll::sld_status::inference_limit && budget < self.limit) {
+                              if (PyErr_CheckSignals() != 0) {
+                                throw sb::error_already_set {};
+                              }
+                              if (program_of(self.owner.get()).interrupted.load(std::memory_order_acquire)) {
+                                self.interrupted = true;
+                                self.status      = ll::sld_status::inference_limit;
+                                break;
+                              }
+                              const std::size_t next_budget {budget > self.limit / 4 ? self.limit : budget * 4};
+                              self.start(next_budget);
+                              continue;
+                            }
+                            self.status  = ended;
+                            self.message = self.engine->message();
+                          }
+                          return batch.release();
+                        });
     }
 
     PyObject* query_state(query_box& self)
     {
       return translated([&] {
-        const exclusive lock {self.busy, "the query"};
-        return new_tuple(ref {new_status(self.status)}, new_uint(self.engine->inferences()), new_str(self.message),
-                         new_uint(self.runs), new_bool(self.interrupted))
-          .release();
-      });
+                          const exclusive lock {self.busy, "the query"};
+                          return new_tuple(ref {new_status(self.status)}, new_uint(self.engine->inferences()), new_str(self.message),
+                                           new_uint(self.runs), new_bool(self.interrupted))
+                                 .release();
+                        });
     }
 
     // ----------------------------------------------------------------------------------------------------------------
@@ -645,7 +666,8 @@ namespace logical_binding {
 
       datalog_box() = default;
 
-      datalog_box(datalog_box&& other) noexcept : program {std::move(other.program)} {}
+      datalog_box(datalog_box&& other) noexcept : program {std::move(other.program)}
+      {}
 
       datalog_box(const datalog_box&)            = delete;
       datalog_box& operator=(const datalog_box&) = delete;
@@ -660,7 +682,8 @@ namespace logical_binding {
 
     //! Runs `body(program)` under the Datalog program's lock, without the GIL, the layer's errors translated.
     template <class F>
-    auto with_datalog(datalog_box& self, F&& body)
+    auto with_datalog(datalog_box& self,
+                      F&&          body)
     {
       const exclusive lock {self.busy, "the Datalog program"};
       return logic_checked([&] { return without_gil(true, [&] { return std::forward<F>(body)(self.program); }); });
@@ -669,71 +692,76 @@ namespace logical_binding {
     ref new_tuples(const std::vector<ll::datalog::tuple>& tuples)
     {
       return new_list(tuples, [](const ll::datalog::tuple& row) {
-        ref tuple {checked(PyTuple_New(static_cast<Py_ssize_t>(row.size())))};
-        for (std::size_t i {0}; i < row.size(); ++i) {
-          PyTuple_SetItem(tuple.get(), static_cast<Py_ssize_t>(i), text_to_python(row[i]).release());
-        }
-        return tuple;
-      });
+                        ref tuple {checked(PyTuple_New(static_cast<Py_ssize_t>(row.size())))};
+                        for (std::size_t i {0}; i < row.size(); ++i) {
+                          PyTuple_SetItem(tuple.get(), static_cast<Py_ssize_t>(i), text_to_python(row[i]).release());
+                        }
+                        return tuple;
+                      });
     }
 
-    PyObject* datalog_consult(datalog_box& self, std::string_view source)
+    PyObject* datalog_consult(datalog_box&     self,
+                              std::string_view source)
     {
       return translated([&] {
-        // A consult that fails leaves the program as it was.
-        with_datalog(self, [&](ll::datalog& p) {
-          ll::datalog updated {p};
-          on_reader_stack(source.size(), [&] {
-            updated.consult(source);
-            return 0;
-          }, false);
-          p = std::move(updated);
-          return 0;
-        });
-        Py_RETURN_NONE;
-      });
+                          // A consult that fails leaves the program as it was.
+                          with_datalog(self, [&](ll::datalog& p) {
+                                         ll::datalog updated {p};
+                                         on_reader_stack(source.size(), [&] {
+                                                           updated.consult(source);
+                                                           return 0;
+                                                         }, false);
+                                         p = std::move(updated);
+                                         return 0;
+                                       });
+                          Py_RETURN_NONE;
+                        });
     }
 
-    PyObject* datalog_query(datalog_box& self, std::string_view goal)
+    PyObject* datalog_query(datalog_box&     self,
+                            std::string_view goal)
     {
       return translated([&] {
-        return new_tuples(with_datalog(self, [&](ll::datalog& p) {
-                 return on_reader_stack(goal.size(), [&] { return p.query(goal); }, false);
-               }))
-          .release();
-      });
+                          return new_tuples(with_datalog(self, [&](ll::datalog& p) {
+                                                           return on_reader_stack(goal.size(), [&] { return p.query(goal); }, false);
+                                                         }))
+                                 .release();
+                        });
     }
 
-    PyObject* datalog_stored_query(datalog_box& self, PyObject* index)
+    PyObject* datalog_stored_query(datalog_box& self,
+                                   PyObject   * index)
     {
       return translated([&] {
-        const std::size_t i {read_count(index, "index", std::numeric_limits<std::size_t>::max())};
-        return new_tuples(with_datalog(self, [&](ll::datalog& p) {
-                 if (i >= p.query_count()) {
-                   raise(PyExc_IndexError, "no such query");
-                 }
-                 return p.query(i);
-               }))
-          .release();
-      });
+                          const std::size_t i {read_count(index, "index", std::numeric_limits<std::size_t>::max())};
+                          return new_tuples(with_datalog(self, [&](ll::datalog& p) {
+                                                           if (i >= p.query_count()) {
+                                                             raise(PyExc_IndexError, "no such query");
+                                                           }
+                                                           return p.query(i);
+                                                         }))
+                                 .release();
+                        });
     }
 
-    PyObject* datalog_facts(datalog_box& self, std::string_view name, PyObject* arity)
+    PyObject* datalog_facts(datalog_box&     self,
+                            std::string_view name,
+                            PyObject       * arity)
     {
       return translated([&] {
-        const std::size_t k {read_count(arity, "arity", std::size_t {1} << 20U)};
-        return new_tuples(with_datalog(self, [&](ll::datalog& p) { return p.facts(name, k); })).release();
-      });
+                          const std::size_t k {read_count(arity, "arity", std::size_t {1} << 20U)};
+                          return new_tuples(with_datalog(self, [&](ll::datalog& p) { return p.facts(name, k); })).release();
+                        });
     }
 
     PyObject* datalog_counts(datalog_box& self)
     {
       return translated([&] {
-        const auto counts {with_datalog(self, [&](ll::datalog& p) {
-          return std::array<std::size_t, 3> {p.fact_count(), p.strata(), p.query_count()};
-        })};
-        return new_tuple(new_uint(counts[0]), new_uint(counts[1]), new_uint(counts[2])).release();
-      });
+                          const auto counts {with_datalog(self, [&](ll::datalog& p) {
+                                                            return std::array<std::size_t, 3> {p.fact_count(), p.strata(), p.query_count()};
+                                                          })};
+                          return new_tuple(new_uint(counts[0]), new_uint(counts[1]), new_uint(counts[2])).release();
+                        });
     }
 
     // ----------------------------------------------------------------------------------------------------------------
@@ -743,8 +771,8 @@ namespace logical_binding {
     ll::formula formula_parse(std::string_view text)
     {
       return translated([&] {
-        return logic_checked([&] { return on_reader_stack(text.size(), [&] { return ll::formula::parse(text); }); });
-      });
+                          return logic_checked([&] { return on_reader_stack(text.size(), [&] { return ll::formula::parse(text); }); });
+                        });
     }
 
     ll::formula formula_variable(std::string_view name)
@@ -758,19 +786,21 @@ namespace logical_binding {
     }
 
     //! `op` 0 ¬a (b ignored), 1 a ∧ b, 2 a ∨ b, 3 a ⊕ b, 4 a → b, 5 a ↔ b.
-    ll::formula formula_combine(PyObject* op, const ll::formula& a, const ll::formula& b)
+    ll::formula formula_combine(PyObject         * op,
+                                const ll::formula& a,
+                                const ll::formula& b)
     {
       return translated([&] {
-        switch (read_integer(op, "op")) {
-        case 0: return !a;
-        case 1: return a & b;
-        case 2: return a | b;
-        case 3: return a ^ b;
-        case 4: return implies(a, b);
-        case 5: return iff(a, b);
-        default: raise(PyExc_ValueError, "op must lie in [0, 5]");
-        }
-      });
+                          switch (read_integer(op, "op")) {
+                            case 0: return !a;
+                            case 1: return a & b;
+                            case 2: return a | b;
+                            case 3: return a ^ b;
+                            case 4: return implies(a, b);
+                            case 5: return iff(a, b);
+                            default: raise(PyExc_ValueError, "op must lie in [0, 5]");
+                          }
+                        });
     }
 
     PyObject* formula_text(const ll::formula& f)
@@ -781,74 +811,76 @@ namespace logical_binding {
     PyObject* formula_variables(const ll::formula& f)
     {
       return translated([&] {
-        ref list {checked(PyList_New(static_cast<Py_ssize_t>(f.variable_count())))};
-        for (std::size_t i {0}; i < f.variable_count(); ++i) {
-          PyList_SetItem(list.get(), static_cast<Py_ssize_t>(i), new_str(f.variable_name(i)).release());
-        }
-        return list.release();
-      });
+                          ref list {checked(PyList_New(static_cast<Py_ssize_t>(f.variable_count())))};
+                          for (std::size_t i {0}; i < f.variable_count(); ++i) {
+                            PyList_SetItem(list.get(), static_cast<Py_ssize_t>(i), new_str(f.variable_name(i)).release());
+                          }
+                          return list.release();
+                        });
     }
 
-    PyObject* formula_evaluate(const ll::formula& f, PyObject* assignment)
+    PyObject* formula_evaluate(const ll::formula& f,
+                               PyObject         * assignment)
     {
       return translated([&] {
-        const std::vector<bool> values {
-          read_vector<bool>(assignment, "the assignment", [](PyObject* item) { return sb::caster<bool>::from_python(item); })};
-        if (values.size() != f.variable_count()) {
-          raise(PyExc_ValueError, "the assignment needs one value per variable");
-        }
-        return new_bool(f.evaluate(values)).release();
-      });
+                          const std::vector<bool> values {
+                            read_vector<bool>(assignment, "the assignment", [](PyObject* item) { return sb::caster<bool>::from_python(item); })};
+                          if (values.size() != f.variable_count()) {
+                            raise(PyExc_ValueError, "the assignment needs one value per variable");
+                          }
+                          return new_bool(f.evaluate(values)).release();
+                        });
     }
 
     //! The truth table as an int: bit k is the value under the assignment giving variable i the bit i of k.
     PyObject* formula_truth_table(const ll::formula& f)
     {
       return translated([&] {
-        const logical::dynamic_bitset table {without_gil(f.variable_count() >= 12, [&] { return f.truth_table(); })};
-        std::string                   hex;
-        const std::size_t             digits {(table.size() + 3) / 4};
-        for (std::size_t d {digits}; d > 0; --d) {
-          unsigned nibble {0};
-          for (std::size_t b {0}; b < 4; ++b) {
-            const std::size_t bit {((d - 1) * 4) + b};
-            if (bit < table.size() && table.test(bit)) {
-              nibble |= 1U << b;
-            }
-          }
-          hex += "0123456789abcdef"[nibble];
-        }
-        return checked(PyLong_FromString(hex.c_str(), nullptr, 16)).release();
-      });
+                          const logical::dynamic_bitset table {without_gil(f.variable_count() >= 12, [&] { return f.truth_table(); })};
+                          std::string                   hex;
+                          const std::size_t             digits {(table.size() + 3) / 4};
+                          for (std::size_t d {digits}; d > 0; --d) {
+                            unsigned nibble {0};
+                            for (std::size_t b {0}; b < 4; ++b) {
+                              const std::size_t bit {((d - 1) * 4) + b};
+                              if (bit < table.size() && table.test(bit)) {
+                                nibble |= 1U << b;
+                              }
+                            }
+                            hex += "0123456789abcdef"[nibble];
+                          }
+                          return checked(PyLong_FromString(hex.c_str(), nullptr, 16)).release();
+                        });
     }
 
     PyObject* formula_model_count(const ll::formula& f)
     {
       return translated([&] {
-        return new_uint(without_gil(f.variable_count() >= 12, [&] { return f.model_count(); })).release();
-      });
+                          return new_uint(without_gil(f.variable_count() >= 12, [&] { return f.model_count(); })).release();
+                        });
     }
 
     PyObject* formula_satisfiable(const ll::formula& f)
     {
       return translated([&] {
-        return new_bool(without_gil(f.variable_count() >= 12, [&] { return f.satisfiable(); })).release();
-      });
+                          return new_bool(without_gil(f.variable_count() >= 12, [&] { return f.satisfiable(); })).release();
+                        });
     }
 
     PyObject* formula_tautology(const ll::formula& f)
     {
       return translated([&] {
-        return new_bool(without_gil(f.variable_count() >= 12, [&] { return f.tautology(); })).release();
-      });
+                          return new_bool(without_gil(f.variable_count() >= 12, [&] { return f.tautology(); })).release();
+                        });
     }
 
-    PyObject* formula_equivalent(const ll::formula& a, const ll::formula& b)
+    PyObject* formula_equivalent(const ll::formula& a,
+                                 const ll::formula& b)
     {
       return translated([&] {
-        return new_bool(without_gil(a.variable_count() + b.variable_count() >= 12, [&] { return equivalent(a, b); }))
-          .release();
-      });
+                          return new_bool(without_gil(a.variable_count() + b.variable_count() >= 12, [&] { return equivalent(a, b); }))
+                                 .release();
+                        });
     }
 
     ll::formula formula_nnf(const ll::formula& f)
@@ -866,7 +898,8 @@ namespace logical_binding {
       return translated([&] { return new_uint(f.size()).release(); });
     }
 
-    bool formula_identical(const ll::formula& a, const ll::formula& b)
+    bool formula_identical(const ll::formula& a,
+                           const ll::formula& b)
     {
       return a == b;
     }
@@ -877,19 +910,19 @@ namespace logical_binding {
                        new_list(c.clauses, [](const std::vector<std::int32_t>& clause) { return new_int_list(clause); }));
     }
 
-    PyObject* formula_to_cnf(const ll::formula& f, PyObject* max_clauses)
+    PyObject* formula_to_cnf(const ll::formula& f,
+                             PyObject         * max_clauses)
     {
       return translated([&] {
-        const std::size_t limit {read_count(max_clauses, "max_clauses", std::numeric_limits<std::size_t>::max())};
-        return new_cnf(without_gil(f.size() >= 64, [&] { return f.to_cnf(limit); })).release();
-      });
+                          const std::size_t limit {read_count(max_clauses, "max_clauses", std::numeric_limits<std::size_t>::max())};
+                          return new_cnf(without_gil(f.size() >= 64, [&] { return f.to_cnf(limit); })).release();
+                        });
     }
 
     PyObject* formula_tseitin(const ll::formula& f)
     {
       return translated([&] { return new_cnf(without_gil(f.size() >= 64, [&] { return f.tseitin(); })).release(); });
     }
-
   } // namespace
 
   void register_logic(module& m)
@@ -897,47 +930,46 @@ namespace logical_binding {
     m.def<&set_types>("logic_set_types", "logic_set_types(Atom, Var, Term, ParseError)\nThe Python types of terms.",
                       sb::arg("atom"), sb::arg("var"), sb::arg("term"), sb::arg("parse_error"));
     m.def<&unify_text>("logic_unify", "logic_unify(a, b, occurs_check) -> dict | None\nThe most general unifier of two "
-                                      "terms read from text.",
+                       "terms read from text.",
                        sb::arg("a"), sb::arg("b"), sb::arg("occurs_check") = true);
     m.type<program_box>("logical._logical.LogicProgram")
-      .def<&program_consult>("consult", "consult(text)\nAdds the clauses of a Prolog text, and records its queries.")
-      .def<&program_counts>("counts", "counts() -> (clauses, predicates, queries)")
-      .def<&program_query_text>("query_text", "query_text(i) -> str\nThe goal of a query read by consult.")
-      .def<&program_interrupt>("interrupt", "interrupt()\nStops the queries running on this program.");
+    .def<&program_consult>("consult", "consult(text)\nAdds the clauses of a Prolog text, and records its queries.")
+    .def<&program_counts>("counts", "counts() -> (clauses, predicates, queries)")
+    .def<&program_query_text>("query_text", "query_text(i) -> str\nThe goal of a query read by consult.")
+    .def<&program_interrupt>("interrupt", "interrupt()\nStops the queries running on this program.");
     m.def<&new_program>("logic_program", "logic_program() -> LogicProgram\nAn empty program.");
     m.type<query_box>("logical._logical.LogicQuery")
-      .def_init<&make_query>(sb::arg("program"), sb::arg("goal"), sb::arg("max_inferences"), sb::arg("limit"),
-                             sb::arg("occurs_check"))
-      .def<&query_take>("take", "take(count) -> list[dict]\nThe next answers, count at most.")
-      .def<&query_state>("state", "state() -> (status, inferences, message, runs, interrupted)");
+    .def_init<&make_query>(sb::arg("program"), sb::arg("goal"), sb::arg("max_inferences"), sb::arg("limit"),
+                           sb::arg("occurs_check"))
+    .def<&query_take>("take", "take(count) -> list[dict]\nThe next answers, count at most.")
+    .def<&query_state>("state", "state() -> (status, inferences, message, runs, interrupted)");
     m.type<datalog_box>("logical._logical.Datalog")
-      .def<&datalog_consult>("consult", "consult(text)\nAdds facts, rules and queries.")
-      .def<&datalog_query>("query", "query(goal) -> list[tuple]\nThe answers, sorted.")
-      .def<&datalog_stored_query>("stored_query", "stored_query(i) -> list[tuple]\nThe answers of a query read by "
-                                                  "consult.")
-      .def<&datalog_facts>("facts", "facts(name, arity) -> list[tuple]\nThe tuples of a relation in the model.")
-      .def<&datalog_counts>("counts", "counts() -> (facts, strata, queries)");
+    .def<&datalog_consult>("consult", "consult(text)\nAdds facts, rules and queries.")
+    .def<&datalog_query>("query", "query(goal) -> list[tuple]\nThe answers, sorted.")
+    .def<&datalog_stored_query>("stored_query", "stored_query(i) -> list[tuple]\nThe answers of a query read by "
+                                "consult.")
+    .def<&datalog_facts>("facts", "facts(name, arity) -> list[tuple]\nThe tuples of a relation in the model.")
+    .def<&datalog_counts>("counts", "counts() -> (facts, strata, queries)");
     m.def<&new_datalog>("logic_datalog", "logic_datalog() -> Datalog\nAn empty Datalog program.");
     m.type<ll::formula>("logical._logical.Formula")
-      .def_richcompare<&formula_identical>()
-      .def<&formula_text>("text", "text() -> str")
-      .def<&formula_variables>("variables", "variables() -> list[str]")
-      .def<&formula_evaluate>("evaluate", "evaluate(values) -> bool\nOne value per variable, in order.")
-      .def<&formula_truth_table>("truth_table", "truth_table() -> int\nBit k: the value under assignment k.")
-      .def<&formula_model_count>("model_count", "model_count() -> int")
-      .def<&formula_satisfiable>("satisfiable", "satisfiable() -> bool")
-      .def<&formula_tautology>("tautology", "tautology() -> bool")
-      .def<&formula_equivalent>("equivalent", "equivalent(other) -> bool")
-      .def<&formula_nnf>("nnf", "nnf() -> Formula")
-      .def<&formula_simplify>("simplify", "simplify() -> Formula")
-      .def<&formula_size>("size", "size() -> int\nThe nodes of the DAG.")
-      .def<&formula_to_cnf>("to_cnf", "to_cnf(max_clauses) -> (variables, clauses)")
-      .def<&formula_tseitin>("tseitin", "tseitin() -> (variables, clauses)");
+    .def_richcompare<&formula_identical>()
+    .def<&formula_text>("text", "text() -> str")
+    .def<&formula_variables>("variables", "variables() -> list[str]")
+    .def<&formula_evaluate>("evaluate", "evaluate(values) -> bool\nOne value per variable, in order.")
+    .def<&formula_truth_table>("truth_table", "truth_table() -> int\nBit k: the value under assignment k.")
+    .def<&formula_model_count>("model_count", "model_count() -> int")
+    .def<&formula_satisfiable>("satisfiable", "satisfiable() -> bool")
+    .def<&formula_tautology>("tautology", "tautology() -> bool")
+    .def<&formula_equivalent>("equivalent", "equivalent(other) -> bool")
+    .def<&formula_nnf>("nnf", "nnf() -> Formula")
+    .def<&formula_simplify>("simplify", "simplify() -> Formula")
+    .def<&formula_size>("size", "size() -> int\nThe nodes of the DAG.")
+    .def<&formula_to_cnf>("to_cnf", "to_cnf(max_clauses) -> (variables, clauses)")
+    .def<&formula_tseitin>("tseitin", "tseitin() -> (variables, clauses)");
     m.def<&formula_parse>("logic_formula_parse", "logic_formula_parse(text) -> Formula");
     m.def<&formula_variable>("logic_formula_variable", "logic_formula_variable(name) -> Formula");
     m.def<&formula_constant>("logic_formula_constant", "logic_formula_constant(value) -> Formula");
     m.def<&formula_combine>("logic_formula_combine", "logic_formula_combine(op, a, b) -> Formula\nop 0 not a, 1 and, "
-                                                     "2 or, 3 xor, 4 implies, 5 iff.");
+                            "2 or, 3 xor, 4 implies, 5 iff.");
   }
-
 } // namespace logical_binding

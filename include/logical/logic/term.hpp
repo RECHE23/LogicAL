@@ -48,18 +48,19 @@ namespace logical::logic {
   namespace detail {
 
     //! \brief Appends the decimal digits of `value` to `out` (constant-evaluable, unlike `std::to_string`).
-    constexpr void append_integer(std::string& out, std::int64_t value)
+    constexpr void append_integer(std::string& out,
+                                  std::int64_t value)
     {
       // Work on the magnitude as unsigned so that the most negative value has one.
-      std::uint64_t magnitude {value < 0 ? std::uint64_t {0} - static_cast<std::uint64_t>(value)
+      std::uint64_t magnitude  {value < 0 ? std::uint64_t {0} - static_cast<std::uint64_t>(value)
                                          : static_cast<std::uint64_t>(value)};
       char          digits[20] {};
-      std::size_t   count {0};
+      std::size_t   count      {0};
       digits[count++] = static_cast<char>('0' + static_cast<int>(magnitude % 10U));
-      magnitude /= 10U;
+      magnitude      /= 10U;
       while (magnitude != 0) {
         digits[count++] = static_cast<char>('0' + static_cast<int>(magnitude % 10U));
-        magnitude /= 10U;
+        magnitude      /= 10U;
       }
       if (value < 0) {
         out += '-';
@@ -77,9 +78,21 @@ namespace logical::logic {
       return out;
     }
 
-    [[nodiscard]] constexpr bool is_lower(char c) noexcept { return c >= 'a' && c <= 'z'; }
-    [[nodiscard]] constexpr bool is_upper(char c) noexcept { return c >= 'A' && c <= 'Z'; }
-    [[nodiscard]] constexpr bool is_digit(char c) noexcept { return c >= '0' && c <= '9'; }
+    [[nodiscard]] constexpr bool is_lower(char c) noexcept
+    {
+      return c >= 'a' && c <= 'z';
+    }
+
+    [[nodiscard]] constexpr bool is_upper(char c) noexcept
+    {
+      return c >= 'A' && c <= 'Z';
+    }
+
+    [[nodiscard]] constexpr bool is_digit(char c) noexcept
+    {
+      return c >= '0' && c <= '9';
+    }
+
     [[nodiscard]] constexpr bool is_alnum(char c) noexcept
     {
       return is_lower(c) || is_upper(c) || is_digit(c) || c == '_';
@@ -108,7 +121,8 @@ namespace logical::logic {
     }
 
     //! \brief Appends `name` as an atom that reads back as itself: quoted, with `'` and `\` escaped, when needed.
-    constexpr void append_atom(std::string& out, std::string_view name)
+    constexpr void append_atom(std::string&     out,
+                               std::string_view name)
     {
       if (atom_needs_no_quotes(name)) {
         out += name;
@@ -119,17 +133,19 @@ namespace logical::logic {
         if (c == '\'' || c == '\\') {
           out += '\\';
           out += c;
-        } else if (c == '\n') {
+        }
+        else if (c == '\n') {
           out += "\\n";
-        } else if (c == '\t') {
+        }
+        else if (c == '\t') {
           out += "\\t";
-        } else {
+        }
+        else {
           out += c;
         }
       }
       out += '\'';
     }
-
   } // namespace detail
 
   /*!
@@ -140,6 +156,7 @@ namespace logical::logic {
   class symbol_table
   {
   public:
+
     constexpr symbol_table() = default;
 
     /*!
@@ -194,9 +211,13 @@ namespace logical::logic {
     }
 
     //! \brief The number of names interned.
-    [[nodiscard]] constexpr std::size_t size() const noexcept { return names_.size(); }
+    [[nodiscard]] constexpr std::size_t size() const noexcept
+    {
+      return names_.size();
+    }
 
   private:
+
     [[nodiscard]] static constexpr std::uint64_t hash(std::string_view name) noexcept
     {
       std::uint64_t h {0xCBF29CE484222325ULL};
@@ -222,7 +243,7 @@ namespace logical::logic {
     {
       const std::size_t capacity {slots_.empty() ? std::size_t {16} : slots_.size() * 2};
       slots_.assign(capacity, no_id);
-      const std::size_t mask {capacity - 1};
+      const std::size_t mask     {capacity - 1};
       for (std::size_t id {0}; id < names_.size(); ++id) {
         std::size_t slot {static_cast<std::size_t>(hash(names_[id])) & mask};
         while (slots_[slot] != no_id) {
@@ -247,13 +268,15 @@ namespace logical::logic {
   class term_store
   {
   public:
+
     //! \brief The extent of a store at one moment, to roll it back to with `truncate`.
     struct mark
     {
       std::size_t cells {0}; //!< The number of term cells.
-      std::size_t args {0};  //!< The number of argument slots.
+      std::size_t args  {0}; //!< The number of argument slots.
 
-      [[nodiscard]] friend constexpr bool operator==(const mark&, const mark&) noexcept = default;
+      [[nodiscard]] friend constexpr bool operator==(const mark&,
+                                                     const mark&) noexcept = default;
     };
 
     //! \brief The id of the list constructor functor `'.'`, interned first by every store.
@@ -269,16 +292,26 @@ namespace logical::logic {
     }
 
     //! \brief The symbol table (to intern names ahead of building terms).
-    [[nodiscard]] constexpr symbol_table& symbols() noexcept { return symbols_; }
+    [[nodiscard]] constexpr symbol_table& symbols() noexcept
+    {
+      return symbols_;
+    }
+
     //! \brief The symbol table.
-    [[nodiscard]] constexpr const symbol_table& symbols() const noexcept { return symbols_; }
+    [[nodiscard]] constexpr const symbol_table& symbols() const noexcept
+    {
+      return symbols_;
+    }
 
     /*!
      * \brief A new atom.
      * \param name Its name.
      * \return Its id.
      */
-    constexpr term_id atom(std::string_view name) { return atom(symbols_.intern(name)); }
+    constexpr term_id atom(std::string_view name)
+    {
+      return atom(symbols_.intern(name));
+    }
 
     /*!
      * \brief A new atom.
@@ -321,7 +354,8 @@ namespace logical::logic {
      * \throws std::invalid_argument When `args` is empty.
      * \throws std::out_of_range When an argument is not a term of this store.
      */
-    constexpr term_id compound(std::string_view functor, std::span<const term_id> args)
+    constexpr term_id compound(std::string_view         functor,
+                               std::span<const term_id> args)
     {
       return compound(symbols_.intern(functor), args);
     }
@@ -334,7 +368,8 @@ namespace logical::logic {
      * \throws std::invalid_argument When `args` is empty.
      * \throws std::out_of_range When `functor` or an argument is not of this store.
      */
-    constexpr term_id compound(symbol_id functor, std::span<const term_id> args)
+    constexpr term_id compound(symbol_id                functor,
+                               std::span<const term_id> args)
     {
       check_symbol(functor);
       if (args.empty()) {
@@ -359,7 +394,8 @@ namespace logical::logic {
      * \return Its id (a new `[]` when both are empty).
      * \throws std::out_of_range When an element or the tail is not a term of this store.
      */
-    constexpr term_id list(std::span<const term_id> elements, term_id tail = no_id)
+    constexpr term_id list(std::span<const term_id> elements,
+                           term_id                  tail = no_id)
     {
       term_id rest {tail == no_id ? atom(nil_symbol) : tail};
       check_term(rest);
@@ -371,10 +407,16 @@ namespace logical::logic {
     }
 
     //! \brief The number of terms (cells); the ids are `0 … size() - 1`.
-    [[nodiscard]] constexpr std::size_t size() const noexcept { return cells_.size(); }
+    [[nodiscard]] constexpr std::size_t size() const noexcept
+    {
+      return cells_.size();
+    }
 
     //! \brief The present extent, to `truncate` back to.
-    [[nodiscard]] constexpr mark top() const noexcept { return {.cells = cells_.size(), .args = args_.size()}; }
+    [[nodiscard]] constexpr mark top() const noexcept
+    {
+      return {.cells = cells_.size(), .args = args_.size()};
+    }
 
     /*!
      * \brief Removes every term created after `m` was taken; their ids become invalid.
@@ -391,16 +433,34 @@ namespace logical::logic {
     }
 
     //! \brief The kind of term `t`.
-    [[nodiscard]] constexpr term_kind kind(term_id t) const { return cell_of(t).kind; }
+    [[nodiscard]] constexpr term_kind kind(term_id t) const
+    {
+      return cell_of(t).kind;
+    }
 
     //! \brief Whether `t` is an atom.
-    [[nodiscard]] constexpr bool is_atom(term_id t) const { return kind(t) == term_kind::atom; }
+    [[nodiscard]] constexpr bool is_atom(term_id t) const
+    {
+      return kind(t) == term_kind::atom;
+    }
+
     //! \brief Whether `t` is an integer.
-    [[nodiscard]] constexpr bool is_integer(term_id t) const { return kind(t) == term_kind::integer; }
+    [[nodiscard]] constexpr bool is_integer(term_id t) const
+    {
+      return kind(t) == term_kind::integer;
+    }
+
     //! \brief Whether `t` is a variable.
-    [[nodiscard]] constexpr bool is_variable(term_id t) const { return kind(t) == term_kind::variable; }
+    [[nodiscard]] constexpr bool is_variable(term_id t) const
+    {
+      return kind(t) == term_kind::variable;
+    }
+
     //! \brief Whether `t` is a compound term.
-    [[nodiscard]] constexpr bool is_compound(term_id t) const { return kind(t) == term_kind::compound; }
+    [[nodiscard]] constexpr bool is_compound(term_id t) const
+    {
+      return kind(t) == term_kind::compound;
+    }
 
     /*!
      * \brief The name symbol of an atom or a compound term's functor, or a variable's name (`no_id` when unnamed).
@@ -426,14 +486,18 @@ namespace logical::logic {
     }
 
     //! \brief The number of arguments: positive for a compound term, 0 for any other.
-    [[nodiscard]] constexpr std::size_t arity(term_id t) const { return cell_of(t).arity; }
+    [[nodiscard]] constexpr std::size_t arity(term_id t) const
+    {
+      return cell_of(t).arity;
+    }
 
     /*!
      * \brief Argument `i` (from 0) of a compound term.
      * \throws std::invalid_argument When `t` is not compound.
      * \throws std::out_of_range When `i` is not below its arity.
      */
-    [[nodiscard]] constexpr term_id arg(term_id t, std::size_t i) const
+    [[nodiscard]] constexpr term_id arg(term_id     t,
+                                        std::size_t i) const
     {
       const cell& c {cell_of(t)};
       if (c.kind != term_kind::compound) {
@@ -471,7 +535,8 @@ namespace logical::logic {
      * \brief Whether `a` and `b` are the same term: same atoms and integers, the same variables (by id), the same
      *        functors over equal arguments. Bindings are not followed.
      */
-    [[nodiscard]] constexpr bool equal(term_id a, term_id b) const
+    [[nodiscard]] constexpr bool equal(term_id a,
+                                       term_id b) const
     {
       check_term(a);
       check_term(b);
@@ -505,7 +570,7 @@ namespace logical::logic {
       while (!pending.empty()) {
         const term_id x {pending.back()};
         pending.pop_back();
-        const cell& c {cells_[x]};
+        const cell& c   {cells_[x]};
         if (c.kind == term_kind::variable) {
           bool seen {false};
           for (const term_id v : found) {
@@ -523,7 +588,10 @@ namespace logical::logic {
     }
 
     //! \brief Whether `t` holds no variable.
-    [[nodiscard]] constexpr bool is_ground(term_id t) const { return variables(t).empty(); }
+    [[nodiscard]] constexpr bool is_ground(term_id t) const
+    {
+      return variables(t).empty();
+    }
 
     /*!
      * \brief A copy of `t` with every variable replaced by a fresh one (same name), its cells contiguous: the
@@ -574,11 +642,11 @@ namespace logical::logic {
       // are found by skipping whole subtrees, so the size of each subtree is computed first.
       std::vector<std::size_t> extent(source.size(), 1);
       for (std::size_t k {source.size()}; k > 0; --k) {
-        const cell& c {cells_[source[k - 1]]};
+        const cell& c     {cells_[source[k - 1]]};
         std::size_t child {k};
         for (std::uint32_t a {0}; a < c.arity; ++a) {
           extent[k - 1] += extent[child];
-          child += extent[child];
+          child         += extent[child];
         }
       }
       for (std::size_t k {0}; k < source.size(); ++k) {
@@ -586,7 +654,7 @@ namespace logical::logic {
         if (c.kind != term_kind::compound) {
           continue;
         }
-        cell& out {cells_[image[k]]};
+        cell& out         {cells_[image[k]]};
         out.args = static_cast<std::uint32_t>(args_.size());
         std::size_t child {k + 1};
         for (std::uint32_t a {0}; a < c.arity; ++a) {
@@ -606,13 +674,14 @@ namespace logical::logic {
      * \return The amount added to the id of every cell of the block.
      * \throws std::out_of_range When the marks are not an ordered extent of this store.
      */
-    constexpr term_id relocate(const mark& from, const mark& to)
+    constexpr term_id relocate(const mark& from,
+                               const mark& to)
     {
       if (from.cells > to.cells || from.args > to.args || to.cells > cells_.size() || to.args > args_.size()) {
         throw std::out_of_range("logical::logic::term_store: bad block");
       }
       const auto cell_offset {static_cast<term_id>(cells_.size() - from.cells)};
-      const auto arg_offset {static_cast<std::uint32_t>(args_.size() - from.args)};
+      const auto arg_offset  {static_cast<std::uint32_t>(args_.size() - from.args)};
       for (std::size_t k {from.cells}; k < to.cells; ++k) {
         cell c {cells_[k]};
         if (c.kind == term_kind::compound) {
@@ -641,7 +710,8 @@ namespace logical::logic {
      * \param binds Bindings of this store's variables.
      * \return The text; a cycle through bindings prints as `...` where it closes.
      */
-    [[nodiscard]] constexpr std::string to_string(term_id t, const bindings& binds) const;
+    [[nodiscard]] constexpr std::string to_string(term_id         t,
+                                                  const bindings& binds) const;
 
     //! \brief Throws `std::out_of_range` unless `t` is a term of this store.
     constexpr void check_term(term_id t) const
@@ -652,16 +722,18 @@ namespace logical::logic {
     }
 
   private:
+
     struct cell
     {
-      term_kind     kind {term_kind::atom};
+      term_kind     kind   {term_kind::atom};
       symbol_id     symbol {no_id};
-      std::uint32_t arity {0};
-      std::uint32_t args {0};
-      std::int64_t  value {0};
+      std::uint32_t arity  {0};
+      std::uint32_t args   {0};
+      std::int64_t  value  {0};
     };
 
-    [[nodiscard]] static constexpr bool same_functor(const cell& a, const cell& b) noexcept
+    [[nodiscard]] static constexpr bool same_functor(const cell& a,
+                                                     const cell& b) noexcept
     {
       if (a.kind != b.kind) {
         return false;
@@ -705,6 +777,7 @@ namespace logical::logic {
   class bindings
   {
   public:
+
     constexpr bindings() = default;
 
     /*!
@@ -728,7 +801,8 @@ namespace logical::logic {
      * \brief Binds the unbound variable `v` to `t`, and records it on the trail.
      * \throws std::invalid_argument When `v` is already bound.
      */
-    constexpr void bind(term_id v, term_id t)
+    constexpr void bind(term_id v,
+                        term_id t)
     {
       if (v >= value_.size()) {
         value_.resize(static_cast<std::size_t>(v) + 1 + (value_.size() / 2), no_id);
@@ -741,7 +815,10 @@ namespace logical::logic {
     }
 
     //! \brief The number of bindings made and not undone: a point to `undo` back to.
-    [[nodiscard]] constexpr std::size_t trail_size() const noexcept { return trail_.size(); }
+    [[nodiscard]] constexpr std::size_t trail_size() const noexcept
+    {
+      return trail_.size();
+    }
 
     /*!
      * \brief Undoes the bindings made since the trail had `size` entries.
@@ -759,9 +836,13 @@ namespace logical::logic {
     }
 
     //! \brief The variables bound, oldest first.
-    [[nodiscard]] constexpr const std::vector<term_id>& trail() const noexcept { return trail_; }
+    [[nodiscard]] constexpr const std::vector<term_id>& trail() const noexcept
+    {
+      return trail_;
+    }
 
   private:
+
     std::vector<term_id> value_;
     std::vector<term_id> trail_;
   };
@@ -775,7 +856,9 @@ namespace logical::logic {
      *        call sharing that vector (the canonical form of an answer); without, by name or as `_G<id>`. With
      *        `binds`, bound variables are replaced by their values.
      */
-    [[nodiscard]] constexpr std::string write_term(const term_store& store, term_id t, const bindings* binds,
+    [[nodiscard]] constexpr std::string write_term(const term_store&     store,
+                                                   term_id               t,
+                                                   const bindings      * binds,
                                                    std::vector<term_id>* naming)
     {
       auto deref = [binds](term_id x) { return binds == nullptr ? x : binds->deref(x); };
@@ -789,14 +872,14 @@ namespace logical::logic {
       std::string       out;
       std::vector<item> pending {{step::term, t, {}}};
       std::vector<bool> open; // compound cells being written: a binding cycle closes on one of them
-      auto enter = [&](term_id c) {
-        if (open.size() <= c) {
-          open.resize(static_cast<std::size_t>(c) + 1, false);
-        }
-        const bool was {open[c]};
-        open[c] = true;
-        return !was;
-      };
+      auto              enter = [&](term_id c) {
+                                  if (open.size() <= c) {
+                                    open.resize(static_cast<std::size_t>(c) + 1, false);
+                                  }
+                                  const bool was {open[c]};
+                                  open[c] = true;
+                                  return !was;
+                                };
       while (!pending.empty()) {
         const item it {pending.back()};
         pending.pop_back();
@@ -819,9 +902,11 @@ namespace logical::logic {
             pending.push_back({step::leave, x, {}});
             pending.push_back({step::list_rest, store.arg(x, 1), {}});
             pending.push_back({step::term, store.arg(x, 0), {}});
-          } else if (store.is_atom(x) && store.symbol(x) == term_store::nil_symbol) {
+          }
+          else if (store.is_atom(x) && store.symbol(x) == term_store::nil_symbol) {
             out += ']';
-          } else {
+          }
+          else {
             out += '|';
             pending.push_back({step::text, 0, "]"});
             pending.push_back({step::term, x, {}});
@@ -829,59 +914,60 @@ namespace logical::logic {
           continue;
         }
         switch (store.kind(x)) {
-        case term_kind::atom:
-          append_atom(out, store.name(x));
-          break;
-        case term_kind::integer:
-          append_integer(out, store.value(x));
-          break;
-        case term_kind::variable:
-          if (naming != nullptr) {
-            std::size_t index {naming->size()};
-            for (std::size_t k {0}; k < naming->size(); ++k) {
-              if ((*naming)[k] == x) {
-                index = k;
+          case term_kind::atom:
+            append_atom(out, store.name(x));
+            break;
+          case term_kind::integer:
+            append_integer(out, store.value(x));
+            break;
+          case term_kind::variable:
+            if (naming != nullptr) {
+              std::size_t index {naming->size()};
+              for (std::size_t k {0}; k < naming->size(); ++k) {
+                if ((*naming)[k] == x) {
+                  index = k;
+                }
+              }
+              if (index == naming->size()) {
+                naming->push_back(x);
+              }
+              out += '_';
+              append_integer(out, static_cast<std::int64_t>(index));
+            }
+            else if (store.symbol(x) != no_id) {
+              out += store.name(x);
+            }
+            else {
+              out += "_G";
+              append_integer(out, static_cast<std::int64_t>(x));
+            }
+            break;
+          default: // compound
+            if (!enter(x)) {
+              out += "...";
+              break;
+            }
+            pending.push_back({step::leave, x, {}});
+            if (store.symbol(x) == term_store::dot_symbol && store.arity(x) == 2) {
+              out += '[';
+              pending.push_back({step::list_rest, store.arg(x, 1), {}});
+              pending.push_back({step::term, store.arg(x, 0), {}});
+              break;
+            }
+            append_atom(out, store.name(x));
+            out += '(';
+            pending.push_back({step::text, 0, ")"});
+            for (std::size_t k {store.arity(x)}; k > 0; --k) {
+              pending.push_back({step::term, store.arg(x, k - 1), {}});
+              if (k > 1) {
+                pending.push_back({step::text, 0, ","});
               }
             }
-            if (index == naming->size()) {
-              naming->push_back(x);
-            }
-            out += '_';
-            append_integer(out, static_cast<std::int64_t>(index));
-          } else if (store.symbol(x) != no_id) {
-            out += store.name(x);
-          } else {
-            out += "_G";
-            append_integer(out, static_cast<std::int64_t>(x));
-          }
-          break;
-        default: // compound
-          if (!enter(x)) {
-            out += "...";
             break;
-          }
-          pending.push_back({step::leave, x, {}});
-          if (store.symbol(x) == term_store::dot_symbol && store.arity(x) == 2) {
-            out += '[';
-            pending.push_back({step::list_rest, store.arg(x, 1), {}});
-            pending.push_back({step::term, store.arg(x, 0), {}});
-            break;
-          }
-          append_atom(out, store.name(x));
-          out += '(';
-          pending.push_back({step::text, 0, ")"});
-          for (std::size_t k {store.arity(x)}; k > 0; --k) {
-            pending.push_back({step::term, store.arg(x, k - 1), {}});
-            if (k > 1) {
-              pending.push_back({step::text, 0, ","});
-            }
-          }
-          break;
         }
       }
       return out;
     }
-
   } // namespace detail
 
   constexpr std::string term_store::to_string(term_id t) const
@@ -890,12 +976,12 @@ namespace logical::logic {
     return detail::write_term(*this, t, nullptr, nullptr);
   }
 
-  constexpr std::string term_store::to_string(term_id t, const bindings& binds) const
+  constexpr std::string term_store::to_string(term_id         t,
+                                              const bindings& binds) const
   {
     check_term(t);
     return detail::write_term(*this, t, &binds, nullptr);
   }
-
 } // namespace logical::logic
 
 #endif // LOGICAL_LOGIC_TERM_HPP

@@ -49,7 +49,9 @@ namespace {
   }
 
   //! \brief A random formula over `n` variables with `size` connectives.
-  logic::formula random_formula(logical::splitmix64& random, std::size_t n, std::size_t size)
+  logic::formula random_formula(logical::splitmix64& random,
+                                std::size_t          n,
+                                std::size_t          size)
   {
     std::vector<logic::formula> pool;
     for (std::size_t k {0}; k < n; ++k) {
@@ -59,44 +61,45 @@ namespace {
       const logic::formula& a {pool[random.below(pool.size())]};
       const logic::formula& b {pool[random.below(pool.size())]};
       switch (random.below(5)) {
-      case 0:
-        pool.push_back(a & b);
-        break;
-      case 1:
-        pool.push_back(a | b);
-        break;
-      case 2:
-        pool.push_back(a ^ b);
-        break;
-      case 3:
-        pool.push_back(implies(a, !b));
-        break;
-      default:
-        pool.push_back(iff(a, b));
-        break;
+        case 0:
+          pool.push_back(a & b);
+          break;
+        case 1:
+          pool.push_back(a | b);
+          break;
+        case 2:
+          pool.push_back(a ^ b);
+          break;
+        case 3:
+          pool.push_back(implies(a, !b));
+          break;
+        default:
+          pool.push_back(iff(a, b));
+          break;
       }
     }
     return pool.back();
   }
 } // namespace
 
-int main(int argc, char** argv)
+int main(int    argc,
+         char** argv)
 {
   const int                samples {argc > 1 ? std::atoi(argv[1]) : 10};
   std::vector<std::string> cases;
-  const logic::program     p {lists};
+  const logic::program     p       {lists};
 
   for (const std::size_t n : {30U, 100U}) {
     const std::string       goal {"nrev(" + numbers(n) + ", R)"};
     const logic::sld_result once {p.solve(goal)};
-    const auto              raw {bench::collect([&] { return p.solve(goal).inferences; }, samples)};
+    const auto              raw  {bench::collect([&] { return p.solve(goal).inferences; }, samples)};
     cases.push_back(bench::emit_case("nrev_" + std::to_string(n), "s", raw,
                                      fields {{"length", bench::json_integer(n)},
-                                             {"inferences", bench::json_integer(once.inferences)}}));
+                                       {"inferences", bench::json_integer(once.inferences)}}));
   }
   {
     const std::string goal {"app(X, Y, " + numbers(200) + ")"};
-    const auto        raw {bench::collect([&] { return p.solve(goal).answers.size(); }, samples)};
+    const auto        raw  {bench::collect([&] { return p.solve(goal).answers.size(); }, samples)};
     cases.push_back(bench::emit_case("append_splits_200", "s", raw,
                                      fields {{"answers", bench::json_integer(201)}}));
   }
@@ -106,12 +109,12 @@ int main(int argc, char** argv)
     for (std::size_t k {0}; k < n; ++k) {
       chain.emplace_back(k, k + 1);
     }
-    const std::string text {graph_program(chain)};
+    const std::string text  {graph_program(chain)};
     const std::size_t facts {logic::datalog {text}.facts("p", 2).size()};
-    const auto        raw {bench::collect([&] { return logic::datalog {text}.fact_count(); }, samples, 1)};
+    const auto        raw   {bench::collect([&] { return logic::datalog {text}.fact_count(); }, samples, 1)};
     cases.push_back(bench::emit_case("datalog_chain_" + std::to_string(n), "s", raw,
                                      fields {{"nodes", bench::json_integer(n + 1)},
-                                             {"closure", bench::json_integer(facts)}}));
+                                       {"closure", bench::json_integer(facts)}}));
   }
   for (const std::size_t n : {200U, 500U}) {
     logical::splitmix64                              random {n};
@@ -119,18 +122,18 @@ int main(int argc, char** argv)
     for (std::size_t k {0}; k < 2 * n; ++k) {
       edges.emplace_back(random.below(n), random.below(n));
     }
-    const std::string text {graph_program(edges)};
+    const std::string text  {graph_program(edges)};
     const std::size_t facts {logic::datalog {text}.facts("p", 2).size()};
-    const auto        raw {bench::collect([&] { return logic::datalog {text}.fact_count(); }, samples, 1)};
+    const auto        raw   {bench::collect([&] { return logic::datalog {text}.fact_count(); }, samples, 1)};
     cases.push_back(bench::emit_case("datalog_random_" + std::to_string(n), "s", raw,
                                      fields {{"nodes", bench::json_integer(n)},
-                                             {"edges", bench::json_integer(2 * n)},
-                                             {"closure", bench::json_integer(facts)}}));
+                                       {"edges", bench::json_integer(2 * n)},
+                                       {"closure", bench::json_integer(facts)}}));
   }
 
   {
     // f(X1, …, Xn) against f(g(Y1), …, g(Yn)) and two long lists sharing a variable tail.
-    logic::term_store    s;
+    logic::term_store           s;
     std::vector<logic::term_id> xs;
     std::vector<logic::term_id> gs;
     for (std::size_t k {0}; k < 20000; ++k) {
@@ -138,38 +141,38 @@ int main(int argc, char** argv)
       const logic::term_id y {s.variable()};
       gs.push_back(s.compound("g", std::span<const logic::term_id> {&y, 1}));
     }
-    const logic::term_id a {s.compound("f", xs)};
-    const logic::term_id b {s.compound("f", gs)};
-    const logic::term_id l1 {s.list(gs, s.variable())};
-    const logic::term_id l2 {s.list(gs, s.variable())};
-    const auto    raw {bench::collect(
-      [&] {
-        logic::bindings binds;
-        return logic::unify(s, binds, a, b) && logic::unify(s, binds, l1, l2);
-      },
-      samples)};
+    const logic::term_id a   {s.compound("f", xs)};
+    const logic::term_id b   {s.compound("f", gs)};
+    const logic::term_id l1  {s.list(gs, s.variable())};
+    const logic::term_id l2  {s.list(gs, s.variable())};
+    const auto           raw {bench::collect(
+                                [&] {
+                                  logic::bindings binds;
+                                  return logic::unify(s, binds, a, b) && logic::unify(s, binds, l1, l2);
+                                },
+                                samples)};
     cases.push_back(bench::emit_case("unify_20000", "s", raw, fields {{"arguments", bench::json_integer(20000)}}));
   }
 
   {
-    logical::splitmix64  random {42};
-    const logic::formula f {random_formula(random, 40, 5000)};
+    logical::splitmix64  random  {42};
+    const logic::formula f       {random_formula(random, 40, 5000)};
     const std::size_t    clauses {f.tseitin().clauses.size()};
-    const auto           raw {bench::collect([&] { return f.tseitin().clauses.size(); }, samples)};
+    const auto           raw     {bench::collect([&] { return f.tseitin().clauses.size(); }, samples)};
     cases.push_back(bench::emit_case("tseitin_5000", "s", raw,
                                      fields {{"nodes", bench::json_integer(f.size())},
-                                             {"clauses", bench::json_integer(clauses)}}));
-    logical::splitmix64  random20 {20};
-    const logic::formula g {random_formula(random20, 20, 300)};
+                                       {"clauses", bench::json_integer(clauses)}}));
+    logical::splitmix64  random20  {20};
+    const logic::formula g         {random_formula(random20, 20, 300)};
     const auto           table_raw {bench::collect([&] { return g.model_count(); }, samples)};
     cases.push_back(bench::emit_case("model_count_20_vars", "s", table_raw,
                                      fields {{"nodes", bench::json_integer(g.size())},
-                                             {"models", bench::json_integer(g.model_count())}}));
+                                       {"models", bench::json_integer(g.model_count())}}));
   }
 
   const std::string meta {
     bench::json_object({{"library", bench::json_string("logical")}, {"layer", bench::json_string("logic")}})};
-  const std::string run {bench::emit_run(meta, cases)};
+  const std::string run  {bench::emit_run(meta, cases)};
   std::fwrite(run.data(), 1, run.size(), stdout);
   std::fputc('\n', stdout);
   return 0;

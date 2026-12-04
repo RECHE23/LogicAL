@@ -50,9 +50,9 @@ namespace {
   {
     std::vector<sat::literal> out;
     const std::string         body {line.substr(1)};
-    std::size_t               pos {0};
+    std::size_t               pos  {0};
     while (pos < body.size()) {
-      std::size_t used {0};
+      std::size_t     used  {0};
       const long long value {std::stoll(body.substr(pos), &used)};
       pos += used;
       if (value == 0) {
@@ -66,7 +66,9 @@ namespace {
     return out;
   }
 
-  void print_literals(std::string& out, char tag, const std::vector<sat::literal>& lits)
+  void print_literals(std::string&                     out,
+                      char                             tag,
+                      const std::vector<sat::literal>& lits)
   {
     out += tag;
     for (const sat::literal l : lits) {
@@ -79,8 +81,8 @@ namespace {
   struct problem
   {
     sat::solver_options      options {};
-    std::uint64_t            budget {sat::unlimited};
-    bool                     timed {false};
+    std::uint64_t            budget  {sat::unlimited};
+    bool                     timed   {false};
     bool                     via_cnf {false};
     std::string              dimacs;
     std::vector<std::string> commands;
@@ -88,11 +90,12 @@ namespace {
 
   //! \brief Writes the encoding of an `=` command into `sink`.
   template <typename Sink>
-  void encode(Sink& sink, const std::string& command)
+  void encode(Sink&              sink,
+              const std::string& command)
   {
-    std::istringstream        in {command.substr(1)};
+    std::istringstream        in    {command.substr(1)};
     std::string               kind;
-    std::size_t               k {0};
+    std::size_t               k     {0};
     long long                 value {0};
     std::vector<sat::literal> lits;
     in >> kind >> k;
@@ -101,28 +104,35 @@ namespace {
     }
     if (kind == "amo-pairwise") {
       sat::at_most_one(sink, lits, sat::amo_encoding::pairwise);
-    } else if (kind == "amo-sequential") {
+    }
+    else if (kind == "amo-sequential") {
       sat::at_most_one(sink, lits, sat::amo_encoding::sequential);
-    } else if (kind == "eo-pairwise") {
+    }
+    else if (kind == "eo-pairwise") {
       sat::exactly_one(sink, lits, sat::amo_encoding::pairwise);
-    } else if (kind == "eo-sequential") {
+    }
+    else if (kind == "eo-sequential") {
       sat::exactly_one(sink, lits, sat::amo_encoding::sequential);
-    } else if (kind == "at-most-k") {
+    }
+    else if (kind == "at-most-k") {
       sat::at_most_k(sink, lits, k);
-    } else if (kind == "at-least-k") {
+    }
+    else if (kind == "at-least-k") {
       sat::at_least_k(sink, lits, k);
-    } else if (kind == "exactly-k") {
+    }
+    else if (kind == "exactly-k") {
       sat::exactly_k(sink, lits, k);
-    } else {
+    }
+    else {
       throw std::invalid_argument("unknown encoding " + kind);
     }
   }
 
   std::string run(const problem& p)
   {
-    std::string     out;
-    const sat::cnf  formula {sat::parse_dimacs(p.dimacs)};
-    sat::solver     solver {formula, p.options};
+    std::string              out;
+    const sat::cnf           formula  {sat::parse_dimacs(p.dimacs)};
+    sat::solver              solver   {formula, p.options};
     std::vector<std::string> commands {p.commands};
     if (commands.empty()) {
       commands.emplace_back("s 0");
@@ -133,7 +143,8 @@ namespace {
       if (command[0] == '=') {
         if (flushed) {
           encode(solver, command);
-        } else {
+        }
+        else {
           encode(pending, command);
         }
         continue;
@@ -147,9 +158,9 @@ namespace {
         solver.add_clause(lits);
         continue;
       }
-      const auto        start {std::chrono::steady_clock::now()};
-      const sat::status answer {solver.solve(lits, p.budget)};
-      const std::chrono::duration<double> spent {std::chrono::steady_clock::now() - start};
+      const auto                          start  {std::chrono::steady_clock::now()};
+      const sat::status                   answer {solver.solve(lits, p.budget)};
+      const std::chrono::duration<double> spent  {std::chrono::steady_clock::now() - start};
       if (answer == sat::status::satisfiable) {
         out += "s SATISFIABLE\n";
         std::vector<sat::literal> model;
@@ -157,10 +168,12 @@ namespace {
           model.push_back(sat::literal::make(v, !solver.model()[v]));
         }
         print_literals(out, 'v', model);
-      } else if (answer == sat::status::unsatisfiable) {
+      }
+      else if (answer == sat::status::unsatisfiable) {
         out += "s UNSATISFIABLE\n";
         print_literals(out, 'k', solver.core());
-      } else {
+      }
+      else {
         out += "s UNKNOWN\n";
       }
       if (p.timed) {
@@ -179,7 +192,6 @@ namespace {
     }
     return out;
   }
-
 } // namespace
 
 int main()
@@ -195,13 +207,17 @@ int main()
       const std::string_view option {std::string_view {line}.substr(2)};
       if (option == "proof") {
         current.options.record_proof = true;
-      } else if (option == "luby") {
+      }
+      else if (option == "luby") {
         current.options.restarts = sat::restart_policy::luby;
-      } else if (option == "via-cnf") {
+      }
+      else if (option == "via-cnf") {
         current.via_cnf = true;
-      } else if (option == "time") {
+      }
+      else if (option == "time") {
         current.timed = true;
-      } else if (option.starts_with("budget ")) {
+      }
+      else if (option.starts_with("budget ")) {
         current.budget = std::stoull(std::string {option.substr(7)});
       }
       continue;

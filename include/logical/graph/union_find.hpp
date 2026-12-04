@@ -25,6 +25,7 @@ namespace logical::graph {
   class union_find
   {
   public:
+
     //! \brief The partition of the empty set.
     constexpr union_find() = default;
 
@@ -41,10 +42,16 @@ namespace logical::graph {
     }
 
     //! \brief The number of elements.
-    [[nodiscard]] constexpr std::size_t element_count() const noexcept { return parent_.size(); }
+    [[nodiscard]] constexpr std::size_t element_count() const noexcept
+    {
+      return parent_.size();
+    }
 
     //! \brief The number of disjoint sets.
-    [[nodiscard]] constexpr std::size_t set_count() const noexcept { return sets_; }
+    [[nodiscard]] constexpr std::size_t set_count() const noexcept
+    {
+      return sets_;
+    }
 
     /*!
      * \brief The representative of the set holding \p x.
@@ -65,7 +72,8 @@ namespace logical::graph {
      * \return Whether they were distinct (false when already one set).
      * \throws std::out_of_range if \p a or \p b is not an element.
      */
-    constexpr bool unite(std::uint32_t a, std::uint32_t b)
+    constexpr bool unite(std::uint32_t a,
+                         std::uint32_t b)
     {
       std::uint32_t ra {find(a)};
       std::uint32_t rb {find(b)};
@@ -76,7 +84,7 @@ namespace logical::graph {
         std::swap(ra, rb);
       }
       parent_[rb] = ra;
-      size_[ra] += size_[rb];
+      size_[ra]  += size_[rb];
       --sets_;
       return true;
     }
@@ -85,15 +93,23 @@ namespace logical::graph {
      * \brief Whether \p a and \p b are in the same set.
      * \throws std::out_of_range if \p a or \p b is not an element.
      */
-    [[nodiscard]] constexpr bool same(std::uint32_t a, std::uint32_t b) { return find(a) == find(b); }
+    [[nodiscard]] constexpr bool same(std::uint32_t a,
+                                      std::uint32_t b)
+    {
+      return find(a) == find(b);
+    }
 
     /*!
      * \brief The number of elements in the set holding \p x.
      * \throws std::out_of_range if \p x is not an element.
      */
-    [[nodiscard]] constexpr std::size_t set_size(std::uint32_t x) { return size_[find(x)]; }
+    [[nodiscard]] constexpr std::size_t set_size(std::uint32_t x)
+    {
+      return size_[find(x)];
+    }
 
   private:
+
     static constexpr std::size_t check_size(std::size_t n)
     {
       if (n >= 0xFFFFFFFFU) {
@@ -113,7 +129,6 @@ namespace logical::graph {
     std::vector<std::size_t>   size_;
     std::size_t                sets_ {0};
   };
-
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_UNION_FIND_HPP

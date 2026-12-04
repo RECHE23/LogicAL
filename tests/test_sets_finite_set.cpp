@@ -69,13 +69,13 @@ TEST(sets_finite_set_membership)
 
 TEST(sets_finite_set_iteration)
 {
-  const finite_set s {130, {0, 63, 64, 65, 127, 129}};
+  const finite_set     s {130, {0, 63, 64, 65, 127, 129}};
   std::vector<element> seen;
   for (const element x : s) {
     seen.push_back(x);
   }
   EXPECT_EQ(seen, (std::vector<element> {0, 63, 64, 65, 127, 129}));
-  auto it {s.begin()};
+  auto       it     {s.begin()};
   const auto before {it++};
   EXPECT_EQ(*before, 0);
   EXPECT_EQ(*it, 63);
@@ -123,10 +123,10 @@ TEST(sets_finite_set_inclusion)
 TEST(sets_finite_set_order)
 {
   const finite_set empty {5};
-  const finite_set a {5, {0, 2}};
-  const finite_set b {5, {0, 2, 3}};
-  const finite_set c {5, {0, 3}};
-  const finite_set d {5, {1}};
+  const finite_set a     {5, {0, 2}};
+  const finite_set b     {5, {0, 2, 3}};
+  const finite_set c     {5, {0, 3}};
+  const finite_set d     {5, {1}};
   EXPECT(empty < a);  // a proper prefix comes first
   EXPECT(a < b);
   EXPECT(b < c);      // 2 < 3 at the first difference
@@ -144,7 +144,7 @@ TEST(sets_finite_set_order)
 namespace {
   constexpr bool algebra_at_compile_time()
   {
-    finite_set evens {12};
+    finite_set evens  {12};
     finite_set threes {12};
     for (element x {0}; x < 12; ++x) {
       if (x % 2 == 0) {

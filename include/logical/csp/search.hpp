@@ -69,34 +69,34 @@ namespace logical::csp {
   //! \brief How to search, and how long.
   struct solve_options
   {
-    variable_selection variables {variable_selection::first_fail}; //!< The variable heuristic.
-    value_selection    values {value_selection::min};              //!< The value heuristic.
-    std::uint64_t      seed {0};          //!< The seed of `value_selection::random`.
-    bool               restarts {false};  //!< Luby restarts (ignored when enumerating every solution).
-    std::uint64_t      restart_scale {100}; //!< Failures per unit of the Luby sequence.
-    std::uint64_t      max_nodes {unlimited};     //!< The budget of decisions.
-    std::uint64_t      max_fails {unlimited};     //!< The budget of failures.
-    std::uint64_t      max_solutions {unlimited}; //!< The number of solutions `solve_all` stops at.
+    variable_selection variables     {variable_selection::first_fail}; //!< The variable heuristic.
+    value_selection    values        {value_selection::min};           //!< The value heuristic.
+    std::uint64_t      seed          {0};                              //!< The seed of `value_selection::random`.
+    bool               restarts      {false};                          //!< Luby restarts (ignored when enumerating every solution).
+    std::uint64_t      restart_scale {100};                            //!< Failures per unit of the Luby sequence.
+    std::uint64_t      max_nodes     {unlimited};                      //!< The budget of decisions.
+    std::uint64_t      max_fails     {unlimited};                      //!< The budget of failures.
+    std::uint64_t      max_solutions {unlimited};                      //!< The number of solutions `solve_all` stops at.
   };
 
   //! \brief What a search did.
   struct statistics
   {
-    std::uint64_t nodes {0};        //!< Decisions made.
-    std::uint64_t fails {0};        //!< Failed branches.
+    std::uint64_t nodes        {0}; //!< Decisions made.
+    std::uint64_t fails        {0}; //!< Failed branches.
     std::uint64_t propagations {0}; //!< Propagator runs.
-    std::uint64_t solutions {0};    //!< Solutions found (improving ones, when optimising).
-    std::uint64_t restarts {0};     //!< Restarts.
-    std::uint64_t max_depth {0};    //!< The deepest stack of decisions.
+    std::uint64_t solutions    {0}; //!< Solutions found (improving ones, when optimising).
+    std::uint64_t restarts     {0}; //!< Restarts.
+    std::uint64_t max_depth    {0}; //!< The deepest stack of decisions.
   };
 
   //! \brief The answer of `solve`.
   struct result
   {
     ::logical::csp::status    status {::logical::csp::status::unknown}; //!< The answer.
-    std::vector<std::int64_t> values;          //!< One value per variable, when a solution was found.
-    std::int64_t              objective {0};   //!< The objective's value at `values`, when optimising.
-    statistics                stats;           //!< What the search did.
+    std::vector<std::int64_t> values;                                   //!< One value per variable, when a solution was found.
+    std::int64_t              objective {0};                            //!< The objective's value at `values`, when optimising.
+    statistics                stats;                                    //!< What the search did.
 
     /*!
      * \brief The value of \p x in the solution.
@@ -115,10 +115,10 @@ namespace logical::csp {
   struct enumeration
   {
     ::logical::csp::status                 status {::logical::csp::status::unknown}; //!< satisfiable if a
-                                                                                      //!< solution was found.
-    std::vector<std::vector<std::int64_t>> solutions; //!< Each solution, one value per variable.
-    bool       exhausted {false}; //!< Whether the whole search space was explored (every solution is listed).
-    statistics stats;             //!< What the search did.
+                                                                                     //!< solution was found.
+    std::vector<std::vector<std::int64_t>> solutions;                                //!< Each solution, one value per variable.
+    bool                                   exhausted {false};                        //!< Whether the whole search space was explored (every solution is listed).
+    statistics                             stats;                                    //!< What the search did.
   };
 
   namespace detail {
@@ -140,10 +140,10 @@ namespace logical::csp {
     //! \brief A decision: `x = value`, or `x <= value` when `split`.
     struct decision
     {
-      std::uint32_t var {0};       //!< The variable.
+      std::uint32_t var   {0};     //!< The variable.
       bool          split {false}; //!< `x <= value` rather than `x = value`.
       std::int64_t  value {0};     //!< The value.
-      std::size_t   mark {0}; //!< The trail position before the decision.
+      std::size_t   mark  {0};     //!< The trail position before the decision.
     };
 
     //! \brief Where a call to `searcher::next` stopped.
@@ -158,9 +158,12 @@ namespace logical::csp {
     class searcher
     {
     public:
+
       //! \brief A search of \p m under \p options; restarts only if \p may_restart and the options ask for them.
       //! \throws std::invalid_argument if `options.restart_scale` is zero.
-      constexpr searcher(const model& m, const solve_options& options, bool may_restart)
+      constexpr searcher(const model&         m,
+                         const solve_options& options,
+                         bool                 may_restart)
         : engine_ {m}, options_ {options}, random_ {options.seed}, weight_(engine_.prop_count(), 1),
           restarts_ {may_restart && options.restarts}
       {
@@ -170,7 +173,10 @@ namespace logical::csp {
       }
 
       //! \brief The engine.
-      [[nodiscard]] constexpr detail::engine& engine() noexcept { return engine_; }
+      [[nodiscard]] constexpr detail::engine& engine() noexcept
+      {
+        return engine_;
+      }
 
       //! \brief The statistics so far.
       [[nodiscard]] constexpr statistics stats() const noexcept
@@ -188,7 +194,8 @@ namespace logical::csp {
           if (!engine_.propagate()) {
             return step::exhausted;
           }
-        } else if (!backtrack(false)) {
+        }
+        else if (!backtrack(false)) {
           return step::exhausted;
         }
         while (true) {
@@ -225,15 +232,21 @@ namespace logical::csp {
       }
 
       //! \brief Counts a solution.
-      constexpr void found() noexcept { ++stats_.solutions; }
+      constexpr void found() noexcept
+      {
+        ++stats_.solutions;
+      }
 
     private:
+
       // A decision or its refutation, on a variable with two values or more: neither can empty its domain.
-      constexpr void apply(const decision& d, bool refute)
+      constexpr void apply(const decision& d,
+                           bool            refute)
       {
         if (d.split) {
           (void)(refute ? engine_.restrict_min(d.var, d.value + 1) : engine_.restrict_max(d.var, d.value));
-        } else {
+        }
+        else {
           (void)(refute ? engine_.remove(d.var, d.value) : engine_.assign(d.var, d.value));
         }
       }
@@ -298,7 +311,7 @@ namespace logical::csp {
 
       [[nodiscard]] constexpr std::uint32_t select() const noexcept
       {
-        const domain_store& d {engine_.domains()};
+        const domain_store& d    {engine_.domains()};
         std::uint32_t       best {no_prop};
         for (std::uint32_t x {0}; x < d.var_count(); ++x) {
           if (d.fixed(x)) {
@@ -309,9 +322,10 @@ namespace logical::csp {
             if (options_.variables == variable_selection::input_order) {
               return x;
             }
-          } else if (options_.variables == variable_selection::first_fail ? d.size(x) < d.size(best)
+          }
+          else if (options_.variables == variable_selection::first_fail ? d.size(x) < d.size(best)
                                                                          : d.size(x) * weighted_degree(best)
-                                                                             < d.size(best) * weighted_degree(x)) {
+                   < d.size(best) * weighted_degree(x)) {
             best = x;
           }
         }
@@ -341,19 +355,20 @@ namespace logical::csp {
         return out;
       }
 
-      detail::engine        engine_;
-      solve_options         options_;
-      splitmix64            random_;
+      detail::engine             engine_;
+      solve_options              options_;
+      splitmix64                 random_;
       std::vector<std::uint64_t> weight_;
-      std::vector<decision> frames_;
-      statistics            stats_;
-      std::uint64_t         since_restart_ {0};
-      bool                  restarts_ {false};
-      bool                  started_ {false};
+      std::vector<decision>      frames_;
+      statistics                 stats_;
+      std::uint64_t              since_restart_ {0};
+      bool                       restarts_      {false};
+      bool                       started_       {false};
     };
 
     //! \brief The value of the model's objective at a solution.
-    [[nodiscard]] constexpr std::int64_t objective_value(const model& m, const std::vector<std::int64_t>& values)
+    [[nodiscard]] constexpr std::int64_t objective_value(const model&                     m,
+                                                         const std::vector<std::int64_t>& values)
     {
       std::int64_t sum {m.objective().constant};
       for (const term& t : m.objective().terms) {
@@ -361,7 +376,6 @@ namespace logical::csp {
       }
       return sum;
     }
-
   } // namespace detail
 
   /*!
@@ -372,9 +386,10 @@ namespace logical::csp {
    * \return The status, the best solution found, its objective value and the statistics.
    * \throws std::invalid_argument if `options.restart_scale` is zero.
    */
-  [[nodiscard]] constexpr result solve(const model& m, const solve_options& options = {})
+  [[nodiscard]] constexpr result solve(const model&         m,
+                                       const solve_options& options = {})
   {
-    detail::searcher search {m, options, true};
+    detail::searcher search    {m, options, true};
     result           out;
     bool             incumbent {false}; // a model without variables has an empty solution
     while (true) {
@@ -395,7 +410,8 @@ namespace logical::csp {
       if (s == detail::step::exhausted) {
         out.status = incumbent ? status::optimal : status::unsatisfiable; // a satisfaction search stops at its
                                                                           // first solution
-      } else {
+      }
+      else {
         out.status = incumbent ? status::satisfiable : status::unknown;
       }
       break;
@@ -413,7 +429,8 @@ namespace logical::csp {
    * \return The solutions, whether the search space was exhausted, and the statistics.
    * \throws std::invalid_argument if `options.restart_scale` is zero.
    */
-  [[nodiscard]] constexpr enumeration solve_all(const model& m, const solve_options& options = {})
+  [[nodiscard]] constexpr enumeration solve_all(const model&         m,
+                                                const solve_options& options = {})
   {
     detail::searcher search {m, options, false};
     enumeration      out;
@@ -429,7 +446,8 @@ namespace logical::csp {
     }
     if (!out.solutions.empty()) {
       out.status = status::satisfiable;
-    } else {
+    }
+    else {
       out.status = out.exhausted ? status::unsatisfiable : status::unknown;
     }
     out.stats  = search.stats();
@@ -454,7 +472,6 @@ namespace logical::csp {
     }
     return out;
   }
-
 } // namespace logical::csp
 
 #endif // LOGICAL_CSP_SEARCH_HPP

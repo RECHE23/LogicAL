@@ -28,6 +28,7 @@ namespace logical {
   class dynamic_bitset
   {
   public:
+
     using word                                      = std::uint64_t;
     static constexpr std::size_t        word_bits   = 64;
     //! \brief What `find_first` and `find_next` return when there is no further set bit.
@@ -38,14 +39,18 @@ namespace logical {
 
     //! \brief `size` bits, all set to `value`.
     //! \throws std::length_error If `size` is within 64 of `npos`.
-    constexpr explicit dynamic_bitset(std::size_t size, bool value = false)
+    constexpr explicit dynamic_bitset(std::size_t size,
+                                      bool        value = false)
       : words_(word_count(size), value ? ~word {0} : word {0}), size_ {size}
     {
       clear_tail();
     }
 
     //! \brief The number of bits.
-    [[nodiscard]] constexpr std::size_t size() const noexcept { return size_; }
+    [[nodiscard]] constexpr std::size_t size() const noexcept
+    {
+      return size_;
+    }
 
     //! \brief Whether bit `i` is set; `i` must be below `size()`.
     [[nodiscard]] constexpr bool test(std::size_t i) const
@@ -55,20 +60,25 @@ namespace logical {
     }
 
     //! \brief Sets bit `i` to `value`.
-    constexpr dynamic_bitset& set(std::size_t i, bool value = true)
+    constexpr dynamic_bitset& set(std::size_t i,
+                                  bool        value = true)
     {
       check_index(i);
       const word mask {word {1} << (i % word_bits)};
       if (value) {
         words_[i / word_bits] |= mask;
-      } else {
+      }
+      else {
         words_[i / word_bits] &= ~mask;
       }
       return *this;
     }
 
     //! \brief Clears bit `i`.
-    constexpr dynamic_bitset& reset(std::size_t i) { return set(i, false); }
+    constexpr dynamic_bitset& reset(std::size_t i)
+    {
+      return set(i, false);
+    }
 
     //! \brief Sets every bit.
     constexpr dynamic_bitset& set_all() noexcept
@@ -116,10 +126,16 @@ namespace logical {
     }
 
     //! \brief Whether some bit is set.
-    [[nodiscard]] constexpr bool any() const noexcept { return !none(); }
+    [[nodiscard]] constexpr bool any() const noexcept
+    {
+      return !none();
+    }
 
     //! \brief The lowest set bit, or `npos`.
-    [[nodiscard]] constexpr std::size_t find_first() const noexcept { return scan_from(0); }
+    [[nodiscard]] constexpr std::size_t find_first() const noexcept
+    {
+      return scan_from(0);
+    }
 
     //! \brief The lowest set bit above `i`, or `npos`.
     [[nodiscard]] constexpr std::size_t find_next(std::size_t i) const noexcept
@@ -192,21 +208,44 @@ namespace logical {
     }
 
     //! \brief The intersection, the union, the symmetric difference and the complement, as new bitsets.
-    [[nodiscard]] friend constexpr dynamic_bitset operator&(dynamic_bitset a, const dynamic_bitset& b) { return a &= b; }
-    [[nodiscard]] friend constexpr dynamic_bitset operator|(dynamic_bitset a, const dynamic_bitset& b) { return a |= b; }
-    [[nodiscard]] friend constexpr dynamic_bitset operator^(dynamic_bitset a, const dynamic_bitset& b) { return a ^= b; }
-    [[nodiscard]] friend constexpr dynamic_bitset operator~(dynamic_bitset a) noexcept { return a.flip_all(); }
+    [[nodiscard]] friend constexpr dynamic_bitset operator&(dynamic_bitset        a,
+                                                            const dynamic_bitset& b)
+    {
+      return a &= b;
+    }
+
+    [[nodiscard]] friend constexpr dynamic_bitset operator|(dynamic_bitset        a,
+                                                            const dynamic_bitset& b)
+    {
+      return a |= b;
+    }
+
+    [[nodiscard]] friend constexpr dynamic_bitset operator^(dynamic_bitset        a,
+                                                            const dynamic_bitset& b)
+    {
+      return a ^= b;
+    }
+
+    [[nodiscard]] friend constexpr dynamic_bitset operator~(dynamic_bitset a) noexcept
+    {
+      return a.flip_all();
+    }
 
     //! \brief Whether both have the same size and the same bits.
-    [[nodiscard]] friend constexpr bool operator==(const dynamic_bitset& a, const dynamic_bitset& b) noexcept
+    [[nodiscard]] friend constexpr bool operator==(const dynamic_bitset& a,
+                                                   const dynamic_bitset& b) noexcept
     {
       return a.size_ == b.size_ && a.words_ == b.words_;
     }
 
     //! \brief The words, lowest bits first; the bits past `size()` are zero.
-    [[nodiscard]] constexpr const std::vector<word>& words() const noexcept { return words_; }
+    [[nodiscard]] constexpr const std::vector<word>& words() const noexcept
+    {
+      return words_;
+    }
 
   private:
+
     // The words `size` bits take. A size within a word of `npos`, the sentinel for no bit, is refused: no index of
     // such a bitset could be told from it, and the rounding up would wrap.
     [[nodiscard]] static constexpr std::size_t word_count(std::size_t size)
@@ -260,7 +299,6 @@ namespace logical {
     std::vector<word> words_;
     std::size_t       size_ {0};
   };
-
 } // namespace logical
 
 #endif // LOGICAL_CORE_BITSET_HPP

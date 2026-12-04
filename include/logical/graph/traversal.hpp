@@ -40,13 +40,14 @@ namespace logical::graph {
    * \throws std::out_of_range if \p source is not a vertex.
    */
   template <bool Directed>
-  [[nodiscard]] constexpr traversal bfs(const basic_graph<Directed>& g, std::uint32_t source)
+  [[nodiscard]] constexpr traversal bfs(const basic_graph<Directed>& g,
+                                        std::uint32_t                source)
   {
     g.check_vertex(source);
-    const std::size_t n {g.vertex_count()};
+    const std::size_t n    {g.vertex_count()};
     traversal         walk {.order    = {},
-                           .distance = std::vector<std::int64_t>(n, unreachable),
-                           .parent   = std::vector<std::uint32_t>(n, no_vertex)};
+                            .distance = std::vector<std::int64_t>(n, unreachable),
+                            .parent   = std::vector<std::uint32_t>(n, no_vertex)};
     walk.order.reserve(n);
     walk.order.push_back(source);
     walk.distance[source] = 0;
@@ -67,18 +68,18 @@ namespace logical::graph {
 
     //! \brief Appends to \p order the depth-first preorder from \p root over the vertices not yet \p seen.
     template <bool Directed>
-    constexpr void dfs_from(const basic_graph<Directed>&                      g,
-                            std::uint32_t                                     root,
-                            std::vector<bool>&                                seen,
-                            std::vector<std::uint32_t>&                       order,
+    constexpr void dfs_from(const basic_graph<Directed>&                        g,
+                            std::uint32_t                                       root,
+                            std::vector<bool>&                                  seen,
+                            std::vector<std::uint32_t>&                         order,
                             std::vector<std::pair<std::uint32_t, std::size_t>>& frames)
     {
       seen[root] = true;
       order.push_back(root);
       frames.emplace_back(root, 0);
       while (!frames.empty()) {
-        const std::uint32_t v {frames.back().first};
-        const auto          next {g.neighbors(v)};
+        const std::uint32_t v        {frames.back().first};
+        const auto          next     {g.neighbors(v)};
         std::size_t&        position {frames.back().second};
         while (position < next.size() && seen[next[position]]) {
           ++position;
@@ -94,7 +95,6 @@ namespace logical::graph {
         frames.emplace_back(w, 0);
       }
     }
-
   } // namespace detail
 
   /*!
@@ -106,7 +106,8 @@ namespace logical::graph {
    * \throws std::out_of_range if \p source is not a vertex.
    */
   template <bool Directed>
-  [[nodiscard]] constexpr std::vector<std::uint32_t> dfs_order(const basic_graph<Directed>& g, std::uint32_t source)
+  [[nodiscard]] constexpr std::vector<std::uint32_t> dfs_order(const basic_graph<Directed>& g,
+                                                               std::uint32_t                source)
   {
     g.check_vertex(source);
     std::vector<bool>                                  seen(g.vertex_count(), false);
@@ -165,7 +166,6 @@ namespace logical::graph {
       }
       return result;
     }
-
   } // namespace detail
 
   /*!
@@ -207,29 +207,30 @@ namespace logical::graph {
     std::vector<std::pair<std::uint32_t, std::size_t>> frames;
     components                                         result {.count = 0, .label = std::vector<std::uint32_t>(n, 0)};
     std::uint32_t                                      counter {0};
-    const auto open = [&](std::uint32_t v) {
-      index[v] = counter;
-      low[v]   = counter;
-      ++counter;
-      stack.push_back(v);
-      on_stack[v] = true;
-      frames.emplace_back(v, 0);
-    };
+    const auto                                         open = [&](std::uint32_t v) {
+                                                                index[v] = counter;
+                                                                low[v]   = counter;
+                                                                ++counter;
+                                                                stack.push_back(v);
+                                                                on_stack[v] = true;
+                                                                frames.emplace_back(v, 0);
+                                                              };
     for (std::size_t root {0}; root < n; ++root) {
       if (index[root] != no_vertex) {
         continue;
       }
       open(detail::index(root));
       while (!frames.empty()) {
-        const std::uint32_t v {frames.back().first};
-        const auto          next {g.neighbors(v)};
+        const std::uint32_t v        {frames.back().first};
+        const auto          next     {g.neighbors(v)};
         const std::size_t   position {frames.back().second};
         if (position < next.size()) {
           ++frames.back().second;
           const std::uint32_t w {next[position]};
           if (index[w] == no_vertex) {
             open(w);
-          } else if (on_stack[w]) {
+          }
+          else if (on_stack[w]) {
             low[v] = std::min(low[v], index[w]);
           }
           continue;
@@ -325,13 +326,14 @@ namespace logical::graph {
             depth[w]  = depth[u] + 1;
             parent[w] = u;
             queue.push_back(w);
-          } else if (depth[w] == depth[u]) {
+          }
+          else if (depth[w] == depth[u]) {
             // A breadth-first tree joins only equal or adjacent depths: an arc within one depth closes a cycle of
             // odd length through the two vertices' deepest common ancestor.
             bipartition_result         result {.bipartite = false, .side = {}, .odd_cycle = {}};
             std::vector<std::uint32_t> back;
-            std::uint32_t              a {u};
-            std::uint32_t              b {w};
+            std::uint32_t              a      {u};
+            std::uint32_t              b      {w};
             while (a != b) {
               result.odd_cycle.push_back(a);
               back.push_back(b);
@@ -351,7 +353,6 @@ namespace logical::graph {
     }
     return result;
   }
-
 } // namespace logical::graph
 
 #endif // LOGICAL_GRAPH_TRAVERSAL_HPP

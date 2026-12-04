@@ -22,21 +22,23 @@ namespace {
     const auto walk {logical::graph::eulerian_circuit(graph(5, {{0, 1}, {1, 2}, {2, 0}, {2, 3}, {3, 4}, {4, 2}}))};
     return walk.has_value() && walk->edges.size() == 6 && walk->vertices.front() == 0 && walk->vertices.back() == 0;
   }
+
   static_assert(compile_time_circuit());
 
   //! \brief Whether \p walk uses every edge of \p g once, each between the vertices around it.
   template <bool Directed>
-  bool valid_walk(const logical::graph::basic_graph<Directed>& g, const euler_walk& walk)
+  bool valid_walk(const logical::graph::basic_graph<Directed>& g,
+                  const euler_walk&                            walk)
   {
     if (walk.edges.size() != g.edge_count() || walk.vertices.size() != walk.edges.size() + 1) {
       return false;
     }
     std::vector<bool> used(g.edge_count(), false);
     for (std::size_t k {0}; k < walk.edges.size(); ++k) {
-      const edge&         e {g.edges()[walk.edges[k]]};
-      const std::uint32_t a {walk.vertices[k]};
-      const std::uint32_t b {walk.vertices[k + 1]};
-      const bool          forward {e.source == a && e.target == b};
+      const edge&         e        {g.edges()[walk.edges[k]]};
+      const std::uint32_t a        {walk.vertices[k]};
+      const std::uint32_t b        {walk.vertices[k + 1]};
+      const bool          forward  {e.source == a && e.target == b};
       const bool          backward {!Directed && e.source == b && e.target == a};
       if (used[walk.edges[k]] || !(forward || backward)) {
         return false;
@@ -45,13 +47,12 @@ namespace {
     }
     return true;
   }
-
 } // namespace
 
 TEST(graph_euler_undirected)
 {
   const graph bowtie(5, {{0, 1}, {1, 2}, {2, 0}, {2, 3}, {3, 4}, {4, 2}, {3, 3}, {0, 1}, {1, 0}});
-  const auto  circuit {logical::graph::eulerian_circuit(bowtie)};
+  const auto  circuit   {logical::graph::eulerian_circuit(bowtie)};
   EXPECT(circuit.has_value());
   EXPECT(valid_walk(bowtie, *circuit));
   EXPECT_EQ(circuit->vertices.front(), circuit->vertices.back());
@@ -61,13 +62,13 @@ TEST(graph_euler_undirected)
 
   const graph open(4, {{0, 1}, {1, 2}, {2, 3}, {3, 1}});
   EXPECT(!logical::graph::eulerian_circuit(open).has_value());
-  const auto trail {logical::graph::eulerian_path(open)};
+  const auto trail    {logical::graph::eulerian_path(open)};
   EXPECT(trail.has_value());
   EXPECT(valid_walk(open, *trail));
   EXPECT_EQ(trail->vertices.front(), 0);
   EXPECT_EQ(trail->vertices.back(), 1);
 
-  const graph star(4, {{0, 1}, {0, 2}, {0, 3}});
+  const graph star(4,  {{0, 1}, {0, 2}, {0, 3}});
   EXPECT(!logical::graph::eulerian_path(star).has_value());
   const graph split(6, {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}});
   EXPECT(!logical::graph::eulerian_circuit(split).has_value());
@@ -83,16 +84,16 @@ TEST(graph_euler_directed)
 
   const digraph open(4, {{1, 2}, {2, 3}, {3, 1}, {0, 1}});
   EXPECT(!logical::graph::eulerian_circuit(open).has_value());
-  const auto trail {logical::graph::eulerian_path(open)};
+  const auto trail      {logical::graph::eulerian_path(open)};
   EXPECT(trail.has_value());
   EXPECT(valid_walk(open, *trail));
   EXPECT_EQ(trail->vertices.front(), 0);
 
-  EXPECT(!logical::graph::eulerian_path(digraph(3, {{0, 1}, {0, 2}})).has_value());         // out - in = 2
-  EXPECT(!logical::graph::eulerian_path(digraph(3, {{1, 0}, {2, 0}})).has_value());         // two starts
-  EXPECT(!logical::graph::eulerian_path(digraph(3, {{0, 1}, {2, 1}, {1, 1}})).has_value()); // in - out = 2
-  EXPECT(!logical::graph::eulerian_path(digraph(4, {{0, 1}, {2, 3}})).has_value());         // two pieces
-  EXPECT(!logical::graph::eulerian_circuit(digraph(2, {{0, 1}})).has_value());              // not closed
+  EXPECT(!logical::graph::eulerian_path(digraph(3, {{0, 1}, {0, 2}})).has_value());                    // out - in = 2
+  EXPECT(!logical::graph::eulerian_path(digraph(3, {{1, 0}, {2, 0}})).has_value());                    // two starts
+  EXPECT(!logical::graph::eulerian_path(digraph(3, {{0, 1}, {2, 1}, {1, 1}})).has_value());            // in - out = 2
+  EXPECT(!logical::graph::eulerian_path(digraph(4, {{0, 1}, {2, 3}})).has_value());                    // two pieces
+  EXPECT(!logical::graph::eulerian_circuit(digraph(2, {{0, 1}})).has_value());                         // not closed
   EXPECT(!logical::graph::eulerian_circuit(digraph(4, {{0, 1}, {1, 0}, {2, 3}, {3, 2}})).has_value()); // two pieces
 }
 

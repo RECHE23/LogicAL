@@ -31,7 +31,8 @@ namespace logical::sat {
     bool   deletion {false}; //!< Whether the step deletes `literals` rather than adding it.
     clause literals;         //!< The clause; empty in the final step of a refutation.
 
-    [[nodiscard]] friend constexpr bool operator==(const proof_step&, const proof_step&) = default;
+    [[nodiscard]] friend constexpr bool operator==(const proof_step&,
+                                                   const proof_step&) = default;
   };
 
   /*!
@@ -83,8 +84,8 @@ namespace logical::sat {
             continue;
           }
           std::size_t unassigned {0};
-          literal     last {};
-          bool        satisfied {false};
+          literal     last       {};
+          bool        satisfied  {false};
           for (const literal l : clauses[k]) {
             if (values[l.code] > 0) {
               satisfied = true;
@@ -110,7 +111,6 @@ namespace logical::sat {
       }
       return false;
     }
-
   } // namespace detail
 
   /*!
@@ -124,7 +124,8 @@ namespace logical::sat {
    * \param steps   The proof.
    * \return `true` if the proof checks.
    */
-  [[nodiscard]] constexpr bool check_rup_proof(const cnf& formula, std::span<const proof_step> steps)
+  [[nodiscard]] constexpr bool check_rup_proof(const cnf&                  formula,
+                                               std::span<const proof_step> steps)
   {
     std::uint32_t variables {formula.num_vars()};
     for (const proof_step& step : steps) {
@@ -154,8 +155,8 @@ namespace logical::sat {
         }
         continue;
       }
-      std::vector<std::int8_t> values(std::size_t {2} * variables, 0);
-      bool                     tautology {false};
+      std::vector<std::int8_t> values(std::size_t {2} *variables, 0);
+      bool                     tautology          {false};
       for (const literal l : c) {
         if (values[l.code] > 0) {
           tautology = true;
@@ -174,7 +175,6 @@ namespace logical::sat {
     }
     return false;
   }
-
 } // namespace logical::sat
 
 #endif // LOGICAL_SAT_PROOF_HPP

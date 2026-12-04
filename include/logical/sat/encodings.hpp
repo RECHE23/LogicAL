@@ -29,7 +29,7 @@ namespace logical::sat {
   //!        (from `new_var`) never coincide with them; a caller creates its other variables before encoding, or
   //!        they may coincide with the auxiliaries.
   template <typename Sink>
-  concept clause_sink = requires(Sink& sink, std::span<const literal> c) {
+  concept clause_sink = requires(Sink & sink, std::span<const literal> c) {
     { sink.num_vars() } -> std::convertible_to<std::uint32_t>;
     { sink.new_var() } -> std::convertible_to<std::uint32_t>;
     sink.add_clause(c);
@@ -46,14 +46,16 @@ namespace logical::sat {
   namespace detail {
 
     template <clause_sink Sink>
-    constexpr void emit(Sink& sink, std::initializer_list<literal> c)
+    constexpr void emit(Sink&                          sink,
+                        std::initializer_list<literal> c)
     {
       sink.add_clause(std::span<const literal> {c.begin(), c.size()});
     }
 
     //! \brief Creates in `sink` every variable `lits` mention, so the auxiliaries created next are fresh.
     template <clause_sink Sink>
-    constexpr void cover(Sink& sink, std::span<const literal> lits)
+    constexpr void cover(Sink&                    sink,
+                         std::span<const literal> lits)
     {
       for (const literal l : lits) {
         while (sink.num_vars() <= l.var()) {
@@ -61,7 +63,6 @@ namespace logical::sat {
         }
       }
     }
-
   } // namespace detail
 
   /*!
@@ -70,7 +71,8 @@ namespace logical::sat {
    * \param lits The literals.
    */
   template <clause_sink Sink>
-  constexpr void at_least_one(Sink& sink, std::span<const literal> lits)
+  constexpr void at_least_one(Sink&                    sink,
+                              std::span<const literal> lits)
   {
     sink.add_clause(lits);
   }
@@ -82,7 +84,9 @@ namespace logical::sat {
    * \param encoding The encoding.
    */
   template <clause_sink Sink>
-  constexpr void at_most_one(Sink& sink, std::span<const literal> lits, amo_encoding encoding = amo_encoding::automatic)
+  constexpr void at_most_one(Sink&                    sink,
+                             std::span<const literal> lits,
+                             amo_encoding             encoding = amo_encoding::automatic)
   {
     detail::cover(sink, lits);
     const std::size_t n {lits.size()};
@@ -117,7 +121,9 @@ namespace logical::sat {
    * \param encoding The encoding of the "at most one" half.
    */
   template <clause_sink Sink>
-  constexpr void exactly_one(Sink& sink, std::span<const literal> lits, amo_encoding encoding = amo_encoding::automatic)
+  constexpr void exactly_one(Sink&                    sink,
+                             std::span<const literal> lits,
+                             amo_encoding             encoding = amo_encoding::automatic)
   {
     at_least_one(sink, lits);
     at_most_one(sink, lits, encoding);
@@ -131,7 +137,9 @@ namespace logical::sat {
    * \param k    The bound.
    */
   template <clause_sink Sink>
-  constexpr void at_most_k(Sink& sink, std::span<const literal> lits, std::size_t k)
+  constexpr void at_most_k(Sink&                    sink,
+                           std::span<const literal> lits,
+                           std::size_t              k)
   {
     detail::cover(sink, lits);
     const std::size_t n {lits.size()};
@@ -178,7 +186,9 @@ namespace logical::sat {
    * \param k    The bound.
    */
   template <clause_sink Sink>
-  constexpr void at_least_k(Sink& sink, std::span<const literal> lits, std::size_t k)
+  constexpr void at_least_k(Sink&                    sink,
+                            std::span<const literal> lits,
+                            std::size_t              k)
   {
     if (k > lits.size()) {
       detail::cover(sink, lits);
@@ -199,12 +209,13 @@ namespace logical::sat {
    * \param k    The count.
    */
   template <clause_sink Sink>
-  constexpr void exactly_k(Sink& sink, std::span<const literal> lits, std::size_t k)
+  constexpr void exactly_k(Sink&                    sink,
+                           std::span<const literal> lits,
+                           std::size_t              k)
   {
     at_most_k(sink, lits, k);
     at_least_k(sink, lits, k);
   }
-
 } // namespace logical::sat
 
 #endif // LOGICAL_SAT_ENCODINGS_HPP

@@ -30,7 +30,7 @@ namespace logical_binding {
      * itself, so that exception can only be a value, an offset or a coefficient past the layer's limits.
      */
     template <class F>
-    decltype(auto) limits_checked(F&& body)
+    decltype(auto) limits_checked(F && body)
     {
       try {
         return std::forward<F>(body)();
@@ -41,34 +41,41 @@ namespace logical_binding {
     }
 
     //! A value of the layer: a signed 64-bit integer (the model checks it against `value_limit`).
-    std::int64_t read_value(PyObject* object, const char* what)
+    std::int64_t read_value(PyObject  * object,
+                            const char* what)
     {
       bool            overflowed {false};
-      const long long value {read_integer(object, what, &overflowed)};
+      const long long value      {read_integer(object, what, &overflowed)};
       if (overflowed) {
         raise(PyExc_ValueError, std::string {what} + " is out of range");
       }
       return static_cast<std::int64_t>(value);
     }
 
-    std::vector<std::int64_t> read_values(PyObject* iterable, const char* what)
+    std::vector<std::int64_t> read_values(PyObject  * iterable,
+                                          const char* what)
     {
       return read_vector<std::int64_t>(iterable, what, [what](PyObject* item) { return read_value(item, what); });
     }
 
     //! A variable of `m`: an index below its variable count.
-    lc::var read_var(PyObject* object, const lc::model& m)
+    lc::var read_var(PyObject       * object,
+                     const lc::model& m)
     {
       return lc::var {read_index(object, "variable", m.var_count())};
     }
 
-    std::vector<lc::var> read_vars(PyObject* iterable, const lc::model& m)
+    std::vector<lc::var> read_vars(PyObject       * iterable,
+                                   const lc::model& m)
     {
       return read_vector<lc::var>(iterable, "the variables", [&m](PyObject* item) { return read_var(item, m); });
     }
 
     //! The linear expression `Σ coefs[i]·vars[i] + constant`.
-    lc::linear_expr read_linear(PyObject* vars, PyObject* coefs, PyObject* constant, const lc::model& m)
+    lc::linear_expr read_linear(PyObject       * vars,
+                                PyObject       * coefs,
+                                PyObject       * constant,
+                                const lc::model& m)
     {
       const std::vector<lc::var>      xs {read_vars(vars, m)};
       const std::vector<std::int64_t> cs {read_values(coefs, "a coefficient")};
@@ -87,10 +94,10 @@ namespace logical_binding {
     lc::relation read_relation(PyObject* object)
     {
       switch (read_integer(object, "relation")) {
-      case 0: return lc::relation::less_equal;
-      case 1: return lc::relation::equal;
-      case 2: return lc::relation::not_equal;
-      default: raise(PyExc_ValueError, "relation must be 0 (<=), 1 (==) or 2 (!=)");
+        case 0: return lc::relation::less_equal;
+        case 1: return lc::relation::equal;
+        case 2: return lc::relation::not_equal;
+        default: raise(PyExc_ValueError, "relation must be 0 (<=), 1 (==) or 2 (!=)");
       }
     }
 
@@ -105,13 +112,14 @@ namespace logical_binding {
     struct model_box
     {
       lc::model         model;
-      std::atomic<bool> busy {false};
+      std::atomic<bool> busy        {false};
       std::atomic<bool> interrupted {false};
 
       model_box() = default;
 
       // The flags do not move: a box moves only before it is shared (into its Python object).
-      model_box(model_box&& other) noexcept : model {std::move(other.model)} {}
+      model_box(model_box&& other) noexcept : model {std::move(other.model)}
+      {}
 
       model_box(const model_box&)            = delete;
       model_box& operator=(const model_box&) = delete;
@@ -127,22 +135,26 @@ namespace logical_binding {
 
     //! Runs `change(model)` on the model, under its lock, the limits read as ValueError.
     template <class F>
-    PyObject* changed(model_box& self, F&& change)
+    PyObject* changed(model_box& self,
+                      F&&        change)
     {
       return translated([&] {
-        const exclusive lock {self.busy, "the model"};
-        return limits_checked([&] { return std::forward<F>(change)(self.model); });
-      });
+                          const exclusive lock {self.busy, "the model"};
+                          return limits_checked([&] { return std::forward<F>(change)(self.model); });
+                        });
     }
 
-    PyObject* model_int_var(model_box& self, PyObject* lo, PyObject* hi)
+    PyObject* model_int_var(model_box& self,
+                            PyObject * lo,
+                            PyObject * hi)
     {
       return changed(self, [&](lc::model& m) {
-        return new_uint(m.int_var(read_value(lo, "lo"), read_value(hi, "hi")).id).release();
-      });
+                       return new_uint(m.int_var(read_value(lo, "lo"), read_value(hi, "hi")).id).release();
+                     });
     }
 
-    PyObject* model_int_values(model_box& self, PyObject* values)
+    PyObject* model_int_values(model_box& self,
+                               PyObject * values)
     {
       return changed(self, [&](lc::model& m) { return new_uint(m.int_var(read_values(values, "a value")).id).release(); });
     }
@@ -162,147 +174,178 @@ namespace logical_binding {
       return changed(self, [&](lc::model& m) { return new_uint(m.constraints().size()).release(); });
     }
 
-    PyObject* model_domain(model_box& self, PyObject* x)
+    PyObject* model_domain(model_box& self,
+                           PyObject * x)
     {
       return changed(self, [&](lc::model& m) { return new_int_list(m.domain(read_var(x, m))).release(); });
     }
 
     //! `how` 0 posts the linear constraint, 1 `b ↔ c`, 2 `b → c`.
-    PyObject* model_linear(model_box& self, PyObject* how, PyObject* vars, PyObject* coefs, PyObject* constant,
-                           PyObject* rel, PyObject* b)
+    PyObject* model_linear(model_box& self,
+                           PyObject * how,
+                           PyObject * vars,
+                           PyObject * coefs,
+                           PyObject * constant,
+                           PyObject * rel,
+                           PyObject * b)
     {
       return changed(self, [&](lc::model& m) {
-        const long long              mode {read_integer(how, "how")};
-        const lc::linear_constraint c {.expr = read_linear(vars, coefs, constant, m), .rel = read_relation(rel)};
-        if (mode == 0) {
-          m.add(c);
-        }
-        else if (mode == 1 || mode == 2) {
-          const lc::var flag {read_var(b, m)};
-          if (mode == 1) {
-            m.reify(flag, c);
-          }
-          else {
-            m.imply(flag, c);
-          }
-        }
-        else {
-          raise(PyExc_ValueError, "how must be 0 (add), 1 (reify) or 2 (imply)");
-        }
-        Py_RETURN_NONE;
-      });
+                       const long long              mode {read_integer(how, "how")};
+                       const lc::linear_constraint c {.expr = read_linear(vars, coefs, constant, m), .rel = read_relation(rel)};
+                       if (mode == 0) {
+                         m.add(c);
+                       }
+                       else if (mode == 1 || mode == 2) {
+                         const lc::var flag {read_var(b, m)};
+                         if (mode == 1) {
+                           m.reify(flag, c);
+                         }
+                         else {
+                           m.imply(flag, c);
+                         }
+                       }
+                       else {
+                         raise(PyExc_ValueError, "how must be 0 (add), 1 (reify) or 2 (imply)");
+                       }
+                       Py_RETURN_NONE;
+                     });
     }
 
-    PyObject* model_all_different(model_box& self, PyObject* vars, PyObject* offsets, bool domain)
+    PyObject* model_all_different(model_box& self,
+                                  PyObject * vars,
+                                  PyObject * offsets,
+                                  bool       domain)
     {
       return changed(self, [&](lc::model& m) {
-        const std::vector<lc::var> xs {read_vars(vars, m)};
-        const lc::consistency      level {domain ? lc::consistency::domain : lc::consistency::value};
-        if (offsets == Py_None) {
-          m.all_different(xs, level);
-        }
-        else {
-          m.all_different(xs, read_values(offsets, "an offset"), level);
-        }
-        Py_RETURN_NONE;
-      });
+                       const std::vector<lc::var> xs {read_vars(vars, m)};
+                       const lc::consistency      level {domain ? lc::consistency::domain : lc::consistency::value};
+                       if (offsets == Py_None) {
+                         m.all_different(xs, level);
+                       }
+                       else {
+                         m.all_different(xs, read_values(offsets, "an offset"), level);
+                       }
+                       Py_RETURN_NONE;
+                     });
     }
 
-    PyObject* model_element(model_box& self, PyObject* index, PyObject* values, PyObject* result)
+    PyObject* model_element(model_box& self,
+                            PyObject * index,
+                            PyObject * values,
+                            PyObject * result)
     {
       return changed(self, [&](lc::model& m) {
-        const lc::var i {read_var(index, m)};
-        const lc::var r {read_var(result, m)};
-        m.element(i, read_values(values, "a value"), r);
-        Py_RETURN_NONE;
-      });
+                       const lc::var i {read_var(index, m)};
+                       const lc::var r {read_var(result, m)};
+                       m.element(i, read_values(values, "a value"), r);
+                       Py_RETURN_NONE;
+                     });
     }
 
-    PyObject* model_table(model_box& self, PyObject* vars, PyObject* tuples)
+    PyObject* model_table(model_box& self,
+                          PyObject * vars,
+                          PyObject * tuples)
     {
       return changed(self, [&](lc::model& m) {
-        const std::vector<lc::var>             xs {read_vars(vars, m)};
-        std::vector<std::vector<std::int64_t>> rows;
-        for_each_item(tuples, "the tuples", [&](PyObject* row) { rows.push_back(read_values(row, "a tuple's value")); });
-        m.table(xs, rows);
-        Py_RETURN_NONE;
-      });
+                       const std::vector<lc::var>             xs {read_vars(vars, m)};
+                       std::vector<std::vector<std::int64_t>> rows;
+                       for_each_item(tuples, "the tuples", [&](PyObject* row) { rows.push_back(read_values(row, "a tuple's value")); });
+                       m.table(xs, rows);
+                       Py_RETURN_NONE;
+                     });
     }
 
-    PyObject* model_clause(model_box& self, PyObject* positive, PyObject* negative)
+    PyObject* model_clause(model_box& self,
+                           PyObject * positive,
+                           PyObject * negative)
     {
       return changed(self, [&](lc::model& m) {
-        const std::vector<lc::var> p {read_vars(positive, m)};
-        const std::vector<lc::var> n {read_vars(negative, m)};
-        m.clause(p, n);
-        Py_RETURN_NONE;
-      });
+                       const std::vector<lc::var> p {read_vars(positive, m)};
+                       const std::vector<lc::var> n {read_vars(negative, m)};
+                       m.clause(p, n);
+                       Py_RETURN_NONE;
+                     });
     }
 
     //! `kind` 0 `y = min(xs)`, 1 `y = max(xs)`.
-    PyObject* model_extremum(model_box& self, PyObject* kind, PyObject* y, PyObject* xs)
+    PyObject* model_extremum(model_box& self,
+                             PyObject * kind,
+                             PyObject * y,
+                             PyObject * xs)
     {
       return changed(self, [&](lc::model& m) {
-        const long long            which {read_integer(kind, "kind")};
-        const lc::var              target {read_var(y, m)};
-        const std::vector<lc::var> args {read_vars(xs, m)};
-        if (which == 0) {
-          m.minimum(target, args);
-        }
-        else if (which == 1) {
-          m.maximum(target, args);
-        }
-        else {
-          raise(PyExc_ValueError, "kind must be 0 (minimum) or 1 (maximum)");
-        }
-        Py_RETURN_NONE;
-      });
+                       const long long            which {read_integer(kind, "kind")};
+                       const lc::var              target {read_var(y, m)};
+                       const std::vector<lc::var> args {read_vars(xs, m)};
+                       if (which == 0) {
+                         m.minimum(target, args);
+                       }
+                       else if (which == 1) {
+                         m.maximum(target, args);
+                       }
+                       else {
+                         raise(PyExc_ValueError, "kind must be 0 (minimum) or 1 (maximum)");
+                       }
+                       Py_RETURN_NONE;
+                     });
     }
 
-    PyObject* model_abs(model_box& self, PyObject* y, PyObject* x)
+    PyObject* model_abs(model_box& self,
+                        PyObject * y,
+                        PyObject * x)
     {
       return changed(self, [&](lc::model& m) {
-        const lc::var a {read_var(y, m)};
-        const lc::var b {read_var(x, m)};
-        m.abs(a, b);
-        Py_RETURN_NONE;
-      });
+                       const lc::var a {read_var(y, m)};
+                       const lc::var b {read_var(x, m)};
+                       m.abs(a, b);
+                       Py_RETURN_NONE;
+                     });
     }
 
-    PyObject* model_times(model_box& self, PyObject* z, PyObject* x, PyObject* y)
+    PyObject* model_times(model_box& self,
+                          PyObject * z,
+                          PyObject * x,
+                          PyObject * y)
     {
       return changed(self, [&](lc::model& m) {
-        const lc::var a {read_var(z, m)};
-        const lc::var b {read_var(x, m)};
-        const lc::var c {read_var(y, m)};
-        m.times(a, b, c);
-        Py_RETURN_NONE;
-      });
+                       const lc::var a {read_var(z, m)};
+                       const lc::var b {read_var(x, m)};
+                       const lc::var c {read_var(y, m)};
+                       m.times(a, b, c);
+                       Py_RETURN_NONE;
+                     });
     }
 
-    PyObject* model_count(model_box& self, PyObject* xs, PyObject* value, PyObject* n)
+    PyObject* model_count(model_box& self,
+                          PyObject * xs,
+                          PyObject * value,
+                          PyObject * n)
     {
       return changed(self, [&](lc::model& m) {
-        const std::vector<lc::var> args {read_vars(xs, m)};
-        const std::int64_t         v {read_value(value, "the value")};
-        const lc::var              target {read_var(n, m)};
-        m.count(args, v, target);
-        Py_RETURN_NONE;
-      });
+                       const std::vector<lc::var> args {read_vars(xs, m)};
+                       const std::int64_t         v {read_value(value, "the value")};
+                       const lc::var              target {read_var(n, m)};
+                       m.count(args, v, target);
+                       Py_RETURN_NONE;
+                     });
     }
 
-    PyObject* model_objective(model_box& self, PyObject* vars, PyObject* coefs, PyObject* constant, bool maximize)
+    PyObject* model_objective(model_box& self,
+                              PyObject * vars,
+                              PyObject * coefs,
+                              PyObject * constant,
+                              bool       maximize)
     {
       return changed(self, [&](lc::model& m) {
-        const lc::linear_expr e {read_linear(vars, coefs, constant, m)};
-        if (maximize) {
-          m.maximize(e);
-        }
-        else {
-          m.minimize(e);
-        }
-        Py_RETURN_NONE;
-      });
+                       const lc::linear_expr e {read_linear(vars, coefs, constant, m)};
+                       if (maximize) {
+                         m.maximize(e);
+                       }
+                       else {
+                         m.minimize(e);
+                       }
+                       Py_RETURN_NONE;
+                     });
     }
 
     PyObject* model_interrupt(model_box& self)
@@ -328,27 +371,33 @@ namespace logical_binding {
     }
 
     //! A budget: None for none, else a non-negative integer.
-    std::uint64_t read_budget(PyObject* object, const char* what)
+    std::uint64_t read_budget(PyObject  * object,
+                              const char* what)
     {
       return object == Py_None ? lc::unlimited : std::uint64_t {read_count(object, what, std::size_t {LLONG_MAX})};
     }
 
-    lc::solve_options read_options(PyObject* variables, PyObject* values, PyObject* seed, PyObject* restarts,
-                                   PyObject* restart_scale, PyObject* max_nodes, PyObject* max_fails)
+    lc::solve_options read_options(PyObject* variables,
+                                   PyObject* values,
+                                   PyObject* seed,
+                                   PyObject* restarts,
+                                   PyObject* restart_scale,
+                                   PyObject* max_nodes,
+                                   PyObject* max_fails)
     {
       lc::solve_options o;
       switch (read_integer(variables, "var_heuristic")) {
-      case 0: o.variables = lc::variable_selection::input_order; break;
-      case 1: o.variables = lc::variable_selection::first_fail; break;
-      case 2: o.variables = lc::variable_selection::dom_wdeg; break;
-      default: raise(PyExc_ValueError, "var_heuristic must lie in [0, 2]");
+        case 0: o.variables = lc::variable_selection::input_order; break;
+        case 1: o.variables = lc::variable_selection::first_fail; break;
+        case 2: o.variables = lc::variable_selection::dom_wdeg; break;
+        default: raise(PyExc_ValueError, "var_heuristic must lie in [0, 2]");
       }
       switch (read_integer(values, "value_heuristic")) {
-      case 0: o.values = lc::value_selection::min; break;
-      case 1: o.values = lc::value_selection::max; break;
-      case 2: o.values = lc::value_selection::split; break;
-      case 3: o.values = lc::value_selection::random; break;
-      default: raise(PyExc_ValueError, "value_heuristic must lie in [0, 3]");
+        case 0: o.values = lc::value_selection::min; break;
+        case 1: o.values = lc::value_selection::max; break;
+        case 2: o.values = lc::value_selection::split; break;
+        case 3: o.values = lc::value_selection::random; break;
+        default: raise(PyExc_ValueError, "value_heuristic must lie in [0, 3]");
       }
       o.seed          = sb::caster<std::uint64_t>::from_python(seed);
       o.restarts      = sb::caster<bool>::from_python(restarts);
@@ -374,31 +423,34 @@ namespace logical_binding {
     ref new_status(lc::status s)
     {
       switch (s) {
-      case lc::status::satisfiable: return checked(PyUnicode_FromString("satisfiable"));
-      case lc::status::unsatisfiable: return checked(PyUnicode_FromString("unsatisfiable"));
-      case lc::status::optimal: return checked(PyUnicode_FromString("optimal"));
-      default: return checked(PyUnicode_FromString("unknown"));
+        case lc::status::satisfiable: return checked(PyUnicode_FromString("satisfiable"));
+        case lc::status::unsatisfiable: return checked(PyUnicode_FromString("unsatisfiable"));
+        case lc::status::optimal: return checked(PyUnicode_FromString("optimal"));
+        default: return checked(PyUnicode_FromString("unknown"));
       }
     }
 
-    void add_stats(lc::statistics& total, const lc::statistics& run)
+    void add_stats(lc::statistics&       total,
+                   const lc::statistics& run)
     {
-      total.nodes += run.nodes;
-      total.fails += run.fails;
+      total.nodes        += run.nodes;
+      total.fails        += run.fails;
       total.propagations += run.propagations;
-      total.solutions += run.solutions;
-      total.restarts += run.restarts;
-      total.max_depth = std::max(total.max_depth, run.max_depth);
+      total.solutions    += run.solutions;
+      total.restarts     += run.restarts;
+      total.max_depth     = std::max(total.max_depth, run.max_depth);
     }
 
-    ref new_stats(const lc::statistics& s, std::uint64_t runs, bool interrupted)
+    ref new_stats(const lc::statistics& s,
+                  std::uint64_t         runs,
+                  bool                  interrupted)
     {
       ref        dict {checked(PyDict_New())};
       const auto put = [&](const char* key, const ref& value) {
-        if (PyDict_SetItemString(dict.get(), key, value.get()) != 0) {
-          throw sb::error_already_set {};
-        }
-      };
+                         if (PyDict_SetItemString(dict.get(), key, value.get()) != 0) {
+                           throw sb::error_already_set {};
+                         }
+                       };
       put("nodes", new_uint(s.nodes));
       put("fails", new_uint(s.fails));
       put("propagations", new_uint(s.propagations));
@@ -433,92 +485,98 @@ namespace logical_binding {
      * two solutions of an optimisation, and between two runs, Ctrl-C raises and Model.interrupt() stops the search,
      * which answers with what it has (status unknown or satisfiable).
      */
-    PyObject* csp_solve(PyObject* model, PyObject* variables, PyObject* values, PyObject* seed, PyObject* restarts,
-                        PyObject* restart_scale, PyObject* max_nodes, PyObject* max_fails)
+    PyObject* csp_solve(PyObject* model,
+                        PyObject* variables,
+                        PyObject* values,
+                        PyObject* seed,
+                        PyObject* restarts,
+                        PyObject* restart_scale,
+                        PyObject* max_nodes,
+                        PyObject* max_fails)
     {
       return translated([&] {
-        model_box&              box {model_of(model)};
-        lc::solve_options       options {read_options(variables, values, seed, restarts, restart_scale, max_nodes,
-                                                      max_fails)};
-        const lc::model         m {snapshot(box)};
-        box.interrupted.store(false, std::memory_order_release);
-        const bool              release {releases_gil_searching(m)};
-        const bool              chunked {options.max_nodes == lc::unlimited};
-        std::uint64_t           budget {chunked ? first_run_nodes : options.max_nodes};
-        std::vector<std::int64_t> best;
-        bool                    incumbent {false};
-        std::int64_t            objective {0};
-        std::int64_t            bound {0};
-        lc::statistics          total;
-        std::uint64_t           runs {0};
-        bool                    interrupted {false};
-        lc::status              answer {lc::status::unknown};
-        bool                    finished {false};
-        while (!finished) {
-          options.max_nodes = budget;
-          lc::detail::searcher search {m, options, true};
-          ++runs;
-          if (incumbent && m.has_objective()) {
-            search.engine().bound_objective(bound);
-          }
-          lc::detail::step step {lc::detail::step::limit};
-          while (true) {
-            step = without_gil(release, [&] { return search.next(); });
-            if (step != lc::detail::step::solution) {
-              break;
-            }
-            search.found();
-            best      = search.values();
-            incumbent = true;
-            if (!m.has_objective()) {
-              break;
-            }
-            objective                 = lc::detail::objective_value(m, best);
-            const std::int64_t internal {objective - m.objective().constant};
-            bound                     = m.maximizing() ? -internal - 1 : internal - 1;
-            search.engine().bound_objective(bound);
-            if (stop_requested(box)) {
-              interrupted = true;
-              break;
-            }
-          }
-          add_stats(total, search.stats());
-          if (step == lc::detail::step::solution && !m.has_objective()) {
-            answer   = lc::status::satisfiable;
-            finished = true;
-          }
-          else if (step == lc::detail::step::exhausted) {
-            answer   = incumbent ? lc::status::optimal : lc::status::unsatisfiable;
-            finished = true;
-          }
-          else {
-            // A budget ran out (or the search was interrupted between two solutions).
-            const bool fails_spent {search.stats().fails >= options.max_fails};
-            if (interrupted || !chunked || fails_spent || budget >= (std::uint64_t {1} << 62U) || stop_requested(box)) {
-              interrupted = interrupted || box.interrupted.load(std::memory_order_acquire);
-              answer      = incumbent ? lc::status::satisfiable : lc::status::unknown;
-              finished    = true;
-            }
-            budget *= 2;
-          }
-        }
-        ref values_out {incumbent ? new_int_list(best) : new_none()};
-        ref objective_out {incumbent && m.has_objective() ? new_int(objective) : new_none()};
-        return new_tuple(new_status(answer), values_out, objective_out, new_stats(total, runs, interrupted)).release();
-      });
+                          model_box&              box {model_of(model)};
+                          lc::solve_options       options {read_options(variables, values, seed, restarts, restart_scale, max_nodes,
+                                                                        max_fails)};
+                          const lc::model         m {snapshot(box)};
+                          box.interrupted.store(false, std::memory_order_release);
+                          const bool              release {releases_gil_searching(m)};
+                          const bool              chunked {options.max_nodes == lc::unlimited};
+                          std::uint64_t           budget {chunked ? first_run_nodes : options.max_nodes};
+                          std::vector<std::int64_t> best;
+                          bool                    incumbent {false};
+                          std::int64_t            objective {0};
+                          std::int64_t            bound {0};
+                          lc::statistics          total;
+                          std::uint64_t           runs {0};
+                          bool                    interrupted {false};
+                          lc::status              answer {lc::status::unknown};
+                          bool                    finished {false};
+                          while (!finished) {
+                            options.max_nodes = budget;
+                            lc::detail::searcher search {m, options, true};
+                            ++runs;
+                            if (incumbent && m.has_objective()) {
+                              search.engine().bound_objective(bound);
+                            }
+                            lc::detail::step step {lc::detail::step::limit};
+                            while (true) {
+                              step = without_gil(release, [&] { return search.next(); });
+                              if (step != lc::detail::step::solution) {
+                                break;
+                              }
+                              search.found();
+                              best      = search.values();
+                              incumbent = true;
+                              if (!m.has_objective()) {
+                                break;
+                              }
+                              objective                 = lc::detail::objective_value(m, best);
+                              const std::int64_t internal {objective - m.objective().constant};
+                              bound                     = m.maximizing() ? -internal - 1 : internal - 1;
+                              search.engine().bound_objective(bound);
+                              if (stop_requested(box)) {
+                                interrupted = true;
+                                break;
+                              }
+                            }
+                            add_stats(total, search.stats());
+                            if (step == lc::detail::step::solution && !m.has_objective()) {
+                              answer   = lc::status::satisfiable;
+                              finished = true;
+                            }
+                            else if (step == lc::detail::step::exhausted) {
+                              answer   = incumbent ? lc::status::optimal : lc::status::unsatisfiable;
+                              finished = true;
+                            }
+                            else {
+                              // A budget ran out (or the search was interrupted between two solutions).
+                              const bool fails_spent {search.stats().fails >= options.max_fails};
+                              if (interrupted || !chunked || fails_spent || budget >= (std::uint64_t {1} << 62U) || stop_requested(box)) {
+                                interrupted = interrupted || box.interrupted.load(std::memory_order_acquire);
+                                answer      = incumbent ? lc::status::satisfiable : lc::status::unknown;
+                                finished    = true;
+                              }
+                              budget *= 2;
+                            }
+                          }
+                          ref values_out {incumbent ? new_int_list(best) : new_none()};
+                          ref objective_out {incumbent && m.has_objective() ? new_int(objective) : new_none()};
+                          return new_tuple(new_status(answer), values_out, objective_out, new_stats(total, runs, interrupted)).release();
+                        });
     }
 
     //! The root domains after propagation, or None when propagation proves the model unsatisfiable.
     PyObject* csp_propagate(PyObject* model)
     {
       return translated([&] {
-        const lc::model m {snapshot(model_of(model))};
-        const auto      domains {without_gil(releases_gil_searching(m), [&] { return lc::propagate(m); })};
-        if (!domains) {
-          return new_none().release();
-        }
-        return new_list(*domains, [](const std::vector<std::int64_t>& d) { return new_int_list(d); }).release();
-      });
+                          const lc::model m {snapshot(model_of(model))};
+                          const auto      domains {without_gil(releases_gil_searching(m), [&] { return lc::propagate(m); })};
+                          if (!domains) {
+                            return new_none().release();
+                          }
+                          return new_list(*domains, [](const std::vector<std::int64_t>& d) { return new_int_list(d); }).release();
+                        });
     }
 
     // ----------------------------------------------------------------------------------------------------------------
@@ -531,12 +589,14 @@ namespace logical_binding {
       ref                       owner; // the CspModel whose interrupt() stops it, kept alive while this lives
       lc::model                 model;
       lc::detail::searcher      search;
-      bool                      release {false};
-      bool                      done {false};
+      bool                      release   {false};
+      bool                      done      {false};
       bool                      exhausted {false};
-      std::atomic<bool>         busy {false};
+      std::atomic<bool>         busy      {false};
 
-      enumeration_box(PyObject* from, lc::model m, const lc::solve_options& options)
+      enumeration_box(PyObject               * from,
+                      lc::model                m,
+                      const lc::solve_options& options)
         : owner {Py_NewRef(from)}, model {std::move(m)}, search {model, options, false}, release {releases_gil_searching(model)}
       {}
 
@@ -552,94 +612,98 @@ namespace logical_binding {
       ~enumeration_box()                                 = default;
     };
 
-    enumeration_box make_enumeration(PyObject* model, PyObject* variables, PyObject* values, PyObject* seed,
-                                     PyObject* max_nodes, PyObject* max_fails)
+    enumeration_box make_enumeration(PyObject* model,
+                                     PyObject* variables,
+                                     PyObject* values,
+                                     PyObject* seed,
+                                     PyObject* max_nodes,
+                                     PyObject* max_fails)
     {
       return translated([&] {
-        model_box&              box {model_of(model)};
-        const ref               scale {new_int(100)};
-        const lc::solve_options options {read_options(variables, values, seed, Py_False, scale.get(), max_nodes,
-                                                      max_fails)};
-        box.interrupted.store(false, std::memory_order_release);
-        return enumeration_box {model, snapshot(box), options};
-      });
+                          model_box&              box {model_of(model)};
+                          const ref               scale {new_int(100)};
+                          const lc::solve_options options {read_options(variables, values, seed, Py_False, scale.get(), max_nodes,
+                                                                        max_fails)};
+                          box.interrupted.store(false, std::memory_order_release);
+                          return enumeration_box {model, snapshot(box), options};
+                        });
     }
 
     //! The next `count` solutions at most: fewer when the search ends (exhausted, a budget spent, interrupted).
-    PyObject* enumeration_take(enumeration_box& self, PyObject* count)
+    PyObject* enumeration_take(enumeration_box& self,
+                               PyObject       * count)
     {
       return translated([&] {
-        const exclusive   lock {self.busy, "the enumeration"};
-        const std::size_t wanted {read_count(count, "count", std::size_t {1} << 24U)};
-        ref               batch {checked(PyList_New(0))};
-        for (std::size_t i {0}; i < wanted && !self.done; ++i) {
-          const lc::detail::step step {without_gil(self.release, [&] { return self.search.next(); })};
-          if (step != lc::detail::step::solution) {
-            self.done      = true;
-            self.exhausted = step == lc::detail::step::exhausted;
-            break;
-          }
-          self.search.found();
-          const ref solution {new_int_list(self.search.values())};
-          if (PyList_Append(batch.get(), solution.get()) != 0) {
-            throw sb::error_already_set {};
-          }
-          if (stop_requested(model_of(self.owner.get()))) {
-            self.done = true;
-          }
-        }
-        return batch.release();
-      });
+                          const exclusive   lock {self.busy, "the enumeration"};
+                          const std::size_t wanted {read_count(count, "count", std::size_t {1} << 24U)};
+                          ref               batch {checked(PyList_New(0))};
+                          for (std::size_t i {0}; i < wanted && !self.done; ++i) {
+                            const lc::detail::step step {without_gil(self.release, [&] { return self.search.next(); })};
+                            if (step != lc::detail::step::solution) {
+                              self.done      = true;
+                              self.exhausted = step == lc::detail::step::exhausted;
+                              break;
+                            }
+                            self.search.found();
+                            const ref solution {new_int_list(self.search.values())};
+                            if (PyList_Append(batch.get(), solution.get()) != 0) {
+                              throw sb::error_already_set {};
+                            }
+                            if (stop_requested(model_of(self.owner.get()))) {
+                              self.done = true;
+                            }
+                          }
+                          return batch.release();
+                        });
     }
 
     PyObject* enumeration_exhausted(enumeration_box& self)
     {
       return translated([&] {
-        const exclusive lock {self.busy, "the enumeration"};
-        return new_bool(self.exhausted).release();
-      });
+                          const exclusive lock {self.busy, "the enumeration"};
+                          return new_bool(self.exhausted).release();
+                        });
     }
 
     PyObject* enumeration_stats(enumeration_box& self)
     {
       return translated([&] {
-        const exclusive lock {self.busy, "the enumeration"};
-        return new_stats(self.search.stats(), 1, model_of(self.owner.get()).interrupted.load(std::memory_order_acquire)).release();
-      });
+                          const exclusive lock {self.busy, "the enumeration"};
+                          return new_stats(self.search.stats(), 1, model_of(self.owner.get()).interrupted.load(std::memory_order_acquire)).release();
+                        });
     }
-
   } // namespace
 
   void register_csp(module& m)
   {
     m.type<model_box>("logical._logical.CspModel")
-      .def<&model_int_var>("int_var", "int_var(lo, hi) -> int\nA new variable over [lo, hi]; its index.")
-      .def<&model_int_values>("int_values", "int_values(values) -> int\nA new variable over the values; its index.")
-      .def<&model_bool_var>("bool_var", "bool_var() -> int\nA new variable over {0, 1}; its index.")
-      .def<&model_var_count>("var_count", "var_count() -> int\nThe number of variables.")
-      .def<&model_constraint_count>("constraint_count", "constraint_count() -> int\nThe number of constraints.")
-      .def<&model_domain>("domain", "domain(x) -> list[int]\nThe initial domain of x.")
-      .def<&model_linear>("linear", "linear(how, vars, coefs, constant, rel, b)\nPosts Σ coefs·vars + constant rel 0 "
-                                    "(rel 0 <=, 1 ==, 2 !=): how 0 alone, 1 b <-> it, 2 b -> it.")
-      .def<&model_all_different>("all_different", "all_different(vars, offsets, domain)\nvars[i] + offsets[i] pairwise "
-                                                  "distinct (offsets None: 0), Régin's filtering if domain.")
-      .def<&model_element>("element", "element(index, values, result)\nresult = values[index].")
-      .def<&model_table>("table", "table(vars, tuples)\nThe variables' values form one of the tuples.")
-      .def<&model_clause>("clause", "clause(positive, negative)\nOne positive variable is 1 or one negative one is 0.")
-      .def<&model_extremum>("extremum", "extremum(kind, y, xs)\ny = min(xs) (kind 0) or max(xs) (kind 1).")
-      .def<&model_abs>("abs", "abs(y, x)\ny = |x|.")
-      .def<&model_times>("times", "times(z, x, y)\nz = x * y.")
-      .def<&model_count>("count", "count(xs, value, n)\nn = the number of xs equal to value.")
-      .def<&model_objective>("objective", "objective(vars, coefs, constant, maximize)\nThe objective to minimise or "
-                                          "maximise.")
-      .def<&model_interrupt>("interrupt", "interrupt()\nStops the searches running on this model (between two runs or "
-                                          "two solutions).");
+    .def<&model_int_var>("int_var", "int_var(lo, hi) -> int\nA new variable over [lo, hi]; its index.")
+    .def<&model_int_values>("int_values", "int_values(values) -> int\nA new variable over the values; its index.")
+    .def<&model_bool_var>("bool_var", "bool_var() -> int\nA new variable over {0, 1}; its index.")
+    .def<&model_var_count>("var_count", "var_count() -> int\nThe number of variables.")
+    .def<&model_constraint_count>("constraint_count", "constraint_count() -> int\nThe number of constraints.")
+    .def<&model_domain>("domain", "domain(x) -> list[int]\nThe initial domain of x.")
+    .def<&model_linear>("linear", "linear(how, vars, coefs, constant, rel, b)\nPosts Σ coefs·vars + constant rel 0 "
+                        "(rel 0 <=, 1 ==, 2 !=): how 0 alone, 1 b <-> it, 2 b -> it.")
+    .def<&model_all_different>("all_different", "all_different(vars, offsets, domain)\nvars[i] + offsets[i] pairwise "
+                               "distinct (offsets None: 0), Régin's filtering if domain.")
+    .def<&model_element>("element", "element(index, values, result)\nresult = values[index].")
+    .def<&model_table>("table", "table(vars, tuples)\nThe variables' values form one of the tuples.")
+    .def<&model_clause>("clause", "clause(positive, negative)\nOne positive variable is 1 or one negative one is 0.")
+    .def<&model_extremum>("extremum", "extremum(kind, y, xs)\ny = min(xs) (kind 0) or max(xs) (kind 1).")
+    .def<&model_abs>("abs", "abs(y, x)\ny = |x|.")
+    .def<&model_times>("times", "times(z, x, y)\nz = x * y.")
+    .def<&model_count>("count", "count(xs, value, n)\nn = the number of xs equal to value.")
+    .def<&model_objective>("objective", "objective(vars, coefs, constant, maximize)\nThe objective to minimise or "
+                           "maximise.")
+    .def<&model_interrupt>("interrupt", "interrupt()\nStops the searches running on this model (between two runs or "
+                           "two solutions).");
     m.type<enumeration_box>("logical._logical.CspEnumeration")
-      .def_init<&make_enumeration>(sb::arg("model"), sb::arg("var_heuristic"), sb::arg("value_heuristic"),
-                                   sb::arg("seed"), sb::arg("max_nodes"), sb::arg("max_fails"))
-      .def<&enumeration_take>("take", "take(count) -> list[list[int]]\nThe next solutions, count at most.")
-      .def<&enumeration_exhausted>("exhausted", "exhausted() -> bool\nWhether every solution was listed.")
-      .def<&enumeration_stats>("stats", "stats() -> dict[str, int]\nWhat the search did so far.");
+    .def_init<&make_enumeration>(sb::arg("model"), sb::arg("var_heuristic"), sb::arg("value_heuristic"),
+                                 sb::arg("seed"), sb::arg("max_nodes"), sb::arg("max_fails"))
+    .def<&enumeration_take>("take", "take(count) -> list[list[int]]\nThe next solutions, count at most.")
+    .def<&enumeration_exhausted>("exhausted", "exhausted() -> bool\nWhether every solution was listed.")
+    .def<&enumeration_stats>("stats", "stats() -> dict[str, int]\nWhat the search did so far.");
     m.def<&csp_solve>("csp_solve",
                       "csp_solve(model, var_heuristic, value_heuristic, seed, restarts, restart_scale, max_nodes, "
                       "max_fails) -> (status, values, objective, stats)",
@@ -649,5 +713,4 @@ namespace logical_binding {
     m.def<&csp_propagate>("csp_propagate", "csp_propagate(model) -> list[list[int]] | None\nThe root domains.",
                           sb::arg("model"));
   }
-
 } // namespace logical_binding

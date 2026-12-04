@@ -63,3 +63,20 @@ TEST(graph_transitive_closure_random)
     }
   }
 }
+
+TEST(graph_transitive_closure_long_path)
+{
+  // A path of 1500 vertices (reachability bitsets are Θ(n²)): Tarjan and the component unions stay iterative; a
+  // recursive SCC walk would already exhaust a 1 MiB stack at far smaller n.
+  constexpr std::uint32_t n {1500};
+  std::vector<edge>       edges;
+  for (std::uint32_t v {1}; v < n; ++v) {
+    edges.emplace_back(v - 1, v);
+  }
+  const auto reach {logical::graph::transitive_closure(digraph(n, edges))};
+  EXPECT_EQ(reach.size(), n);
+  EXPECT_EQ(reach[0].count(), n - 1);
+  EXPECT(reach[0].test(n - 1));
+  EXPECT(!reach[0].test(0));
+  EXPECT_EQ(reach[n - 1].count(), 0);
+}

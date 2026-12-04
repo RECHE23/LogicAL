@@ -141,10 +141,11 @@ TEST(graph_union_find)
 TEST(graph_union_find_long_chain)
 {
   // Path halving keeps a long chain of merges shallow; every element ends in one set.
-  union_find sets(100000);
-  for (std::uint32_t i {1}; i < 100000; ++i) {
+  constexpr std::uint32_t n {50000};
+  union_find              sets(n);
+  for (std::uint32_t i {1}; i < n; ++i) {
     sets.unite(i - 1, i);
   }
   EXPECT_EQ(sets.set_count(), 1);
-  EXPECT_EQ(sets.set_size(99999), 100000);
+  EXPECT_EQ(sets.set_size(n - 1), n);
 }

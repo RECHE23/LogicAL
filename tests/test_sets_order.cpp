@@ -259,3 +259,35 @@ TEST(sets_order_dilworth_random)
     EXPECT(reflexive_transitive_closure(hasse_diagram(order)) == order);
   }
 }
+
+TEST(sets_order_linear_extension_long_path)
+{
+  // Kahn's algorithm on a covering path: the ready set is a bitset, not a call stack. Relation rows are dense
+  // bitsets (Θ(n²) bits), so n stays within the quadratic memory budget.
+  constexpr std::size_t n {1500};
+  relation              r {n};
+  for (std::size_t i {0}; i + 1 < n; ++i) {
+    r.add(static_cast<element>(i), static_cast<element>(i + 1));
+  }
+  const std::vector<element> line {linear_extension(r)};
+  EXPECT_EQ(line.size(), n);
+  EXPECT_EQ(line.front(), 0);
+  EXPECT_EQ(line.back(), static_cast<element>(n - 1));
+}
+
+TEST(sets_order_dilworth_long_chain)
+{
+  // Dilworth matching (Kuhn with an explicit stack) on a total order of 1500 elements: n − 1 matched pairs, one chain.
+  constexpr std::size_t n     {1500};
+  relation              order {n};
+  for (std::size_t i {0}; i < n; ++i) {
+    for (std::size_t j {i}; j < n; ++j) {
+      order.add(static_cast<element>(i), static_cast<element>(j));
+    }
+  }
+  const std::vector<std::vector<element>> chains {minimum_chain_partition(order)};
+  EXPECT_EQ(chains.size(), 1);
+  EXPECT_EQ(chains[0].size(), n);
+  EXPECT_EQ(maximum_antichain(order).size(), 1);
+  EXPECT_EQ(longest_chain(order).size(), n);
+}

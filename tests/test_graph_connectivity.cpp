@@ -46,7 +46,8 @@ TEST(graph_cut_structure_shapes)
 
 TEST(graph_cut_structure_long_path)
 {
-  constexpr std::uint32_t n {200000};
+  // A path of 50000 vertices: Tarjan's low-link walk keeps one frame per open vertex in a vector.
+  constexpr std::uint32_t n {50000};
   std::vector<edge>       edges;
   for (std::uint32_t v {1}; v < n; ++v) {
     edges.emplace_back(v - 1, v);

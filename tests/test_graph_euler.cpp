@@ -106,3 +106,20 @@ TEST(graph_euler_without_edges)
   const auto single {logical::graph::eulerian_circuit(digraph(4, {{2, 2}}))};
   EXPECT_EQ(single->vertices, (u32 {2, 2}));
 }
+
+TEST(graph_euler_long_path)
+{
+  // Hierholzer on a directed path of 50000 arcs: the open walk is held in an explicit stack.
+  constexpr std::uint32_t n {50001};
+  std::vector<edge>       edges;
+  for (std::uint32_t v {1}; v < n; ++v) {
+    edges.emplace_back(v - 1, v);
+  }
+  const digraph g(n, edges);
+  const auto    walk {logical::graph::eulerian_path(g)};
+  EXPECT(walk.has_value());
+  EXPECT_EQ(walk->edges.size(), n - 1);
+  EXPECT_EQ(walk->vertices.front(), 0);
+  EXPECT_EQ(walk->vertices.back(), n - 1);
+  EXPECT(valid_walk(g, *walk));
+}

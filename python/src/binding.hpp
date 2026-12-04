@@ -1,7 +1,7 @@
 // LogicAL: the Python extension module (CPython Limited API, abi3), logical._logical. The helpers every unit shares,
 // each `inline` or a template: the reading of Python arguments (integers, iterables), the building of results (lists,
 // tuples), the translation of C++ exceptions into Python ones, the GIL policy and the guard that keeps a mutable
-// object to one thread at a time. The layers are bound in sat.cpp, graph.cpp and sets.cpp; the module and its
+// object to one thread at a time. The layers are bound in sat.cpp, graph.cpp, sets.cpp, csp.cpp and logic.cpp; the module and its
 // registration in _logical.cpp.
 #ifndef LOGICAL_PYTHON_BINDING_HPP
 #define LOGICAL_PYTHON_BINDING_HPP
@@ -44,6 +44,7 @@ namespace logical_binding {
   void register_graph(module& m);
   void register_sets(module& m);
   void register_csp(module& m);
+  void register_logic(module& m);
 
   // ------------------------------------------------------------------------------------------------------------------
   // Errors. No C++ exception crosses the C API: every entry point ends in set_python_error, which names the Python

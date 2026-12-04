@@ -33,6 +33,13 @@ layer. A change that can break code is listed under **Breaking** and held for a 
     `maximum`, `abs`, `times`, `count`), an objective; `solve` with its heuristics, restarts and budgets, answering
     Ctrl-C and `Model.interrupt()` (a search without a node budget runs in runs of doubling budgets, the best
     objective carried over); `solve_all` as an iterator; `propagate`.
-  - Their test suites (`python/tests/test_{sat,graph,sets,csp}.py`, compared with PySAT, networkx, itertools, OR-Tools
-    CP-SAT and python-constraint when importable), binding-level fuzz campaigns (`fuzz/py_{sat,graph,sets,csp}.py`)
-    and in-process timings against PySAT, networkx and CP-SAT (`benchmarks/py_bench_compare.py`, `BENCHMARKS.md`).
+  - `logical.logic`: `Program` (Prolog queries as lazy iterators of answers, `solve_all`, inference budgets run in
+    growing steps that answer Ctrl-C and `Program.interrupt()`, a consult while a query runs leaving it on its
+    version), terms as Python values (`Atom`, `Var`, `Term`, `int`, `list`) converted without recursion, `unify`,
+    `Datalog`, `Formula` with its normal forms and a Tseitin `CNF` that `logical.sat` solves as is; `ParseError` is a
+    `SyntaxError` with the line and the column. A long text is read on a thread whose stack is sized for it, so no
+    nesting depth overflows the caller's.
+  - Their test suites (`python/tests/test_{sat,graph,sets,csp,logic}.py`, compared with PySAT, networkx, itertools,
+    OR-Tools CP-SAT, python-constraint and SWI-Prolog when available), binding-level fuzz campaigns
+    (`fuzz/py_{sat,graph,sets,csp,logic}.py`) and in-process timings against PySAT, networkx, CP-SAT and Python
+    (`benchmarks/py_bench_compare.py`, `BENCHMARKS.md`).

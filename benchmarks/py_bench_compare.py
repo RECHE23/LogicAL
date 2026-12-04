@@ -7,9 +7,11 @@ Graphs: a random G(n, m) with m = 4n and weights in [1, 100]; logical.graph is t
 networkx on its own (both built beforehand, the conversion timed apart). Matching and cliques run on smaller graphs,
 networkx's blossom being cubic. Constraints: N-queens (a first solution, and every solution), SEND+MORE=MONEY, a hard
 sudoku and Golomb rulers (optimisation), each modelled the same way in logical.csp and CP-SAT, CP-SAT on one worker;
-the time counts building the model and solving. Benchmarks inform; nothing here gates.
+the time counts building the model and solving. Logic: naive reverse of a 30-element list (496 inferences), in
+logical inferences per second, and Datalog's transitive closure of random graphs against a semi-naive evaluation in
+Python sets. Benchmarks inform; nothing here gates.
 
-    python3 benchmarks/py_bench_compare.py [--quick] [--only sat|graph|csp]
+    python3 benchmarks/py_bench_compare.py [--quick] [--only sat|graph|csp|logic]
 """
 import argparse
 import itertools
@@ -17,7 +19,7 @@ import random
 import sys
 import time
 
-from logical import csp, graph, sat
+from logical import csp, graph, logic, sat
 
 try:
     from pysat.solvers import Cadical153, Minisat22
@@ -380,11 +382,73 @@ def csp_rows(quick):
     return rows
 
 
+# -- logic -----------------------------------------------------------------------------------------------------------
+
+NREV = """
+app([], L, L).
+app([H|T], L, [H|R]) :- app(T, L, R).
+nrev([], []).
+nrev([H|T], R) :- nrev(T, RT), app(RT, [H], R).
+bench(0) :- !.
+bench(N) :- nrev([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30], _),
+            M is N - 1, bench(M).
+"""
+
+
+def python_closure(edges):
+    """Semi-naive transitive closure in Python sets: the reference a Python program would write."""
+    successors = {}
+    for a, b in edges:
+        successors.setdefault(a, set()).add(b)
+    reach = set(edges)
+    delta = set(edges)
+    while delta:
+        new = {(a, c) for a, b in delta for c in successors.get(b, ())} - reach
+        reach |= new
+        delta = new
+    return reach
+
+
+def logic_rows(quick):
+    rows = []
+    p = logic.Program(NREV)
+    for n in ([2000] if quick else [2000, 20000]):
+        t, r = best_of(3, lambda n=n: p.solve_all(f"bench({n})", max_inferences=None))
+        assert r.status == "exhausted" and len(r) == 1
+        lips = r.inferences / t
+        rows.append((f"nrev30 x {n} ({r.inferences} inferences): {lips / 1e6:.1f} M LIPS", t, None))
+    rng = random.Random(4)
+    for n, m in ([(200, 600)] if quick else [(200, 600), (1000, 3000)]):
+        edges = {(rng.randrange(n), rng.randrange(n)) for _ in range(m)}
+        source = "".join(f"edge({a}, {b}).\n" for a, b in edges)
+        source += "path(X, Y) :- edge(X, Y).\npath(X, Y) :- path(X, Z), edge(Z, Y).\n"
+
+        def ours(source=source):
+            return set(logic.Datalog(source).facts("path", 2))
+
+        t_ours, a = best_of(3, ours)
+        t_theirs, b = best_of(3, lambda edges=edges: python_closure(edges))
+        assert a == b
+        rows.append((f"Datalog transitive closure, n={n}, m={len(edges)} ({len(a)} facts)", t_ours, t_theirs))
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--quick", action="store_true", help="smaller instances")
-    parser.add_argument("--only", choices=["sat", "graph", "csp"], help="one family of workloads")
+    parser.add_argument("--only", choices=["sat", "graph", "csp", "logic"], help="one family of workloads")
     args = parser.parse_args()
+    if args.only in (None, "logic"):
+        print("| Logic workload | LogicAL | Python sets | speed-up |")
+        print("| --- | ---: | ---: | ---: |")
+        for name, ours, theirs in logic_rows(args.quick):
+            if theirs is None:
+                print(f"| {name} | {fmt(ours)} | | |", flush=True)
+            else:
+                print(f"| {name} | {fmt(ours)} | {fmt(theirs)} | {theirs / ours:.2f}x |", flush=True)
+        print()
+        if args.only == "logic":
+            return
     if args.only in (None, "csp"):
         print("| Constraint workload | LogicAL | CP-SAT (1 worker) | speed-up |")
         print("| --- | ---: | ---: | ---: |")

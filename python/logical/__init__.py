@@ -7,7 +7,8 @@ carries the headers (:func:`get_include`) and the compiled extension, ``logical.
 * :mod:`logical.sat` — the CDCL solver (PySAT's interface), DIMACS, cardinality encodings;
 * :mod:`logical.graph` — traversals, paths, flows, matchings, colourings, cliques… (networkx's names and inputs);
 * :mod:`logical.sets` — relations and their closures, partial orders, counting and enumerating;
-* :mod:`logical.csp` — finite-domain constraint models (operators on variables), search, optimisation.
+* :mod:`logical.csp` — finite-domain constraint models (operators on variables), search, optimisation;
+* :mod:`logical.logic` — Prolog, unification, Datalog, propositional formulas and their CNF.
 
     import logical
     logical.__version__      # the package's version, the extension's too
@@ -30,11 +31,11 @@ if _logical.version() != __version__:  # pragma: no cover - a stale in-place bui
                       "rebuild it (make python)")
 
 
-_SUBMODULES = ("sat", "graph", "sets", "csp")
+_SUBMODULES = ("sat", "graph", "sets", "csp", "logic")
 
 
 def __getattr__(name):
-    """Loads logical.sat, logical.graph, logical.sets and logical.csp on first use, so that ``import logical`` stays light."""
+    """Loads logical.sat, logical.graph, logical.sets, logical.csp and logical.logic on first use, so that ``import logical`` stays light."""
     if name in _SUBMODULES:
         import importlib  # pylint: disable=import-outside-toplevel
 

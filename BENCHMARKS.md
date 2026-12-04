@@ -1,6 +1,6 @@
 # Benchmarks
 
-Timings of LogicAL's Python binding against PySAT, networkx and OR-Tools CP-SAT, measured in one process on the same instances, every
+Timings of LogicAL's Python binding against PySAT, networkx, OR-Tools CP-SAT and plain Python, measured in one process on the same instances, every
 answer checked against the others (`benchmarks/py_bench_compare.py`). They inform; they never gate. The C++ benchmarks
 (`make bench`) and the driver-based comparisons (`make bench-compare`) are separate.
 
@@ -12,7 +12,7 @@ answer checked against the others (`benchmarks/py_bench_compare.py`). They infor
   worker).
 
 Reproduce with `PYTHONPATH=python .venv/bin/python benchmarks/py_bench_compare.py` (`--quick` for smaller instances,
-`--only sat|graph|csp` for one family).
+`--only sat|graph|csp|logic` for one family).
 
 ## Satisfiability
 
@@ -85,3 +85,23 @@ On satisfaction problems that propagation solves almost alone, LogicAL's light s
 (presolve, encoding to its SAT core). On optimisation, where CP-SAT's clause learning and lower bounds count, it is
 ahead from Golomb 8 on, and the gap grows with the instance: LogicAL has no learning, no lazy clause generation and
 no LP relaxation.
+
+## Logic
+
+Naive reverse of a 30-element list (496 logical inferences each) run N times by `logical.logic.Program`, without an
+inference budget; and Datalog's transitive closure (`path(X, Y) :- path(X, Z), edge(Z, Y)`) of random graphs against
+a semi-naive closure written with Python sets. SWI-Prolog is not installed on this machine, so the LIPS figure stands
+alone.
+
+| Logic workload | LogicAL | Python sets | speed-up |
+| --- | ---: | ---: | ---: |
+| nrev30 x 2000 (1 060 002 inferences): 0.7 M LIPS | 1.49 s | | |
+| nrev30 x 20000 (10 600 002 inferences): 0.9 M LIPS | 11.33 s | | |
+| Datalog transitive closure, n=200, m=595 (33 675 facts) | 40.6 ms | 19.0 ms | 0.47x |
+| Datalog transitive closure, n=1000, m=2996 (884 541 facts) | 1.46 s | 1.17 s | 0.80x |
+
+The C++ engine alone runs the same nrev loop at 1.4 M LIPS (measured on its own, one run): a query without a budget
+runs in runs of fourfold budgets, so as to answer Ctrl-C between them, and rerunning costs up to that much again (the
+first case falls just past a run's boundary). A WAM-based Prolog such as SWI-Prolog (not measured here) is built for
+speed; this engine's strengths are that it is `constexpr`, bounded and embeddable. The Datalog evaluation is in
+Python sets' range, slower on these closures, which Python's set operations handle in C.

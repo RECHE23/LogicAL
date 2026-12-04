@@ -14,8 +14,8 @@ of any surface language; the tools built on top of it own those.
 
 ## Status
 
-LogicAL is young: its core is complete and its layers are being written. The table below says where each stands;
-the [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md) says what each release adds. Nothing has been published to PyPI yet.
+LogicAL is young: its core and its five layers are written, tested and fuzzed in C++, the five layers are bound to
+Python, and no release has been cut yet. The table below says what each holds; the [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md) says what each release adds. Nothing has been published to PyPI yet.
 
 ## Layers
 
@@ -29,14 +29,17 @@ the [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md) says 
                    core             dynamic_bitset, splitmix64, freeze
 ```
 
-| Layer | Namespace | What it holds | Checked against | Status |
-| --- | --- | --- | --- | --- |
-| `core` | `logical` | `dynamic_bitset`, the `splitmix64` generator, `freeze` | exhaustive tests | available |
-| `sets` | `logical::sets` | finite sets over a universe, binary relations and their closures, combinatorics | Python `set`, brute force | in development |
-| `graph` | `logical::graph` | traversal, shortest paths, spanning trees, flows, matchings | networkx | in development |
-| `sat` | `logical::sat` | CNF, DIMACS, CDCL satisfiability, proofs | PySAT, brute force | in development |
-| `logic` | `logical::logic` | terms, unification, propositional logic to CNF, Datalog, SLD resolution | SWI-Prolog, truth tables | in development |
-| `csp` | `logical::csp` | finite-domain variables, propagators, search, optimisation | OR-Tools, python-constraint, MiniZinc | planned |
+| Layer | Namespace | Python | What it holds | Checked against | Status |
+| --- | --- | --- | --- | --- | --- |
+| `core` | `logical` | — | `dynamic_bitset`, the `splitmix64` generator, `freeze` | exhaustive tests | available in C++ |
+| `sets` | `logical::sets` | `logical.sets` | finite sets over a universe, binary relations and their closures, combinatorics | Python `set`, itertools, brute force | available in C++ and Python |
+| `graph` | `logical::graph` | `logical.graph` | traversal, shortest paths, spanning trees, flows, matchings, colouring, cliques | networkx | available in C++ and Python |
+| `sat` | `logical::sat` | `logical.sat` | CNF, DIMACS, CDCL satisfiability, proofs | PySAT, brute force | available in C++ and Python |
+| `logic` | `logical::logic` | `logical.logic` | terms, unification, propositional logic to CNF, Datalog, SLD resolution | SWI-Prolog, truth tables, a naive fixpoint | available in C++ and Python |
+| `csp` | `logical::csp` | `logical.csp` | finite-domain variables, propagators, search, optimisation | OR-Tools CP-SAT, python-constraint | available in C++ and Python |
+
+"Available" means held at 100 % coverage and against its oracles by the fuzz campaigns; the API may still change
+before the first release (see [CHANGELOG](CHANGELOG.md)).
 
 A layer includes only the layers below it. Each has one umbrella header, `<logical/<layer>/<layer>.hpp>`;
 `<logical/logical.hpp>` includes them all.
@@ -113,8 +116,8 @@ int main()
 }
 ```
 
-Python: the package carries the headers and the compiled extension, and binds the `sat`, `graph`, `sets` and `csp`
-layers (the `logic` layer will follow). The names follow PySAT and networkx, so that code written for them
+Python: the package carries the headers and the compiled extension, and binds every layer: `sat`, `graph`, `sets`,
+`csp` and `logic`. The names follow PySAT and networkx, so that code written for them
 moves over with few changes; results are plain lists, dicts, sets and tuples.
 
 ```python
@@ -122,7 +125,7 @@ import logical
 logical.__version__      # "2026.12.0"
 logical.get_include()    # the directory holding <logical/logical.hpp>, for a C++ build
 
-from logical import csp, sat, graph, sets
+from logical import csp, graph, logic, sat, sets
 
 with sat.Solver(bootstrap_with=[[1, 2], [-1, 2], [-2, 3]]) as s:   # PySAT's Solver interface
     s.solve()                      # True
@@ -147,6 +150,13 @@ m.add(2 * x + 3 * y <= 20)                          # linear constraints from Py
 m.add(x != y)
 m.maximize(x + y)
 r = csp.solve(m)                                    # r.status == "optimal", r[x] == 9, r.objective == 9
+
+p = logic.Program("app([], L, L). app([H|T], L, [H|R]) :- app(T, L, R).")
+[a["X"] for a in p.query("app(X, [c], [a, b, c])")]  # [[Atom('a'), Atom('b')]]
+logic.unify("f(X, b)", "f(a, Y)")                   # {'X': Atom('a'), 'Y': Atom('b')}
+logic.Datalog("e(1, 2). e(2, 3). p(X, Y) :- e(X, Y). p(X, Y) :- e(X, Z), p(Z, Y).").query("p(1, X)")  # [(2,), (3,)]
+cnf = logic.Formula.parse("(a -> b) & a & !b").tseitin()
+sat.solve(cnf)                                      # None: unsatisfiable
 ```
 
 - **`logical.sat`**: `Solver` (`add_clause`, `add_clauses`/`append_formula`, `new_var`, `solve(assumptions,
@@ -171,9 +181,14 @@ r = csp.solve(m)                                    # r.status == "optimal", r[x
   values; Luby restarts; node and failure budgets) returning a `Result` (`status`, `values`, `objective`, `stats`,
   `result[x]`), `solve_all` (an iterator), `propagate` (the root domains). A search runs without the GIL and answers
   Ctrl-C and `Model.interrupt()`.
+- **`logical.logic`**: `Program` (Prolog: `consult`, `query` as a lazy iterator of answer dicts, `solve_all`, an
+  inference budget, `interrupt`), terms as Python values (`int`, `Atom`, `Var`, `Term`, `list`) and `to_prolog`;
+  `unify`; `Datalog` (stratified, semi-naive: `query`, `facts`); `Formula` (`parse`, operators, `evaluate`,
+  `truth_table`, `satisfiable`, `tautology`, `equivalent`, `nnf`, `simplify`, `to_cnf`, `tseitin` → a `CNF` that
+  `logical.sat.Solver` takes as is). A syntax error raises `ParseError` (a `SyntaxError` with line and column).
 
 Wrong types raise `TypeError`, bad values `ValueError`, vertices or elements out of range `IndexError`; a mutable
-object used by two threads at once raises `RuntimeError`. Timings against PySAT, networkx and OR-Tools CP-SAT are in
+object used by two threads at once raises `RuntimeError`. Timings against PySAT, networkx, OR-Tools CP-SAT and Python are in
 [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Computing during compilation

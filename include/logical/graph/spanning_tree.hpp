@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <tuple>
 #include <vector>
 
@@ -27,12 +28,49 @@ namespace logical::graph {
     std::int64_t               total_weight {0}; //!< The sum of their weights.
   };
 
+  namespace detail {
+
+    /*!
+     * \brief An exact sum of `std::int64_t` terms in two words (a signed high word over an unsigned low one), so that
+     *        only the final total, not a partial sum in some order, must fit.
+     */
+    class exact_sum
+    {
+    public:
+      //! \brief Adds \p term.
+      constexpr void add(std::int64_t term) noexcept
+      {
+        const std::uint64_t before {low_};
+        low_ += static_cast<std::uint64_t>(term);
+        high_ += (term < 0 ? -1 : 0) + (low_ < before ? 1 : 0);
+      }
+
+      /*!
+       * \brief The total.
+       * \throws std::out_of_range naming \p what if it does not fit a `std::int64_t`.
+       */
+      [[nodiscard]] constexpr std::int64_t value(const char* what) const
+      {
+        const bool negative_low {(low_ >> 63U) != 0};
+        if (high_ != (negative_low ? -1 : 0)) {
+          throw std::out_of_range(what);
+        }
+        return static_cast<std::int64_t>(low_);
+      }
+
+    private:
+      std::int64_t  high_ {0};
+      std::uint64_t low_ {0};
+    };
+
+  } // namespace detail
+
   /*!
    * \brief A minimum spanning forest by Kruskal's algorithm: edges by increasing weight, ties by increasing index,
    *        each kept if it joins two trees. Self-loops are never kept.
    * \param g The undirected graph; weights of any sign.
    * \return The forest, `n - c` edges for `c` components.
-   * \throws std::out_of_range if the total weight exceeds `std::int64_t`.
+   * \throws std::out_of_range if the total weight does not fit a `std::int64_t` (a partial sum need not).
    */
   [[nodiscard]] constexpr spanning_forest kruskal(const graph& g)
   {
@@ -44,15 +82,16 @@ namespace logical::graph {
     std::ranges::sort(order, [&edges](std::uint32_t a, std::uint32_t b) {
       return edges[a].weight != edges[b].weight ? edges[a].weight < edges[b].weight : a < b;
     });
-    union_find      sets(g.vertex_count());
-    spanning_forest forest;
+    union_find        sets(g.vertex_count());
+    spanning_forest   forest;
+    detail::exact_sum total;
     for (const std::uint32_t i : order) {
       if (sets.unite(edges[i].source, edges[i].target)) {
         forest.edges.push_back(i);
-        forest.total_weight = detail::checked_add(forest.total_weight, edges[i].weight,
-                                                  "logical::graph::kruskal: the total weight exceeds std::int64_t");
+        total.add(edges[i].weight);
       }
     }
+    forest.total_weight = total.value("logical::graph::kruskal: the total weight exceeds std::int64_t");
     return forest;
   }
 
@@ -60,7 +99,7 @@ namespace logical::graph {
    * \brief A minimum spanning forest: Kruskal's.
    * \param g The undirected graph; weights of any sign.
    * \return The forest, as `kruskal` returns it.
-   * \throws std::out_of_range if the total weight exceeds `std::int64_t`.
+   * \throws std::out_of_range if the total weight does not fit a `std::int64_t` (a partial sum need not).
    */
   [[nodiscard]] constexpr spanning_forest minimum_spanning_forest(const graph& g) { return kruskal(g); }
 
@@ -69,7 +108,7 @@ namespace logical::graph {
    *        lighter arc, then a smaller edge index, wins a tie.
    * \param g The undirected graph; weights of any sign.
    * \return The forest, `n - c` edges for `c` components.
-   * \throws std::out_of_range if the total weight exceeds `std::int64_t`.
+   * \throws std::out_of_range if the total weight does not fit a `std::int64_t` (a partial sum need not).
    */
   [[nodiscard]] constexpr spanning_forest prim(const graph& g)
   {
@@ -79,6 +118,7 @@ namespace logical::graph {
     const auto         later = [](const entry& a, const entry& b) { return a > b; };
     std::vector<bool>  in_tree(n, false);
     spanning_forest    forest;
+    detail::exact_sum  total;
     const auto         take = [&](std::uint32_t v) {
       in_tree[v]       = true;
       const auto next {g.neighbors(v)};
@@ -104,11 +144,11 @@ namespace logical::graph {
           continue;
         }
         forest.edges.push_back(id);
-        forest.total_weight = detail::checked_add(forest.total_weight, weight,
-                                                  "logical::graph::prim: the total weight exceeds std::int64_t");
+        total.add(weight);
         take(v);
       }
     }
+    forest.total_weight = total.value("logical::graph::prim: the total weight exceeds std::int64_t");
     return forest;
   }
 

@@ -4,7 +4,9 @@
  *        flows along level-increasing arcs with a current-arc pointer per vertex.
  *
  *        Its one key idea: edge `i` becomes the residual arcs `2i` (forward) and `2i + 1` (backward), so an arc's
- *        reverse is `a ^ 1`, the flow on an edge is read from its forward arc, and the vertices still reachable in the
+ *        reverse is `a ^ 1`; what is stored is the flow on each edge, and an arc's residual capacity is derived from
+ *        it, capped at `INT64_MAX` (an undirected edge of capacity `c` carrying `-c` could take `2c` more, which need
+ *        not fit, and no augmentation can use more than `INT64_MAX` anyway). The vertices still reachable in the
  *        residual graph at the end are the source side of a minimum cut. The augmenting walk keeps its path in a
  *        vector, not on the call stack.
  */
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -41,8 +44,10 @@ namespace logical::graph {
    * \param source The source.
    * \param sink   The sink.
    * \return The flow and the cut.
-   * \throws std::out_of_range     if \p source or \p sink is not a vertex, or a flow exceeds `std::int64_t`.
+   * \throws std::out_of_range     if \p source or \p sink is not a vertex, or the maximum flow's value exceeds
+   *                               `INT64_MAX`.
    * \throws std::invalid_argument if \p source equals \p sink, or a capacity is negative.
+   * \throws std::length_error     if the graph has `2^31` edges or more (twice that many residual arcs).
    */
   template <bool Directed>
   [[nodiscard]] constexpr flow_result max_flow(const basic_graph<Directed>& g, std::uint32_t source, std::uint32_t sink)
@@ -52,24 +57,21 @@ namespace logical::graph {
     if (source == sink) {
       throw std::invalid_argument("logical::graph::max_flow: the source is the sink");
     }
-    const char* const        overflow {"logical::graph::max_flow: a flow exceeds std::int64_t"};
     const std::vector<edge>& edges {g.edges()};
     const std::size_t        n {g.vertex_count()};
     const std::size_t        arcs {2 * edges.size()};
+    detail::check_count(arcs, "logical::graph::max_flow: too many edges for their residual arcs");
+    constexpr std::int64_t     most {std::numeric_limits<std::int64_t>::max()};
     std::vector<std::uint32_t> head(arcs, 0);
-    std::vector<std::int64_t>  residual(arcs, 0);
+    std::vector<std::int64_t>  carried(edges.size(), 0); // per edge, the flow from its source to its target
     std::vector<std::size_t>   offsets(n + 1, 0);
     for (std::size_t i {0}; i < edges.size(); ++i) {
       const edge& e {edges[i]};
       if (e.weight < 0) {
         throw std::invalid_argument("logical::graph::max_flow: a capacity is negative");
       }
-      head[2 * i]           = e.target;
-      head[(2 * i) + 1]     = e.source;
-      residual[2 * i]       = e.weight;
-      if constexpr (!Directed) {
-        residual[(2 * i) + 1] = e.weight;
-      }
+      head[2 * i]       = e.target;
+      head[(2 * i) + 1] = e.source;
       ++offsets[e.source + 1];
       ++offsets[e.target + 1];
     }
@@ -83,6 +85,19 @@ namespace logical::graph {
         out[cursor[head[a ^ 1U]]++] = detail::index(a);
       }
     }
+    // Arc 2i may carry c - f more, arc 2i + 1 may carry f back (and, undirected, c more the other way): capped.
+    const auto residual = [&](std::uint32_t a) {
+      const std::int64_t c {edges[a / 2].weight};
+      const std::int64_t f {carried[a / 2]};
+      if ((a & 1U) == 0) {
+        return f < 0 && c > most + f ? most : c - f;
+      }
+      if constexpr (Directed) {
+        return f;
+      } else {
+        return f > 0 && c > most - f ? most : c + f;
+      }
+    };
     flow_result                result;
     std::vector<std::uint32_t> level(n, no_vertex);
     std::vector<std::uint32_t> queue;
@@ -98,7 +113,7 @@ namespace logical::graph {
         const std::uint32_t u {queue[front]};
         for (std::size_t k {offsets[u]}; k < offsets[u + 1]; ++k) {
           const std::uint32_t a {out[k]};
-          if (residual[a] > 0 && level[head[a]] == no_vertex) {
+          if (residual(a) > 0 && level[head[a]] == no_vertex) {
             level[head[a]] = level[u] + 1;
             queue.push_back(head[a]);
           }
@@ -112,20 +127,21 @@ namespace logical::graph {
       path.clear();
       while (true) {
         if (v == sink) {
-          std::int64_t bottleneck {residual[path.front()]};
+          std::int64_t bottleneck {residual(path.front())};
           for (const std::uint32_t a : path) {
-            bottleneck = std::min(bottleneck, residual[a]);
+            bottleneck = std::min(bottleneck, residual(a));
           }
+          // The flow's value grows with each augmentation, so it overflows only if the maximum does not fit.
+          result.value = detail::checked_add(result.value, bottleneck,
+                                             "logical::graph::max_flow: the flow's value exceeds std::int64_t");
           std::size_t first_saturated {path.size()};
           for (std::size_t k {0}; k < path.size(); ++k) {
             const std::uint32_t a {path[k]};
-            residual[a] -= bottleneck;
-            residual[a ^ 1U] = detail::checked_add(residual[a ^ 1U], bottleneck, overflow);
-            if (residual[a] == 0 && first_saturated == path.size()) {
+            carried[a / 2] += (a & 1U) == 0 ? bottleneck : -bottleneck; // stays within [-c, c]
+            if (residual(a) == 0 && first_saturated == path.size()) {
               first_saturated = k;
             }
           }
-          result.value = detail::checked_add(result.value, bottleneck, overflow);
           path.resize(first_saturated);
           v = path.empty() ? source : head[path.back()];
           continue;
@@ -133,7 +149,7 @@ namespace logical::graph {
         bool advanced {false};
         for (; current[v] < offsets[v + 1]; ++current[v]) {
           const std::uint32_t a {out[current[v]]};
-          if (residual[a] > 0 && level[head[a]] == level[v] + 1) {
+          if (residual(a) > 0 && level[head[a]] == level[v] + 1) {
             path.push_back(a);
             v        = head[a];
             advanced = true;
@@ -161,7 +177,7 @@ namespace logical::graph {
     result.flow.resize(edges.size());
     for (std::size_t i {0}; i < edges.size(); ++i) {
       const edge& e {edges[i]};
-      result.flow[i] = e.weight - residual[2 * i];
+      result.flow[i] = carried[i];
       const bool from_side {level[e.source] != no_vertex};
       bool       crosses {from_side != (level[e.target] != no_vertex)};
       if constexpr (Directed) {

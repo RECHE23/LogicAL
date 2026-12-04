@@ -105,5 +105,5 @@ TEST(graph_max_flow_refusals)
   EXPECT_THROWS(logical::graph::max_flow(graph(2, {{0, 1, 1}}), 1, 1), std::invalid_argument);
   const std::int64_t huge {std::numeric_limits<std::int64_t>::max()};
   EXPECT_THROWS(logical::graph::max_flow(digraph(2, {{0, 1, huge}, {0, 1, huge}}), 0, 1), std::out_of_range);
-  EXPECT_THROWS(logical::graph::max_flow(graph(2, {{0, 1, huge}}), 0, 1), std::out_of_range);
+  EXPECT_THROWS(logical::graph::max_flow(graph(3, {{0, 1, huge}, {0, 2, huge}, {2, 1, 1}}), 0, 1), std::out_of_range);
 }

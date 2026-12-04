@@ -4,13 +4,16 @@
  *        distinct colours first); and the check that a colouring is proper.
  *
  *        Its one key idea: both heuristics give each vertex the smallest colour none of its coloured neighbours has,
- *        so the number of colours never exceeds the largest degree plus one; DSATUR orders the vertices through a
- *        heap with stale entries skipped, `O((V + E) log V)` overall.
+ *        so the number of colours never exceeds the largest degree plus one. DSATUR orders the vertices through a
+ *        heap with stale entries skipped, and keeps each vertex's neighbour colours in an open-addressing table of
+ *        twice its degree or more (colours below the table's size never collide, the table is at most half full), so
+ *        the whole runs in `O((V + E) log V)` on top of the probes past those, `O(1)` each on average.
  */
 #ifndef LOGICAL_GRAPH_COLORING_HPP
 #define LOGICAL_GRAPH_COLORING_HPP
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -126,8 +129,24 @@ namespace logical::graph {
     const std::size_t n {g.vertex_count()};
     detail::check_loopless(g, "logical::graph::dsatur_coloring: a self-loop cannot be coloured");
     coloring result {.color_count = 0, .color = std::vector<std::uint32_t>(n, no_vertex)};
-    std::vector<std::vector<bool>> seen(n);       // per vertex, the colours among its neighbours
-    std::vector<std::uint32_t>     saturation(n, 0);
+    // Per vertex, a table of the distinct colours among its neighbours: a power of two at least 2 (degree + 1) slots
+    // from `first[v]`, `no_vertex` where empty, probed linearly from the colour times an odd constant (a bijection
+    // on the slots, so colours below the size land apart).
+    std::vector<std::size_t> first(n + 1, 0);
+    for (std::size_t v {0}; v < n; ++v) {
+      first[v + 1] = first[v] + std::bit_ceil(2 * (g.degree(detail::index(v)) + 1));
+    }
+    std::vector<std::uint32_t> table(first[n], no_vertex);
+    // The slot of colour `c` in `v`'s table: where it is, or the empty slot where it would go.
+    const auto slot = [&](std::uint32_t v, std::uint32_t c) {
+      const std::size_t mask {first[v + 1] - first[v] - 1};
+      std::size_t       k {(std::size_t {c} * 0x9E3779B1U) & mask};
+      while (table[first[v] + k] != no_vertex && table[first[v] + k] != c) {
+        k = (k + 1) & mask;
+      }
+      return first[v] + k;
+    };
+    std::vector<std::uint32_t> saturation(n, 0);
     using entry = std::tuple<std::uint32_t, std::size_t, std::uint32_t>; // saturation, degree, no_vertex - index
     std::vector<entry> heap;
     heap.reserve(n);
@@ -143,20 +162,19 @@ namespace logical::graph {
       if (result.color[v] != no_vertex) {
         continue;
       }
-      const std::vector<bool>& taken {seen[v]};
-      const auto c {static_cast<std::size_t>(std::ranges::find(taken, false) - taken.begin())};
-      result.color[v]    = detail::index(c);
-      result.color_count = std::max(result.color_count, c + 1);
+      std::uint32_t c {0}; // at most the saturation, so at most the degree
+      while (table[slot(v, c)] == c) {
+        ++c;
+      }
+      result.color[v]    = c;
+      result.color_count = std::max(result.color_count, std::size_t {c} + 1);
       for (const std::uint32_t w : g.neighbors(v)) {
         if (result.color[w] != no_vertex) {
           continue;
         }
-        std::vector<bool>& around {seen[w]};
-        if (around.size() <= c) {
-          around.resize(c + 1, false);
-        }
-        if (!around[c]) {
-          around[c] = true;
+        const std::size_t at {slot(w, c)};
+        if (table[at] != c) {
+          table[at] = c;
           ++saturation[w];
           heap.emplace_back(saturation[w], g.degree(w), no_vertex - w);
           std::ranges::push_heap(heap);

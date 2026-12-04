@@ -119,8 +119,8 @@ namespace {
     //! \brief A vertex or a count, `no_vertex` written -1.
     line& vertex(std::uint32_t v) { return *this << (v == lg::no_vertex ? std::int64_t {-1} : std::int64_t {v}); }
 
-    //! \brief A distance, `unreachable` written "inf".
-    line& distance(std::int64_t d) { return d == lg::unreachable ? *this << std::string_view {"inf"} : *this << d; }
+    //! \brief A distance, written "inf" where nothing is \p reached.
+    line& distance(std::int64_t d, bool reached) { return reached ? *this << d : *this << std::string_view {"inf"}; }
 
     line& vertices(const std::vector<std::uint32_t>& vs, bool counted)
     {
@@ -151,8 +151,8 @@ namespace {
 
   void write_paths(line& out, const lg::shortest_paths& paths)
   {
-    for (const std::int64_t d : paths.distance) {
-      out.distance(d);
+    for (std::size_t v {0}; v < paths.distance.size(); ++v) {
+      out.distance(paths.distance[v], paths.reached[v]);
     }
     out.vertices(paths.parent, false);
   }
@@ -178,7 +178,11 @@ namespace {
     if (op == "bfs") {
       const auto walk {lg::bfs(g, a)};
       out.vertices(walk.order, true);
-      write_paths(out, {walk.distance, walk.parent});
+      std::vector<bool> reached(g.vertex_count(), false);
+      for (const std::uint32_t v : walk.order) {
+        reached[v] = true;
+      }
+      write_paths(out, {.distance = walk.distance, .parent = walk.parent, .reached = reached});
     } else if (op == "dfs") {
       out.vertices(lg::dfs_order(g, a), true);
     } else if (op == "dfsall") {
@@ -201,8 +205,8 @@ namespace {
       if (m.negative_cycle) {
         out << "cycle";
       } else {
-        for (const std::int64_t d : m.distance) {
-          out.distance(d);
+        for (std::size_t k {0}; k < m.distance.size(); ++k) {
+          out.distance(m.distance[k], m.reachable[k]);
         }
       }
     } else if (op == "maxflow") {

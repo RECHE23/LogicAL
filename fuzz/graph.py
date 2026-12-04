@@ -53,8 +53,22 @@ class Instance:
 
 # --- generators ------------------------------------------------------------------------------------------------------
 
+INT64_MAX = 2 ** 63 - 1
+INT64_MIN = -2 ** 63
+EXTREME = (INT64_MIN, INT64_MIN + 1, INT64_MIN // 2, -1, 0, 1, 2, INT64_MAX // 2, INT64_MAX - 1, INT64_MAX)
+EXTREME_OPS = {"dijkstra", "bellman", "floyd", "mst", "maxflow"}
+
+
+def fits(value):
+    return INT64_MIN <= value <= INT64_MAX
+
+
 def weights_for(op, rng):
-    """A weight drawer suited to `op`: non-negative where negative weights are refused, any sign elsewhere."""
+    """A weight drawer suited to `op`: non-negative where negative weights are refused, any sign elsewhere; now and
+    then weights at the ends of int64 (and small ones beside them), whose sums only Python's integers keep exact."""
+    if op in EXTREME_OPS and rng.random() < 0.3:
+        palette = [w for w in EXTREME if w >= 0] if op in ("dijkstra", "maxflow") else list(EXTREME)
+        return lambda: rng.choice(palette)
     if op in ("maxflow",):
         return lambda: rng.choice((0, 1, 1, 2, 3, 5, 8, 13))
     if op in ("bellman", "floyd", "mst"):
@@ -215,6 +229,38 @@ def has_self_loop(inst):
     return any(u == v for u, v, _ in inst.edges)
 
 
+def representable(inst):
+    """Whether every number `inst`'s answer holds fits int64, by Python's exact integers (a negative cycle, which
+    may drive a walk below INT64_MIN before it shows, counts as not)."""
+    mg = multigraph(inst)
+    op = inst.op
+    if op == "dijkstra":
+        return all(fits(d) for d in nx.single_source_dijkstra_path_length(mg, inst.a).values())
+    if op == "bellman":
+        try:
+            return all(fits(d) for d in nx.single_source_bellman_ford_path_length(mg, inst.a).values())
+        except nx.NetworkXUnbounded:
+            return False
+    if op == "floyd":
+        if inst.edges and nx.negative_edge_cycle(mg):
+            return False
+        return all(d == float("inf") or fits(d) for row in nx.floyd_warshall(mg).values() for d in row.values())
+    if op == "mst":
+        return fits(sum(d["weight"] for _, _, d in nx.minimum_spanning_edges(mg, keys=False, data=True)))
+    return fits(max_flow_value(inst))
+
+
+def max_flow_value(inst):
+    cap = nx.DiGraph()
+    cap.add_nodes_from(range(inst.n))
+    for u, v, w in inst.edges:
+        for x, y in ((u, v),) if inst.directed else ((u, v), (v, u)):
+            if x != y:
+                old = cap.get_edge_data(x, y, {"capacity": 0})["capacity"]
+                cap.add_edge(x, y, capacity=old + w)
+    return nx.maximum_flow_value(cap, inst.a, inst.b)
+
+
 def check(inst, line):
     tokens = line.split()
     op, n = inst.op, inst.n
@@ -232,6 +278,9 @@ def check(inst, line):
         return
     if op == "color" and has_self_loop(inst):
         expect(tokens == ["error", "invalid_argument"], f"a self-loop answered {line!r}")
+        return
+    if op in EXTREME_OPS and tokens == ["error", "out_of_range"]:
+        expect(not representable(inst), "out_of_range where every answer fits int64")
         return
     expect(not tokens or tokens[0] != "error", f"unexpected {line!r}")
     g = simple(inst)
@@ -349,14 +398,7 @@ def check(inst, line):
         k = values[1 + m]
         side = set(values[2 + m:2 + m + k])
         cut = values[3 + m + k:]
-        cap = nx.DiGraph()
-        cap.add_nodes_from(range(n))
-        for u, v, w in inst.edges:
-            for x, y in ((u, v),) if inst.directed else ((u, v), (v, u)):
-                if x != y:
-                    old = cap.get_edge_data(x, y, {"capacity": 0})["capacity"]
-                    cap.add_edge(x, y, capacity=old + w)
-        want = nx.maximum_flow_value(cap, inst.a, inst.b)
+        want = max_flow_value(inst)
         expect(value == want, f"flow value {value} instead of {want}")
         net = [0] * n
         for (u, v, w), f in zip(inst.edges, flow):

@@ -4,9 +4,11 @@
  *        one source (Bellman–Ford, which returns a negative cycle when one is reachable), and between every pair of a
  *        small graph (Floyd–Warshall); and the paths themselves, read back from the predecessors.
  *
- *        Its one key idea: every answer is a distance per vertex and a predecessor per vertex, so one function reads
- *        any path back, and a distance past the range of `std::int64_t` is an exception rather than a wrapped
- *        number.
+ *        Its one key idea: every answer is a distance, a reached flag and a predecessor per vertex, so one function
+ *        reads any path back, and every value of `std::int64_t` is a distance (reachability is the flag's, never a
+ *        reserved value's). A walk longer than `INT64_MAX` is no candidate for a distance that fits, so it is passed
+ *        over; only a distance that does not fit — a vertex reachable only by such walks, or one below `INT64_MIN` —
+ *        is an exception.
  */
 #ifndef LOGICAL_GRAPH_SHORTEST_PATHS_HPP
 #define LOGICAL_GRAPH_SHORTEST_PATHS_HPP
@@ -14,6 +16,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -26,9 +30,36 @@ namespace logical::graph {
   //! \brief The shortest paths from one source.
   struct shortest_paths
   {
-    std::vector<std::int64_t>  distance; //!< Per vertex, the length of a shortest path, or `unreachable`.
+    std::vector<std::int64_t>  distance; //!< Per vertex, the length of a shortest path; `unreachable` where no path
+                                         //!< leads (a value a reached vertex can hold too: `reached` tells them apart).
     std::vector<std::uint32_t> parent;   //!< Per vertex, its predecessor on such a path, or `no_vertex`.
+    std::vector<bool>          reached;  //!< Per vertex, whether a path leads to it from the source.
   };
+
+  namespace detail {
+
+    //! \brief `a + b`, or nothing when the sum exceeds `INT64_MAX` (no distance that fits is that long).
+    //! \throws std::out_of_range naming \p what when the sum falls below `INT64_MIN`.
+    constexpr std::optional<std::int64_t> length_sum(std::int64_t a, std::int64_t b, const char* what)
+    {
+      if (b > 0 && a > std::numeric_limits<std::int64_t>::max() - b) {
+        return std::nullopt;
+      }
+      return checked_add(a, b, what);
+    }
+
+    //! \brief Throws `std::out_of_range` naming \p what if some vertex was left unreached although a walk longer than
+    //!        `INT64_MAX` leads to it: its distance does not fit.
+    constexpr void check_too_far(const std::vector<bool>& reached, const std::vector<bool>& too_far, const char* what)
+    {
+      for (std::size_t v {0}; v < reached.size(); ++v) {
+        if (too_far[v] && !reached[v]) {
+          throw std::out_of_range(what);
+        }
+      }
+    }
+
+  } // namespace detail
 
   /*!
    * \brief The path the predecessors of \p paths lead along, from the source to \p target.
@@ -36,15 +67,19 @@ namespace logical::graph {
    * \param target The last vertex.
    * \return The vertices from the source to \p target; empty if \p target is unreachable.
    * \throws std::out_of_range     if \p target is not a vertex.
-   * \throws std::invalid_argument if the predecessors run in a cycle (a negative cycle's).
+   * \throws std::invalid_argument if `reached` or `parent` does not hold one entry per vertex, or the predecessors run
+   *                               in a cycle (a negative cycle's).
    */
   [[nodiscard]] constexpr std::vector<std::uint32_t> path_to(const shortest_paths& paths, std::uint32_t target)
   {
     if (target >= paths.distance.size()) {
       throw std::out_of_range("logical::graph::path_to: not a vertex of the graph");
     }
+    if (paths.reached.size() != paths.distance.size() || paths.parent.size() != paths.distance.size()) {
+      throw std::invalid_argument("logical::graph::path_to: one parent and one reached flag per vertex are needed");
+    }
     std::vector<std::uint32_t> path;
-    if (paths.distance[target] == unreachable) {
+    if (!paths.reached[target]) {
       return path;
     }
     for (std::uint32_t v {target}; v != no_vertex; v = paths.parent[v]) {
@@ -67,8 +102,12 @@ namespace logical::graph {
   template <bool Directed>
   [[nodiscard]] constexpr shortest_paths unweighted_shortest_paths(const basic_graph<Directed>& g, std::uint32_t source)
   {
-    traversal walk {bfs(g, source)};
-    return {.distance = std::move(walk.distance), .parent = std::move(walk.parent)};
+    traversal         walk {bfs(g, source)};
+    std::vector<bool> reached(g.vertex_count(), false);
+    for (const std::uint32_t v : walk.order) {
+      reached[v] = true;
+    }
+    return {.distance = std::move(walk.distance), .parent = std::move(walk.parent), .reached = std::move(reached)};
   }
 
   /*!
@@ -76,7 +115,7 @@ namespace logical::graph {
    * \param g      The graph; its weights are the lengths.
    * \param source The source.
    * \return The distances and a shortest-path tree.
-   * \throws std::out_of_range     if \p source is not a vertex, or a distance exceeds `std::int64_t`.
+   * \throws std::out_of_range     if \p source is not a vertex, or a reachable vertex is farther than `INT64_MAX`.
    * \throws std::invalid_argument if some weight is negative.
    */
   template <bool Directed>
@@ -89,12 +128,16 @@ namespace logical::graph {
       }
     }
     const std::size_t n {g.vertex_count()};
+    const char* const too_far {"logical::graph::dijkstra: a distance exceeds std::int64_t"};
     shortest_paths    paths {.distance = std::vector<std::int64_t>(n, unreachable),
-                           .parent   = std::vector<std::uint32_t>(n, no_vertex)};
+                             .parent   = std::vector<std::uint32_t>(n, no_vertex),
+                             .reached  = std::vector<bool>(n, false)};
+    std::vector<bool> beyond(n, false); // reachable by a walk longer than INT64_MAX
     using entry = std::pair<std::int64_t, std::uint32_t>;
     std::vector<entry> heap;
     const auto         later = [](const entry& a, const entry& b) { return a > b; };
     paths.distance[source]   = 0;
+    paths.reached[source]    = true;
     heap.emplace_back(0, source);
     while (!heap.empty()) {
       std::ranges::pop_heap(heap, later);
@@ -106,17 +149,20 @@ namespace logical::graph {
       const auto next {g.neighbors(u)};
       const auto weights {g.arc_weights(u)};
       for (std::size_t k {0}; k < next.size(); ++k) {
-        const std::int64_t candidate {detail::checked_add(d, weights[k], "logical::graph::dijkstra: a distance "
-                                                                         "exceeds std::int64_t")};
-        const std::uint32_t w {next[k]};
-        if (candidate < paths.distance[w]) {
-          paths.distance[w] = candidate;
+        const std::uint32_t                w {next[k]};
+        const std::optional<std::int64_t> candidate {detail::length_sum(d, weights[k], too_far)};
+        if (!candidate) {
+          beyond[w] = true;
+        } else if (!paths.reached[w] || *candidate < paths.distance[w]) {
+          paths.distance[w] = *candidate;
           paths.parent[w]   = u;
-          heap.emplace_back(candidate, w);
+          paths.reached[w]  = true;
+          heap.emplace_back(*candidate, w);
           std::ranges::push_heap(heap, later);
         }
       }
     }
+    detail::check_too_far(paths.reached, beyond, too_far);
     return paths;
   }
 
@@ -136,40 +182,50 @@ namespace logical::graph {
    * \param g      The graph; its weights are the lengths.
    * \param source The source.
    * \return The paths, or the cycle.
-   * \throws std::out_of_range if \p source is not a vertex, or a distance exceeds `std::int64_t`.
+   * \throws std::out_of_range if \p source is not a vertex, a reachable vertex is farther than `INT64_MAX`, or a
+   *                           walk's length falls below `INT64_MIN` (a long negative cycle may, before it shows).
    */
   template <bool Directed>
   [[nodiscard]] constexpr bellman_ford_result bellman_ford(const basic_graph<Directed>& g, std::uint32_t source)
   {
     g.check_vertex(source);
     const std::size_t   n {g.vertex_count()};
+    const char* const   too_far {"logical::graph::bellman_ford: a distance exceeds std::int64_t"};
     bellman_ford_result result {.paths          = {.distance = std::vector<std::int64_t>(n, unreachable),
-                                                       .parent   = std::vector<std::uint32_t>(n, no_vertex)},
+                                                   .parent   = std::vector<std::uint32_t>(n, no_vertex),
+                                                   .reached  = std::vector<bool>(n, false)},
                                 .negative_cycle = false,
                                 .cycle          = {}};
     std::vector<std::int64_t>&  distance {result.paths.distance};
     std::vector<std::uint32_t>& parent {result.paths.parent};
+    std::vector<bool>&          reached {result.paths.reached};
+    std::vector<bool>           beyond(n, false); // reachable by a walk longer than INT64_MAX
     distance[source] = 0;
+    reached[source]  = true;
     std::uint32_t last_relaxed {no_vertex};
     for (std::size_t round {0}; round < n; ++round) {
       last_relaxed = no_vertex;
       for (std::size_t u {0}; u < n; ++u) {
-        if (distance[u] == unreachable) {
+        if (!reached[u]) {
           continue;
         }
         const auto next {g.neighbors(detail::index(u))};
         const auto weights {g.arc_weights(detail::index(u))};
         for (std::size_t k {0}; k < next.size(); ++k) {
-          const std::int64_t candidate {detail::checked_add(distance[u], weights[k], "logical::graph::bellman_ford: "
-                                                                                     "a distance exceeds std::int64_t")};
-          if (candidate < distance[next[k]]) {
-            distance[next[k]] = candidate;
-            parent[next[k]]   = detail::index(u);
-            last_relaxed      = next[k];
+          const std::uint32_t                w {next[k]};
+          const std::optional<std::int64_t> candidate {detail::length_sum(distance[u], weights[k], too_far)};
+          if (!candidate) {
+            beyond[w] = true;
+          } else if (!reached[w] || *candidate < distance[w]) {
+            distance[w]  = *candidate;
+            parent[w]    = detail::index(u);
+            reached[w]   = true;
+            last_relaxed = w;
           }
         }
       }
       if (last_relaxed == no_vertex) {
+        detail::check_too_far(reached, beyond, too_far);
         return result;
       }
     }
@@ -191,14 +247,26 @@ namespace logical::graph {
   struct distance_matrix
   {
     std::size_t                vertex_count {0};       //!< The number of vertices, `n`.
-    std::vector<std::int64_t>  distance;               //!< Row-major `n × n`: `distance[i n + j]`, or `unreachable`.
+    std::vector<std::int64_t>  distance;               //!< Row-major `n × n`: `distance[i n + j]`, or `unreachable`
+                                                       //!< where `j` cannot be reached (see `reaches`).
     std::vector<std::uint32_t> next;                   //!< Row-major `n × n`: the vertex after `i` on a shortest path
                                                        //!< to `j`, or `no_vertex`.
     bool                       negative_cycle {false}; //!< Whether some cycle has negative length; if so, the
                                                        //!< distances are meaningless.
+    std::vector<bool>          reachable;              //!< Row-major `n × n`: whether a path leads from `i` to `j`.
 
     /*!
-     * \brief The distance from \p i to \p j, or `unreachable`.
+     * \brief Whether a path leads from \p i to \p j (every distance, `INT64_MAX` included, is a reachable one's).
+     * \throws std::out_of_range if \p i or \p j is not a vertex.
+     */
+    [[nodiscard]] constexpr bool reaches(std::uint32_t i, std::uint32_t j) const
+    {
+      check(i, j);
+      return reachable[(i * vertex_count) + j];
+    }
+
+    /*!
+     * \brief The distance from \p i to \p j, or `unreachable` when `reaches(i, j)` is false.
      * \throws std::out_of_range if \p i or \p j is not a vertex.
      */
     [[nodiscard]] constexpr std::int64_t at(std::uint32_t i, std::uint32_t j) const
@@ -219,7 +287,7 @@ namespace logical::graph {
         throw std::invalid_argument("logical::graph::distance_matrix::path: the graph has a negative cycle");
       }
       std::vector<std::uint32_t> vertices;
-      if (distance[(i * vertex_count) + j] == unreachable) {
+      if (!reachable[(i * vertex_count) + j]) {
         return vertices;
       }
       vertices.push_back(i);
@@ -245,47 +313,55 @@ namespace logical::graph {
    *        The search stops as soon as a negative cycle shows on the diagonal, and reports it.
    * \param g The graph; its weights are the lengths, of any sign.
    * \return The matrix of distances and successors.
-   * \throws std::out_of_range if a distance exceeds `std::int64_t`.
+   * \throws std::out_of_range if a reachable pair is farther apart than `INT64_MAX`, or a walk's length falls below
+   *                           `INT64_MIN` (a long negative cycle may, before it shows).
    */
   template <bool Directed>
   [[nodiscard]] constexpr distance_matrix floyd_warshall(const basic_graph<Directed>& g)
   {
     const std::size_t n {g.vertex_count()};
-    distance_matrix m {.vertex_count   = n,
-                       .distance       = std::vector<std::int64_t>(n * n, unreachable),
-                       .next           = std::vector<std::uint32_t>(n * n, no_vertex),
-                       .negative_cycle = false};
+    const char* const too_far {"logical::graph::floyd_warshall: a distance exceeds std::int64_t"};
+    distance_matrix   m {.vertex_count   = n,
+                         .distance       = std::vector<std::int64_t>(n * n, unreachable),
+                         .next           = std::vector<std::uint32_t>(n * n, no_vertex),
+                         .negative_cycle = false,
+                         .reachable      = std::vector<bool>(n * n, false)};
+    std::vector<bool> beyond(n * n, false); // pairs joined by a walk longer than INT64_MAX
     for (std::size_t i {0}; i < n; ++i) {
-      m.distance[(i * n) + i] = 0;
-      m.next[(i * n) + i]     = detail::index(i);
+      m.distance[(i * n) + i]  = 0;
+      m.next[(i * n) + i]      = detail::index(i);
+      m.reachable[(i * n) + i] = true;
     }
     for (std::size_t u {0}; u < n; ++u) {
       const auto next {g.neighbors(detail::index(u))};
       const auto weights {g.arc_weights(detail::index(u))};
       for (std::size_t k {0}; k < next.size(); ++k) {
         const std::size_t slot {(u * n) + next[k]};
-        if (weights[k] < m.distance[slot]) {
-          m.distance[slot] = weights[k];
-          m.next[slot]     = next[k];
+        if (!m.reachable[slot] || weights[k] < m.distance[slot]) {
+          m.distance[slot]  = weights[k];
+          m.next[slot]      = next[k];
+          m.reachable[slot] = true;
         }
       }
     }
     for (std::size_t k {0}; k < n; ++k) {
       for (std::size_t i {0}; i < n; ++i) {
-        const std::int64_t to_k {m.distance[(i * n) + k]};
-        if (to_k == unreachable) {
+        if (!m.reachable[(i * n) + k]) {
           continue;
         }
+        const std::int64_t to_k {m.distance[(i * n) + k]};
         for (std::size_t j {0}; j < n; ++j) {
-          const std::int64_t from_k {m.distance[(k * n) + j]};
-          if (from_k == unreachable) {
+          if (!m.reachable[(k * n) + j]) {
             continue;
           }
-          const std::int64_t through {detail::checked_add(to_k, from_k, "logical::graph::floyd_warshall: a distance "
-                                                                        "exceeds std::int64_t")};
-          if (through < m.distance[(i * n) + j]) {
-            m.distance[(i * n) + j] = through;
-            m.next[(i * n) + j]     = m.next[(i * n) + k];
+          const std::size_t                 slot {(i * n) + j};
+          const std::optional<std::int64_t> through {detail::length_sum(to_k, m.distance[(k * n) + j], too_far)};
+          if (!through) {
+            beyond[slot] = true;
+          } else if (!m.reachable[slot] || *through < m.distance[slot]) {
+            m.distance[slot]  = *through;
+            m.next[slot]      = m.next[(i * n) + k];
+            m.reachable[slot] = true;
           }
         }
       }
@@ -296,6 +372,7 @@ namespace logical::graph {
         }
       }
     }
+    detail::check_too_far(m.reachable, beyond, too_far);
     return m;
   }
 

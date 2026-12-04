@@ -321,7 +321,7 @@ install:
 	$(PYTHON) -m pip install .
 
 uninstall:
-	$(PYTHON) -m pip uninstall -y logic-al
+	$(PYTHON) -m pip uninstall -y scilang-logical
 
 clean:
 	rm -rf $(BUILD) dist ./*.egg-info python/*.egg-info python/logical/*.so python/logical/*.pyd

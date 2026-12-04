@@ -109,10 +109,10 @@ jobs:
       - name: Install it from source in a clean venv and test it
         run: |
           python -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --no-binary logic-al dist/logic_al-*.tar.gz
-          mkdir "$RUNNER_TEMP/unpacked" && tar -xzf dist/logic_al-*.tar.gz -C "$RUNNER_TEMP/unpacked"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-binary scilang-logical dist/scilang_logical-*.tar.gz
+          mkdir "$RUNNER_TEMP/unpacked" && tar -xzf dist/scilang_logical-*.tar.gz -C "$RUNNER_TEMP/unpacked"
           cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s "$RUNNER_TEMP"/unpacked/logic_al-*/python/tests
+          "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s "$RUNNER_TEMP"/unpacked/scilang_logical-*/python/tests
 
   # The cp311 wheels as the release builds and tests them (cibuildwheel, the same command), on the platforms the
   # Python job above does not reach: both Linux libcs on both architectures, 32-bit Windows and Intel macOS.

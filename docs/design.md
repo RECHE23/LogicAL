@@ -3,7 +3,7 @@
 LogicAL (*Logic Algorithmic Library*) is the SciForge ecosystem's library for **discrete and logical problems**:
 satisfiability, finite-domain constraints, first-order terms and resolution, finite sets and relations, and graphs. It
 is a leaf, like NumericAL: a header-only C++20 library depending on nothing but the C++ standard library, with an
-abi3 Python binding (`logic-al` on PyPI, module `logical`) built on SciForge's binding substrate.
+abi3 Python binding (`scilang-logical` on PyPI, module `logical`) built on SciForge's binding substrate.
 
 Where NumericAL computes with numbers, LogicAL decides, searches and enumerates. SciLang reaches both through narrow
 seams; LogicAL knows nothing of expressions or of any surface language.

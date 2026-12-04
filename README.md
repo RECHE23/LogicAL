@@ -62,7 +62,7 @@ find_package(logical CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE logical::logical) # C++20
 ```
 
-`add_subdirectory` and `FetchContent` give the same target. The Python distribution is `logic-al` (module
+`add_subdirectory` and `FetchContent` give the same target. The Python distribution is `scilang-logical` (module
 `logical`), built from a checkout for now:
 
 ```sh

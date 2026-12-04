@@ -17,7 +17,7 @@ reporting). Do **not** open a public issue for a security report.
 
 ## Threat model
 
-LogicAL is a header-only C++20 library for discrete and logical problems, with an abi3 Python binding (`logic-al`).
+LogicAL is a header-only C++20 library for discrete and logical problems, with an abi3 Python binding (`scilang-logical`).
 Its inputs are finite structures: formulas, graphs, sets, terms and constraint models, given in memory or parsed
 from text (DIMACS and the like).
 

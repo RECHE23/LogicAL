@@ -1,7 +1,7 @@
 # Contributing to LogicAL
 
 LogicAL is a header-only C++20 library for discrete and logical problems, every algorithm `constexpr`, with an abi3
-Python binding (`logic-al`). [docs/design.md](docs/design.md) is its contract: the layers, the constexpr rules, the
+Python binding (`scilang-logical`). [docs/design.md](docs/design.md) is its contract: the layers, the constexpr rules, the
 conventions and the quality bar. A few practices keep its answers right and its gates honest.
 
 ## Building and testing

@@ -14,7 +14,7 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - **The build**: a header-only CMake package (`find_package(logical)`, target `logical::logical`), the test suite on
   SciForge's harness, fuzz drivers and benchmarks built from `fuzz/*_driver.cpp` and `benchmarks/bench_*.cpp`, and
   the Makefile's gates (`make check-commit`, `check-push`, `check-release`).
-- **The Python package** `logic-al` (module `logical`): an abi3 extension on SciForge's binding substrate (and a
+- **The Python package** `scilang-logical` (module `logical`): an abi3 extension on SciForge's binding substrate (and a
   wheel per free-threaded CPython), with `__version__` and `get_include()`, and three typed modules (stubs and
   `py.typed`):
   - `logical.sat`: `Solver`, close to PySAT's (clauses as DIMACS integers, assumptions, cores, conflict budgets,

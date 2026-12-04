@@ -7,7 +7,30 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+## 2026.12.0 — 2026-12-04
+
+The first release: five layers of header-only, `constexpr` C++20 (every algorithm also runs during compilation) and
+their Python package.
+
 ### Added
+- **`logical::sets`**: finite sets over a universe, binary relations with their properties and closures (reflexive,
+  symmetric, transitive, equivalence), partial orders (Hasse diagram, linear extensions, Dilworth's chain cover),
+  functions, and exact combinatorial counts.
+- **`logical::graph`**: compressed graphs; traversals, strongly connected components (Tarjan), topological order,
+  bipartiteness, shortest paths (BFS, Dijkstra, Bellman-Ford, Floyd-Warshall), spanning trees, maximum flow and
+  minimum cut (Dinic), bipartite (Hopcroft-Karp, warm-started) and general (Edmonds' blossom) matchings, colourings
+  (greedy and DSATUR), maximum clique, bridges and articulation points, Euler walks, transitive closure.
+- **`logical::sat`**: a CDCL solver (two watched literals, 1-UIP learning with clause minimisation, EVSIDS, phase
+  saving, Luby and Glucose-style restarts, learnt-clause reduction), incremental under assumptions with unsatisfiable
+  cores, DRAT proofs and their checker, budgets and interrupts, DIMACS, cardinality encodings and generators.
+- **`logical::logic`**: first-order terms and unification (with or without the occurs check), a Prolog reader with
+  operators, SLD resolution with cut, negation as failure and arithmetic, resumable by inference budget; Datalog with
+  stratified negation, semi-naive evaluation and column indexes; propositional formulas with their normal forms and a
+  Tseitin encoding. Every reader and solver is iterative: no input overflows a 1 MiB thread stack.
+- **`logical::csp`**: finite-domain variables on bitset domains with a trail, linear, reified, `all_different`
+  (Régin's matching, incremental, and Hall-interval bounds), `element`, `table` (compact table), clause, `minimum`,
+  `maximum`, `abs`, `times` and `count` constraints, a resumable search with first-fail, dom/wdeg and restarts, and
+  branch-and-bound optimisation.
 - **The core**: `logical::dynamic_bitset`, a bitset sized at run time and usable in constant evaluation;
   `logical::splitmix64`, a deterministic generator; `logical::freeze`, which carries a range computed during
   compilation into the program as a `std::array`.

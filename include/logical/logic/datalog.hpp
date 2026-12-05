@@ -168,10 +168,10 @@ namespace logical::logic {
     }
 
     /*!
-     * \brief The answers of a query: the tuples of values of its named variables (in order of first occurrence)
-     *        that satisfy its body in the model, sorted (integers before atoms, integers by value, atoms by name)
-     *        and without repetition. A query without named variables has one empty tuple when it holds, none
-     *        otherwise.
+     * \brief The answers of a query: the tuples of values of its named variables (in order of first occurrence;
+     *        a variable local to an aggregate's goal is existential and not answered) that satisfy its body in
+     *        the model, sorted (integers before atoms, integers by value, atoms by name) and without repetition.
+     *        A query without named variables has one empty tuple when it holds, none otherwise.
      * \param goal A body, as in a rule (`path(a, X), \+ edge(a, X)`); a leading `?-` and a final `.` are optional.
      * \throws parse_error On a syntax error.
      * \throws std::invalid_argument As `consult` for an unsafe body, and as `evaluate`.
@@ -1044,13 +1044,37 @@ namespace logical::logic {
       variable_map      vars;
       compiled_query    q;
       body_literals(s, c.term, vars, q.body.body);
+      q.body.variables = vars.terms.size();
+      // The answer variables: the named variables occurring outside an aggregate's goal and folded expression. A
+      // variable local to a goal is existential (as in SWI-Prolog): it is never bound in an answer.
+      std::vector<bool> outside(q.body.variables, false);
+      auto              mark      = [&](const argument& a) {
+                       if (a.variable) {
+                         outside[a.id] = true;
+                       }
+                     };
+      auto              mark_expr = [&](const std::vector<arith_step>& e) {
+                       for (const arith_step& step : e) {
+                         if (step.push) {
+                           mark(step.arg);
+                         }
+                       }
+                     };
+      for (const literal& l : q.body.body) {
+        for (const argument& a : l.args) {
+          mark(a);
+        }
+        if (l.kind != literal_kind::aggregate) {
+          mark_expr(l.expr);
+          mark_expr(l.expr2);
+        }
+      }
       for (const auto& [name, v] : c.variables) {
-        if (name.front() != '_') {
+        if (name.front() != '_' && outside[vars.index(v)]) {
           q.body.head.args.push_back({true, vars.index(v)});
         }
       }
-      q.body.variables = vars.terms.size();
-      q.body.body      = plan(std::move(q.body.body), q.body.head, q.body.variables);
+      q.body.body = plan(std::move(q.body.body), q.body.head, q.body.variables);
       return q;
     }
 

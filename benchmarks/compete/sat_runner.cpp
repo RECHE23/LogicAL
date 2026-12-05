@@ -121,6 +121,12 @@ int main(int    argc,
       {"clauses", std::to_string(formula.num_clauses())},
       {"conflicts", std::to_string(stats.conflicts)},
       {"decisions", std::to_string(stats.decisions)},
+      {"propagations", std::to_string(stats.propagations)},
+      {"probed_units", std::to_string(stats.probed_units)},
+      {"subsumed_clauses", std::to_string(stats.subsumed_clauses)},
+      {"strengthened_clauses", std::to_string(stats.strengthened_clauses)},
+      {"eliminated_vars", std::to_string(stats.eliminated_vars)},
+      {"vivified_clauses", std::to_string(stats.vivified_clauses)},
     });
     return 0;
   } catch (const std::exception& err) {

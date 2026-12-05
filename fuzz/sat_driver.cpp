@@ -211,6 +211,12 @@ int main()
       else if (option == "luby") {
         current.options.restarts = sat::restart_policy::luby;
       }
+      else if (option == "preprocess") {
+        current.options.preprocess = true;
+      }
+      else if (option == "inprocess") {
+        current.options.inprocess = true;
+      }
       else if (option == "via-cnf") {
         current.via_cnf = true;
       }

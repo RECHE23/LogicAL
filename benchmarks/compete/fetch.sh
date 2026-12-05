@@ -3,12 +3,24 @@
 # benchmarks/compete/data/ (gitignored). Idempotent: already-verified archives are reused without re-downloading.
 #
 # Usage:
-#   bash benchmarks/compete/fetch.sh [--smoke] [--data-dir PATH]
+#   bash benchmarks/compete/fetch.sh [--smoke] [--data-dir PATH] [--groups LIST]
+# LIST is a comma-separated subset of sat,holdout,competition,graphs,large,prolog,datalog,csp.
+# The default fetches every group. `make compete` still runs only the main SAT and graph groups.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA_DIR="${SCRIPT_DIR}/data"
 SMOKE=0
+# FETCH_GROUPS, not GROUPS: Bash's GROUPS is a read-only array of the user's group ids, and assigning to it is a no-op.
+FETCH_GROUPS="sat,holdout,competition,graphs,large,prolog,datalog,csp"
+EXPLICIT_GROUPS=0
+
+want() {
+  case ",${FETCH_GROUPS}," in
+    *",$1,"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -20,8 +32,13 @@ while [[ $# -gt 0 ]]; do
       DATA_DIR="$2"
       shift 2
       ;;
+    --groups)
+      FETCH_GROUPS="$2"
+      EXPLICIT_GROUPS=1
+      shift 2
+      ;;
     -h|--help)
-      sed -n '2,6p' "$0"
+      sed -n '2,8p' "$0"
       exit 0
       ;;
     *)
@@ -91,6 +108,7 @@ fetch_pinned() {
   mv "$tmp" "$dst"
 }
 
+if want sat; then
 echo "==> Fetching pinned SATLIB & SAT-Competition Anni 2022 (benchmark-database.de) instances"
 fetch_pinned "uf250-1065.tar.gz" \
   "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/RND3SAT/uf250-1065.tar.gz" \
@@ -116,6 +134,10 @@ fetch_pinned "parity.tar.gz" \
   "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/DIMACS/PARITY/parity.tar.gz" \
   "d18ef13699ec3aafe0e70861fc1b9316205a6264c818cf2f69ebf3478534ba4f"
 
+fi
+
+if want holdout; then
+echo "==> Fetching pinned SATLIB hold-out archives"
 # SAT held-out archives (used only by sat holdout manifests unless explicitly requested).
 fetch_pinned "uf200-860.tar.gz" \
   "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/RND3SAT/uf200-860.tar.gz" \
@@ -169,6 +191,9 @@ fetch_pinned "pret.tar.gz" \
   "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/DIMACS/PRET/pret.tar.gz" \
   "22719743d775f844c73d51b5255c6945ac77c86b6e9205aa718d714ce0006ef2"
 
+fi
+
+if want sat; then
 # SAT-Competition Anniversary Track 2022 sgen family (GBD content-addressed hashes)
 fetch_pinned "s57-100.cnf.xz" \
   "https://benchmark-database.de/file/a03161dfe27323ee20614f27d8a803db?context=cnf" \
@@ -190,6 +215,9 @@ fetch_pinned "sgen1-unsat-73-100.cnf.xz" \
   "https://benchmark-database.de/file/1fdc28d676358b7e66bdf072dbbdba0b?context=cnf" \
   "106a448fdd08730f5bc4e545622c2c1cefdf257b1994d41d802de221d63b1977"
 
+fi
+
+if want graphs; then
 echo "==> Fetching pinned SNAP graph datasets"
 fetch_pinned "ca-GrQc.txt.gz" \
   "https://snap.stanford.edu/data/ca-GrQc.txt.gz" \
@@ -203,16 +231,42 @@ fetch_pinned "web-Stanford.txt.gz" \
   "https://snap.stanford.edu/data/web-Stanford.txt.gz" \
   "49bfc0e366c3028dbd84e8557b09287cbd61051bde29d160c277688c727cb679"
 
+fi
+
+if want large; then
+echo "==> Fetching pinned large SNAP graph datasets"
+# soc-LiveJournal1.txt.gz is 259,619,239 bytes (4.8M nodes, 69.0M edges) and is not fetched: the edge list
+# plus a residual graph does not fit an 8 GiB machine, and it cannot load under the 4 GiB smoke cap.
+fetch_pinned "roadNet-CA.txt.gz" \
+  "https://snap.stanford.edu/data/roadNet-CA.txt.gz" \
+  "383f7b14424530a9e25c392969a9c19dace32ebcfd141f0967a1433498c2acdd"
+
+fetch_pinned "web-Google.txt.gz" \
+  "https://snap.stanford.edu/data/web-Google.txt.gz" \
+  "bcac0af0471d749f4a8c010bca92b61cf2868a0570741de06892fc062f265ea6"
+
+fetch_pinned "com-youtube.ungraph.txt.gz" \
+  "https://snap.stanford.edu/data/bigdata/communities/com-youtube.ungraph.txt.gz" \
+  "dff1b97ba7d2fa9c59884b67dcd2275e717ff9501f86ed82ce6582ed4971f3e0"
+fi
+
+if want prolog; then
 echo "==> Fetching pinned SWI-Prolog/bench (van Roy / Warren classic suite)"
 fetch_pinned "swi-bench-d7109d77.tar.gz" \
   "https://github.com/SWI-Prolog/bench/archive/d7109d7704c1e1b0831ae06bcafff16e22add696.tar.gz" \
   "7d7024c11c60e31357a481c03642ed2b6f5b6d557b1f5ff18546326e0d8084cc"
 
+fi
+
+if want datalog; then
 echo "==> Fetching pinned Souffle benchmark suite"
 fetch_pinned "souffle-bench-acd6b9ec.tar.gz" \
   "https://github.com/souffle-lang/benchmarks/archive/acd6b9ec5043109fc1e6674e759a86164634e70b.tar.gz" \
   "89c226c5cd401802b9fdc75d681b098571e8e499a5e2cb816ec0a4498b8453df"
 
+fi
+
+if want csp; then
 echo "==> Fetching pinned MiniZinc Challenge (2022-2025) benchmark archives"
 fetch_pinned "mznc2022_probs.tar.gz" \
   "https://www.minizinc.org/challenge/2022/mznc2022_probs.tar.gz" \
@@ -230,5 +284,134 @@ fetch_pinned "mznc2025_probs.tar.gz" \
   "https://www.minizinc.org/challenge/2025/mznc2025_probs.tar.gz" \
   "6ee42441936b7c301c554fbb2cd9e726bba67fb9c3fed003f64b6c0d00d99945"
 
+fi
+
+if want competition; then
+echo "==> Fetching pinned SAT Competition 2022-2024 main/anniversary instances (benchmark-database.de)"
+fetch_pinned "sc202x-ba8621490e4e7212fffdb55fb6bd282d.cnf.xz" \
+  "https://benchmark-database.de/file/ba8621490e4e7212fffdb55fb6bd282d?context=cnf" \
+  "fae2048007425dbaea5e95d8cc1711848d80a181dc9c855ccf53d732d2a33789"
+
+fetch_pinned "sc202x-6868da81c362fe7edb0c8c9c3734f3b1.cnf.xz" \
+  "https://benchmark-database.de/file/6868da81c362fe7edb0c8c9c3734f3b1?context=cnf" \
+  "0fe2997244436434c281eee043c7fafee12d16366cd0ae7feb4fdaa44d81a4a7"
+
+fetch_pinned "sc202x-82fe0a5b2467d6e5299c315da8b16ec5.cnf.xz" \
+  "https://benchmark-database.de/file/82fe0a5b2467d6e5299c315da8b16ec5?context=cnf" \
+  "ca326adbc2fe61bbfe28af679bceb546d724d84ed99d6b9e55778dd8388e0fed"
+
+fetch_pinned "sc202x-cb2e8b7fada420c5046f587ea754d052.cnf.xz" \
+  "https://benchmark-database.de/file/cb2e8b7fada420c5046f587ea754d052?context=cnf" \
+  "61f6956ddf63cd443806094e702713b5c1263c977ad574cc74f0fe2cea684cf4"
+
+fetch_pinned "sc202x-cd72a64e1b857fd30b9ec831cf462bf1.cnf.xz" \
+  "https://benchmark-database.de/file/cd72a64e1b857fd30b9ec831cf462bf1?context=cnf" \
+  "1156e85912c9e1ec81b1911592f0aa4c196d16ebabf9ff5d5eee325d2e8ed47f"
+
+fetch_pinned "sc202x-d32d87afa368dcdcc2dfef18573e39f4.cnf.xz" \
+  "https://benchmark-database.de/file/d32d87afa368dcdcc2dfef18573e39f4?context=cnf" \
+  "924f1d6bd5cdcfd1e5b3d5d065142b101460883fcfef98df9bd258bfe48d262d"
+
+fetch_pinned "sc202x-c9f7ca549a6773bea4628e2c66f597c6.cnf.xz" \
+  "https://benchmark-database.de/file/c9f7ca549a6773bea4628e2c66f597c6?context=cnf" \
+  "a18c5882023694c9c786112f7bfd61a6f146823d1194079dcbc9d0adb30f62d0"
+
+fetch_pinned "sc202x-9cd3acdb765c15163bc239ae3a57f880.cnf.xz" \
+  "https://benchmark-database.de/file/9cd3acdb765c15163bc239ae3a57f880?context=cnf" \
+  "94e092124c5c13f9b4c5bf1b7f050a2e6aaac3c8e1daa894fb5b387f5074b220"
+
+fetch_pinned "sc202x-0616ca6b1e0ae639d12e19ed310963a9.cnf.xz" \
+  "https://benchmark-database.de/file/0616ca6b1e0ae639d12e19ed310963a9?context=cnf" \
+  "cd51fe4d271b9fc6cf7c26d5aa198915ea76756f25c9b903c21df8ed7bd4c91d"
+
+fetch_pinned "sc202x-09fb57fff97fc30b723f91d1c80965a6.cnf.xz" \
+  "https://benchmark-database.de/file/09fb57fff97fc30b723f91d1c80965a6?context=cnf" \
+  "3efe5655dd5ceb0151eddd23ee79cd054f33655249ad6f9aa7e5675f9d039132"
+
+fetch_pinned "sc202x-6e9cae5108bd423666c73aaace197769.cnf.xz" \
+  "https://benchmark-database.de/file/6e9cae5108bd423666c73aaace197769?context=cnf" \
+  "2957ce44853a4ec6c83d45c3de3d0b63e294afbfd369e08d2f15bba2879eca65"
+
+fetch_pinned "sc202x-f0426369f61595aee97055965ee7e6a3.cnf.xz" \
+  "https://benchmark-database.de/file/f0426369f61595aee97055965ee7e6a3?context=cnf" \
+  "87b9de49f1bd41545b293252675e85973f25341086b18961bf81322a683ccbc7"
+
+fetch_pinned "sc202x-fb5cf4ad3c46dd294eb8253218524ba6.cnf.xz" \
+  "https://benchmark-database.de/file/fb5cf4ad3c46dd294eb8253218524ba6?context=cnf" \
+  "c6eddbf6448277f806fbac27f38b67775ea47df4fc291d119fd9420af2322ddc"
+
+fetch_pinned "sc202x-2ad7bdd61a586efb518cc1a175102598.cnf.xz" \
+  "https://benchmark-database.de/file/2ad7bdd61a586efb518cc1a175102598?context=cnf" \
+  "6d69aff863c028db882d1f07ab6ef0193a918e8903f343c95d60b3f2c1cfe69f"
+
+fetch_pinned "sc202x-1b02025658c2a23e1fd3ce0a9c3633cb.cnf.xz" \
+  "https://benchmark-database.de/file/1b02025658c2a23e1fd3ce0a9c3633cb?context=cnf" \
+  "55a5a080b6ddc182bc8bed9256afacfca13e5f6deb36394daa5ac4aa3b1799fb"
+
+fetch_pinned "sc202x-8d4b50ec0cf99097e9ab0835937afee5.cnf.xz" \
+  "https://benchmark-database.de/file/8d4b50ec0cf99097e9ab0835937afee5?context=cnf" \
+  "95b11c4ece1727b5ef1486f093f3237e91cd6717b4ff52ebffb82a59d82c8c4d"
+
+fetch_pinned "sc202x-2748e075d4b636ef260271a35302049b.cnf.xz" \
+  "https://benchmark-database.de/file/2748e075d4b636ef260271a35302049b?context=cnf" \
+  "de8e8afb9af7251ea4651ac71d1bf6763334b4c4956c8ba338318213888672d8"
+
+fetch_pinned "sc202x-1c35c510ad106bfcdbc76ff49e710ce6.cnf.xz" \
+  "https://benchmark-database.de/file/1c35c510ad106bfcdbc76ff49e710ce6?context=cnf" \
+  "27851e6c5e2a691606334134aea84ee5e356f7e67dff09237ede84b11a36ba0c"
+
+fetch_pinned "sc202x-2d0c041c0fe72dc32527bfbf34f63e61.cnf.xz" \
+  "https://benchmark-database.de/file/2d0c041c0fe72dc32527bfbf34f63e61?context=cnf" \
+  "4174d1ca42ca3e2372ffd92a513866294ee49ad5cdd7162deed59f189d5fa888"
+
+fetch_pinned "sc202x-7b48f9354d25521bd542d859c0ecdde9.cnf.xz" \
+  "https://benchmark-database.de/file/7b48f9354d25521bd542d859c0ecdde9?context=cnf" \
+  "a0251d166e55ee70d53aa7c574af8d9a88628d7881dece21000ef4d451baa7d2"
+
+fetch_pinned "sc202x-d32a1553afeebf44835370c9567b3598.cnf.xz" \
+  "https://benchmark-database.de/file/d32a1553afeebf44835370c9567b3598?context=cnf" \
+  "a963255d96e2cadd350600a57eeb4d4cd56736a792589fcc55fe6d7d234db286"
+
+fetch_pinned "sc202x-e7736f693835ebec4ced74ad3c146e81.cnf.xz" \
+  "https://benchmark-database.de/file/e7736f693835ebec4ced74ad3c146e81?context=cnf" \
+  "3a4a117252c4ef500e85bae010b751ee7e57fb8568f241f2fa2b78d9c11a5e58"
+
+fetch_pinned "sc202x-ddd3b43476c18cf483aac233d4dc1c68.cnf.xz" \
+  "https://benchmark-database.de/file/ddd3b43476c18cf483aac233d4dc1c68?context=cnf" \
+  "443ebce4b56e6b301b4a5dc641ef2aea2491379056da43b07deb50109dae4d6c"
+
+fetch_pinned "sc202x-f296fe701a562022c0de0cf565fbca7d.cnf.xz" \
+  "https://benchmark-database.de/file/f296fe701a562022c0de0cf565fbca7d?context=cnf" \
+  "9ebcc79c75db4c0d04291b550c35b6c4324b5976d6f86a3f4e361ff41ca6b397"
+
+fetch_pinned "sc202x-e28cf003c086c99f3a3d9a90aebf8ed1.cnf.xz" \
+  "https://benchmark-database.de/file/e28cf003c086c99f3a3d9a90aebf8ed1?context=cnf" \
+  "c367d985ed4cdc04a26f78aabeba5ede6e13bf5d8555b5afc6ee5a7382497cb7"
+
+fetch_pinned "sc202x-ddb3decfe4a53709806d60535bbb3de8.cnf.xz" \
+  "https://benchmark-database.de/file/ddb3decfe4a53709806d60535bbb3de8?context=cnf" \
+  "4d8e7e75e6b3aa484e089a4896ba89ac8e2783addeb2453fc527aecc963b5e7d"
+
+fetch_pinned "sc202x-d3529338d35aa27e8024932d3b5f64b5.cnf.xz" \
+  "https://benchmark-database.de/file/d3529338d35aa27e8024932d3b5f64b5?context=cnf" \
+  "b4a41afd55d97b2db4c5b35bdec2ea60ab8c526a4877f8d66381b94f6c70f2db"
+
+fetch_pinned "sc202x-ad4e151d80c7012d88dd79bcfceaade5.cnf.xz" \
+  "https://benchmark-database.de/file/ad4e151d80c7012d88dd79bcfceaade5?context=cnf" \
+  "02ab02a729235208ea297116368b8c91ca1cfc6fc5aa6fa8f4dfe6594a26f9c3"
+
+fetch_pinned "sc202x-cfa14a7015b0f7fecd98e898f3c95896.cnf.xz" \
+  "https://benchmark-database.de/file/cfa14a7015b0f7fecd98e898f3c95896?context=cnf" \
+  "8df7f8994ada614fec17a67db40ece13226b27546c28e4c5845bd0a096f1ce40"
+
+fetch_pinned "sc202x-ef330d1b144055436a2d576601191ea5.cnf.xz" \
+  "https://benchmark-database.de/file/ef330d1b144055436a2d576601191ea5?context=cnf" \
+  "6ab381008c6a074c69c46f43008b2ea9fe6a2b7807e48d7247ee241062630b16"
+fi
+
 echo "==> Unpacking and preparing manifests in ${DATA_DIR}"
-"$PYTHON" "${SCRIPT_DIR}/prepare_data.py" --archives "$ARCHIVES" --data-dir "$DATA_DIR"
+if [[ "$EXPLICIT_GROUPS" -eq 1 ]]; then
+  "$PYTHON" "${SCRIPT_DIR}/prepare_data.py" --archives "$ARCHIVES" --data-dir "$DATA_DIR" --only "$FETCH_GROUPS"
+else
+  "$PYTHON" "${SCRIPT_DIR}/prepare_data.py" --archives "$ARCHIVES" --data-dir "$DATA_DIR"
+fi

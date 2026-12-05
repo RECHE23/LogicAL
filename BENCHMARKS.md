@@ -18,7 +18,9 @@ Reproduce with `PYTHONPATH=python .venv/bin/python benchmarks/py_bench_compare.p
 
 LogicAL's C++ against the reference native tools of each field, on standard instance sets, every answer checked
 (SAT models verified, Prolog solution counts, graph results, Datalog relation hashes, CSP statuses and objectives): `make compete` in
-`benchmarks/compete/` (see its README). The full tables are in `benchmarks/compete/reports/`.
+`benchmarks/compete/` (see its README). The full tables are in `benchmarks/compete/reports/`. The opt-in SAT Competition
+2022–2024 group (`--sat-group competition`), the larger SNAP graphs (`--graph-group large`), and the Boost.Graph and
+LEMON runners are described in that README and are not in the table below.
 
 - **Date:** 2026-12-05. **Machine:** Intel i7-9700T, 4 cores of an LXC container, 8 GB, Linux 7.0; GCC 15 `-O2`.
 - **Method:** median of 3 runs, 60 s timeout. SAT and Datalog: wall clock of each process (parse, solve, output) for

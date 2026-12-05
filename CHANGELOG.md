@@ -20,6 +20,11 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   0 and has no maximum or minimum; `sum`/`max`/`min` on an atom throw. Recursive rules whose arithmetic creates
   new constants may not terminate (as in Soufflé): the bounded `evaluate(max_rounds, stop)` path and the stop flag
   are unchanged. Programs that use neither feature run exactly as before.
+- **Opt-in compete groups** (`benchmarks/compete`): `--sat-group competition` is 30 SAT Competition 2022–2024
+  main/anniversary instances kissat solved in 1–60 s (selection rule and sources in the compete README), and
+  `--graph-group large` is roadNet-CA, web-Google and com-Youtube. `graph_boost_runner` and `graph_lemon_runner` run
+  the same graph tasks when Boost.Graph and LEMON headers are installed; otherwise they are skipped. `make compete`
+  without those groups still runs the previous instances.
 - **`logical::sat` simplification, opt-in**: `solver_options::preprocess` and `inprocess` (both off by default) turn
   on root simplification, bounded failed-literal probing, subsumption and self-subsuming strengthening, bounded
   variable elimination with model reconstruction, and the vivification of learnt and irredundant clauses during

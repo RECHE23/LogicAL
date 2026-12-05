@@ -194,13 +194,57 @@ if(LOGICAL_BUILD_BENCHMARKS)
 endif()
 
 # Native head-to-head benchmark runners (benchmarks/compete/*_runner.cpp), built optimised and dependency-free.
+# graph_boost_runner and graph_lemon_runner are not in the glob loop: each is built only when its headers are
+# present, and the LEMON runner is C++17 because LEMON 1.3.1 calls std::allocator::construct (removed in C++20).
 if(LOGICAL_BUILD_COMPETE)
     file(GLOB LOGICAL_COMPETE_RUNNERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/compete/*_runner.cpp")
     foreach(source IN LISTS LOGICAL_COMPETE_RUNNERS)
         get_filename_component(name "${source}" NAME_WE)
+        if(name STREQUAL "graph_boost_runner" OR name STREQUAL "graph_lemon_runner")
+            continue()
+        endif()
         add_executable(${name} "${source}")
         target_link_libraries(${name} PRIVATE logical::logical)
         logical_strict_warnings(${name})
         set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/compete")
     endforeach()
+
+    include(CheckIncludeFileCXX)
+    set(CMAKE_REQUIRED_QUIET ON)
+    set(CMAKE_REQUIRED_FLAGS "-std=c++20")
+    check_include_file_cxx("boost/graph/adjacency_list.hpp" LOGICAL_HAVE_BOOST_GRAPH)
+    set(CMAKE_REQUIRED_FLAGS "-std=c++17")
+    check_include_file_cxx("lemon/list_graph.h" LOGICAL_HAVE_LEMON)
+    unset(CMAKE_REQUIRED_FLAGS)
+    unset(CMAKE_REQUIRED_QUIET)
+
+    # Same warning flags as logical_strict_warnings, without forcing C++20 on the LEMON runner.
+    function(logical_compete_optional name definition standard)
+        add_executable(${name} "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/compete/${name}.cpp")
+        target_compile_definitions(${name} PRIVATE ${definition})
+        if(MSVC)
+            target_compile_options(${name} PRIVATE /W4 /WX /Zc:__cplusplus /EHsc /utf-8 /permissive- /bigobj)
+        else()
+            target_compile_options(${name} PRIVATE
+                -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Werror)
+        endif()
+        set_target_properties(${name} PROPERTIES
+            CXX_STANDARD ${standard}
+            CXX_STANDARD_REQUIRED ON
+            CXX_EXTENSIONS OFF
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/compete")
+    endfunction()
+
+    if(LOGICAL_HAVE_BOOST_GRAPH)
+        logical_compete_optional(graph_boost_runner LOGICAL_COMPETE_BOOST 20)
+        message(STATUS "compete: building graph_boost_runner (Boost.Graph)")
+    else()
+        message(STATUS "compete: skipping graph_boost_runner (boost/graph/adjacency_list.hpp not found; install libboost-graph-dev)")
+    endif()
+    if(LOGICAL_HAVE_LEMON)
+        logical_compete_optional(graph_lemon_runner LOGICAL_COMPETE_LEMON 17)
+        message(STATUS "compete: building graph_lemon_runner (LEMON)")
+    else()
+        message(STATUS "compete: skipping graph_lemon_runner (lemon/list_graph.h not found; install liblemon-dev)")
+    endif()
 endif()

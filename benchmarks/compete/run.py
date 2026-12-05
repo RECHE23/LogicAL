@@ -3,7 +3,7 @@
 
 Domains covered:
   - sat:     LogicAL sat_runner vs kissat, cadical, minisat binaries (SAT/UNSAT agreement + CNF model verification)
-  - graph:   LogicAL graph_runner vs networkx and (when installed) igraph, networkit
+  - graph:   LogicAL graph_runner vs Boost.Graph and LEMON (when built) and networkx, igraph, networkit
   - prolog:  LogicAL prolog_runner vs swipl (solution count verification + calibrated execution)
   - datalog: LogicAL datalog_runner vs souffle (when installed) and a Python semi-naive baseline
   - csp:     LogicAL csp_runner vs Gecode, Chuffed, and OR-Tools CP-SAT (1 thread) on MiniZinc Challenge instances
@@ -357,7 +357,7 @@ def run_graph_once(
     instance_id: str,
     timeout_s: float,
 ) -> Dict[str, Any]:
-    if tool == "logical":
+    if tool in ("logical", "boost", "lemon"):
         cmd = [runner_bin, str(graph_path), algo, "--instance", instance_id]
     else:
         cmd = [oracle_python, str(SCRIPT_DIR / "graph_competitor.py"), tool, str(graph_path), algo, "--instance", instance_id]
@@ -974,8 +974,12 @@ class DomainResult:
 def run_sat_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path) -> DomainResult:
     # The main suite (manifest.json) is the one reported; the held-out set validates tuning on families it never saw.
     sat_dir = data_dir / "sat"
-    groups = {"main": ["manifest.json"], "holdout": ["manifest_holdout.json"],
-              "all": ["manifest.json", "manifest_holdout.json"]}[args.sat_group]
+    groups = {
+        "main": ["manifest.json"],
+        "holdout": ["manifest_holdout.json"],
+        "competition": ["manifest_competition.json"],
+        "all": ["manifest.json", "manifest_holdout.json", "manifest_competition.json"],
+    }[args.sat_group]
     manifest = []
     for name in groups:
         manifest += json.loads((sat_dir / name).read_text(encoding="utf-8"))
@@ -989,8 +993,14 @@ def run_sat_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path) ->
             skipped[name] = "binary not found on PATH"
 
     res = DomainResult(domain="sat", tools=[t for t, _ in tools], skipped_tools=skipped)
+    kept = 0
     for item in manifest:
         inst_id = item["id"]
+        if args.match and args.match not in inst_id:
+            continue
+        if args.limit is not None and kept >= args.limit:
+            break
+        kept += 1
         cnf_path = data_dir / item["path"]
         by_tool: Dict[str, Dict[str, Any]] = {}
         for tname, tbin in tools:
@@ -1013,10 +1023,30 @@ def run_sat_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path) ->
 
 
 def run_graph_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path, oracle_python: str) -> DomainResult:
-    manifest = json.loads((data_dir / "graphs" / "manifest.json").read_text(encoding="utf-8"))
+    groups = {
+        "main": ["manifest.json"],
+        "large": ["manifest_large.json"],
+        "all": ["manifest.json", "manifest_large.json"],
+    }[args.graph_group]
+    manifest: List[Dict[str, Any]] = []
+    for name in groups:
+        manifest += json.loads((data_dir / "graphs" / name).read_text(encoding="utf-8"))
     runner_bin = str(build_dir / "graph_runner")
     tools: List[str] = ["logical"]
+    binaries: Dict[str, str] = {"logical": runner_bin}
     skipped: Dict[str, str] = {}
+    for tool, binary, reason in (
+        ("boost", "graph_boost_runner",
+         "graph_boost_runner not built (Boost Graph headers not found; install libboost-graph-dev)"),
+        ("lemon", "graph_lemon_runner",
+         "graph_lemon_runner not built (LEMON headers not found; install liblemon-dev)"),
+    ):
+        path = build_dir / binary
+        if path.is_file() and os.access(path, os.X_OK):
+            tools.append(tool)
+            binaries[tool] = str(path)
+        else:
+            skipped[tool] = reason
     for mod in ("networkx", "igraph", "networkit"):
         ver = probe_python_module(oracle_python, mod)
         if ver is not None:
@@ -1025,15 +1055,26 @@ def run_graph_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path, 
             skipped[mod] = f"not importable from {oracle_python}"
 
     res = DomainResult(domain="graph", tools=tools, skipped_tools=skipped)
+    kept = 0
+    stop = False
     for item in manifest:
         g_id = item["id"]
         g_path = data_dir / item["path"]
         for algo in item["algos"]:
             inst_id = f"{g_id}:{algo}"
+            if args.match and args.match not in inst_id:
+                continue
+            if args.limit is not None and kept >= args.limit:
+                stop = True
+                break
+            kept += 1
             by_tool: Dict[str, Dict[str, Any]] = {}
             for tname in tools:
+                binary = binaries.get(tname, runner_bin)
                 runs = run_repeated(
-                    lambda tn=tname: run_graph_once(tn, runner_bin, oracle_python, g_path, algo, inst_id, args.timeout),
+                    lambda tn=tname, tb=binary: run_graph_once(
+                        tn, tb, oracle_python, g_path, algo, inst_id, args.timeout
+                    ),
                     args.repeats,
                 )
                 agg = aggregate_runs(tname, "graph", inst_id, runs)
@@ -1047,6 +1088,8 @@ def run_graph_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path, 
                 res.disagreements.append(f"[graph] {inst_id}: {msg}")
             res.rows.append({"instance": inst_id, "by_tool": by_tool, "agree": ok, "check": msg})
             print(f"  [graph] {inst_id:34s} " + "  ".join(f"{t}={fmt_cell(by_tool[t])}" for t in tools) + f"  [{msg}]", flush=True)
+        if stop:
+            break
     return res
 
 
@@ -1061,8 +1104,14 @@ def run_prolog_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path)
         skipped["swipl"] = "binary not found on PATH"
 
     res = DomainResult(domain="prolog", tools=[t for t, _ in tools], skipped_tools=skipped)
+    kept = 0
     for item in manifest:
         inst_id = item["id"]
+        if args.match and args.match not in inst_id:
+            continue
+        if args.limit is not None and kept >= args.limit:
+            break
+        kept += 1
         pl_path = data_dir / item["path"]
         goal = item["goal"]
         verify_goal = item.get("verify_goal", goal)
@@ -1120,8 +1169,14 @@ def run_datalog_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path
     tools.append(("py-seminaive", oracle_python))
 
     res = DomainResult(domain="datalog", tools=[t for t, _ in tools], skipped_tools=skipped)
+    kept = 0
     for item in manifest:
         inst_id = item["id"]
+        if args.match and args.match not in inst_id:
+            continue
+        if args.limit is not None and kept >= args.limit:
+            break
+        kept += 1
         by_tool: Dict[str, Dict[str, Any]] = {}
         for tname, tbin in tools:
             runs = run_repeated(
@@ -1173,8 +1228,14 @@ def run_csp_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path, mz
     fzn_cache = args.out_dir / "csp-fzn"
     res = DomainResult(domain="csp", tools=[t for t, _, _ in tools], skipped_tools=skipped)
 
+    kept = 0
     for item in manifest:
         inst_id = str(item["id"])
+        if args.match and args.match not in inst_id:
+            continue
+        if args.limit is not None and kept >= args.limit:
+            break
+        kept += 1
         mzn_path = data_dir / item["mzn_path"]
         data_path = (data_dir / item["data_path"]) if item.get("data_path") else None
         safe_id = inst_id.replace("/", "__")
@@ -1287,7 +1348,10 @@ def write_report(
     lines.append("# LogicAL Head-to-Head Benchmark Report\n")
     lines.append(f"- **Date:** {env.get('date', '')}")
     lines.append(f"- **Host:** {env.get('platform', '')} ({env.get('cpu', env.get('machine', ''))}, {env.get('cpu_count', '?')} CPUs, {env.get('memory', '?')})")
-    lines.append(f"- **Settings:** timeout = {args.timeout:g} s, repetitions = {args.repeats} (median), smoke = {args.smoke}")
+    lines.append(
+        f"- **Settings:** timeout = {args.timeout:g} s, repetitions = {args.repeats} (median), "
+        f"smoke = {args.smoke}, sat-group = {args.sat_group}, graph-group = {args.graph_group}"
+    )
     if tool_versions:
         lines.append("- **Detected tools:**")
         for k, v in sorted(tool_versions.items()):
@@ -1394,7 +1458,12 @@ def main() -> int:
     ap.add_argument("--report", type=Path, default=SCRIPT_DIR / "report.md", help="Output Markdown report path")
     ap.add_argument("--python", default=None, help="Python executable for graph/datalog competitors (auto-detects /opt/oracles/bin/python)")
     ap.add_argument("--minizinc", default=None, help="Path to minizinc binary for the csp domain")
-    ap.add_argument("--sat-group", choices=("main", "holdout", "all"), default="main", help="SAT manifest group to run (default: main)")
+    ap.add_argument("--sat-group", choices=("main", "holdout", "competition", "all"), default="main",
+                    help="SAT manifest group to run (default: main)")
+    ap.add_argument("--graph-group", choices=("main", "large", "all"), default="main",
+                    help="Graph manifest group to run (default: main)")
+    ap.add_argument("--match", default=None, help="Run only instances whose id contains this substring")
+    ap.add_argument("--limit", type=int, default=None, help="Run at most this many instances (graph tasks count per algorithm)")
     ap.add_argument("--smoke", action="store_true", help="Generate and run tiny offline smoke inputs (default repeats=1)")
     args = ap.parse_args()
 
@@ -1448,6 +1517,10 @@ def main() -> int:
             ver = probe_python_module(oracle_python, mod)
             if ver:
                 tool_versions[mod] = f"{ver} ({oracle_python})"
+        if (args.build_dir / "graph_boost_runner").is_file():
+            tool_versions["boost"] = "Boost.Graph (graph_boost_runner)"
+        if (args.build_dir / "graph_lemon_runner").is_file():
+            tool_versions["lemon"] = "LEMON (graph_lemon_runner)"
         if mzn_bin:
             ver = probe_binary_version(mzn_bin, ("--version",))
             if ver:

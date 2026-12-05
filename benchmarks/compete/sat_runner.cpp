@@ -62,6 +62,24 @@ int main(int    argc,
     else if (arg == "--luby") {
       options.restarts = sat::restart_policy::luby;
     }
+    else if (arg == "--no-preprocess") {
+      options.preprocess = false;
+    }
+    else if (arg == "--no-inprocess") {
+      options.inprocess = false;
+    }
+    else if (arg == "--no-probe") {
+      options.probe = false;
+    }
+    else if (arg == "--no-subsume") {
+      options.subsume = false;
+    }
+    else if (arg == "--no-eliminate") {
+      options.eliminate = false;
+    }
+    else if (arg == "--no-vivify") {
+      options.vivify = false;
+    }
     else {
       (void)std::fprintf(stderr, "sat_runner: unknown or incomplete option '%s'\n", argv[i]);
       return 2;

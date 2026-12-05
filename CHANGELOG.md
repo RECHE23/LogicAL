@@ -28,8 +28,21 @@ resolution, and the first head-to-head measurements against the reference tools 
 - **Head-to-head benchmarks** (`benchmarks/compete/`, `make compete`): LogicAL against Kissat, CaDiCaL and MiniSat,
   igraph, networkit and networkx, SWI-Prolog, Soufflé, and Gecode, Chuffed and CP-SAT on standard instance sets,
   every answer checked; results in `BENCHMARKS.md`.
+- **`logical::sat` simplification controls**: `solver::freeze(var)`, `solver::melt(var)` and `solver::is_frozen(var)`
+  for incremental variable protection; per-technique switches (`preprocess`, `inprocess`, `probe`, `subsume`,
+  `eliminate`, `vivify`) in `solver_options`; and counters (`probed_units`, `subsumed_clauses`,
+  `strengthened_clauses`, `eliminated_vars`, `vivified_clauses`) in `solver::statistics`.
 
 ### Changed
+- **`logical::sat`**: added `constexpr`, iterative preprocessing (root-clause simplification with binary-watch
+  promotion, bounded failed-literal probing with 1-UIP and common-implication RUP bridges, bounded occurrence-list
+  subsumption and self-subsuming strengthening, and bounded variable elimination with a reconstruction stack) and
+  bounded inprocessing (vivification of low-LBD learnt and irredundant clauses, learnt/irredundant subsumption and
+  strengthening, and periodic BVE rounds). Variables in assumptions or post-solve `add_clause` calls are
+  automatically frozen and eliminated variables are restored transitively if they reappear, keeping incremental
+  solving, unsatisfiable cores and RUP proofs sound. On hard pigeonhole (`hole10`, PHP(11,10)), solve time dropped
+  from 34.4 s to 13.5 s (2.55× faster, 58 % fewer conflicts); BMC-style unrolled transition systems are 1.7–2.0×
+  faster.
 - **Python binding**: `Ctrl-C` and the other interrupts now reach a running SAT, CSP or logic search through the stop
   flag, within milliseconds; CSP `solve()`/`solve_all()` and logic queries run on the resumable searcher and SLD
   engine, so no work is redone between slices and later answers never replay earlier ones.

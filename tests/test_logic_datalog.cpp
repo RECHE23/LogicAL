@@ -499,7 +499,8 @@ TEST(logic_datalog_arithmetic_errors)
   EXPECT(mismatch.query("p(X)").empty());
   // Expressions outside the arithmetic functors, and unsafe `is`.
   for (const std::string_view bad : {"p(X) :- X is a.", "p(X) :- X is f(1).", "p(X) :- X is min(1).",
-                                     "p(X) :- X is f(1, 2, 3).", "p(X) :- v(X), X is Y + 1. v(1)."}) {
+                                     "p(X) :- X is f(1, 2).", "p(X) :- X is f(1, 2, 3).",
+                                     "p(X) :- v(X), X is Y + 1. v(1)."}) {
     EXPECT_THROWS(datalog {bad}.evaluate(), std::invalid_argument);
   }
 }
@@ -535,6 +536,7 @@ TEST(logic_datalog_aggregates)
     input(S) :- base(B), aggregate_all(sum(B + Y), e(_, Y), S).
     plus1(S) :- aggregate_all(sum(X + 1), e(_, X), S).
     big1(M) :- aggregate_all(max(min(X, 3)), e(_, X), M).
+    rep(S) :- aggregate_all(sum(X * X), e(_, X), S).
   )"};
   EXPECT_EQ(flat(goal.facts("big", 1)), std::string {"2"});
   EXPECT_EQ(flat(goal.facts("twice", 1)), std::string {"34"});
@@ -542,6 +544,8 @@ TEST(logic_datalog_aggregates)
   EXPECT_EQ(flat(goal.facts("input", 1)), std::string {"57"});
   EXPECT_EQ(flat(goal.facts("plus1", 1)), std::string {"21"});
   EXPECT_EQ(flat(goal.facts("big1", 1)), std::string {"3"});
+  EXPECT_EQ(flat(goal.facts("rep", 1)), std::string {"111"});
+  EXPECT_EQ(goal.strata(), 2U);
   // The result tested against an earlier binding, or a constant.
   datalog bound {"e(a, 1). e(a, 2). e(b, 5). p :- N is 3, aggregate_all(count, e(_, _), N). q :- aggregate_all(count, e(_, _), 3). r :- aggregate_all(count, e(_, _), 2)."};
   EXPECT_EQ(bound.query("p").size(), 1U);

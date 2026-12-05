@@ -12,11 +12,21 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   `logic::sld_engine::next` and `logic::datalog::evaluate` take an optional `const std::atomic<bool>*` that another
   thread may set; the search polls it every 256 units of work and returns as if its budget had run out, ready to
   resume. `nullptr` (the default) is never read, so constant evaluation is unaffected.
+- **FlatZinc** (`<logical/csp/flatzinc.hpp>`): `csp::parse_flatzinc(text)` builds a `csp::model` and its output
+  specification from FlatZinc, `constexpr` like the rest of the layer; `share/minizinc/` holds the solver
+  configuration and the library of globals, so `minizinc --solver logical` runs MiniZinc models on LogicAL. Search
+  annotations are read and ignored; float variables are not supported.
+- **Head-to-head benchmarks** (`benchmarks/compete/`, `make compete`): LogicAL against Kissat, CaDiCaL and MiniSat,
+  igraph, networkit and networkx, SWI-Prolog, Soufflé, and Gecode, Chuffed and CP-SAT on standard instance sets,
+  every answer checked; results in `BENCHMARKS.md`.
 
 ### Changed
 - **Python binding**: `Ctrl-C` and the other interrupts now reach a running SAT, CSP or logic search through the stop
   flag, within milliseconds; CSP `solve()`/`solve_all()` and logic queries run on the resumable searcher and SLD
   engine, so no work is redone between slices and later answers never replay earlier ones.
+- **`logical::logic`**: SLD resolution 1.5–2.5x faster (unchecked access to validated terms, clauses relocated in bulk,
+  frame slots reused, arithmetic evaluated without allocation); on the van Roy suite it now takes 1.84x
+  SWI-Prolog's time, from 3.29x.
 
 ## 2026.12.0 — 2026-12-04
 

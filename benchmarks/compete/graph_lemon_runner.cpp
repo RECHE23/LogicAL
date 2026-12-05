@@ -18,6 +18,7 @@ int main(int    argc,
 
 #include "snap_load.hpp"
 
+#include <lemon/adaptors.h>
 #include <lemon/bfs.h>
 #include <lemon/connectivity.h>
 #include <lemon/dijkstra.h>
@@ -155,17 +156,11 @@ namespace {
       return "count=" + std::to_string(count) + ",max_size=" + std::to_string(max_label(g.graph, label, count));
     }
     if (algo == "wcc") {
-      undirected under {static_cast<std::size_t>(lemon::countNodes(g.graph))};
-      for (lemon::ListDigraph::ArcIt arc {g.graph}; arc != lemon::INVALID; ++arc) {
-        const int u {g.graph.id(g.graph.source(arc))};
-        const int v {g.graph.id(g.graph.target(arc))};
-        if (u != v) {
-          under.graph.addEdge(under.node[static_cast<std::size_t>(u)], under.node[static_cast<std::size_t>(v)]);
-        }
-      }
-      lemon::ListGraph::NodeMap<int> label {under.graph};
-      const int                      count {lemon::connectedComponents(under.graph, label)};
-      return "count=" + std::to_string(count) + ",max_size=" + std::to_string(max_label(under.graph, label, count));
+      // Weak connectivity: LEMON's Undirector adaptor views the digraph as undirected, no copy.
+      const lemon::Undirector<const lemon::ListDigraph> under {g.graph};
+      lemon::ListDigraph::NodeMap<int>                  label {g.graph};
+      const int                                         count {lemon::connectedComponents(under, label)};
+      return "count=" + std::to_string(count) + ",max_size=" + std::to_string(max_label(g.graph, label, count));
     }
     if (algo == "dijkstra") {
       lemon::Dijkstra<lemon::ListDigraph, lemon::ListDigraph::ArcMap<std::int64_t>> dij {g.graph, g.length};

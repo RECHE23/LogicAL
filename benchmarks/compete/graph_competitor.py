@@ -229,7 +229,9 @@ def run_networkit(
 ) -> Tuple[Optional[str], float, float]:
     import networkit as nk
 
-    if algo not in {"bfs", "scc", "wcc", "cc", "dijkstra", "maxflow"}:
+    # No maxflow: nk.flow.EdmondsKarp mishandles antiparallel arcs on digraphs (networkit/networkit#1702); on
+    # roadNet-CA it returned 265 where LogicAL, Boost, LEMON, networkx and igraph all returned 338.
+    if algo not in {"bfs", "scc", "wcc", "cc", "dijkstra"}:
         return None, 0.0, 0.0
 
     nk.setNumberOfThreads(1)
@@ -274,10 +276,6 @@ def run_networkit(
         dists = dij.getDistances()
         finite = [int(round(d)) for d in dists if d < 1e18]
         answer = f"reached={len(finite)},dist_sum={sum(finite)}"
-    elif algo == "maxflow":
-        mf = nk.flow.EdmondsKarp(g, source, sink)
-        mf.run()
-        answer = f"flow={int(round(mf.getMaxFlow()))}"
     else:
         return None, 0.0, 0.0
     t2 = time.perf_counter()

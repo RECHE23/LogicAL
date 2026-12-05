@@ -1,0 +1,256 @@
+// Native FlatZinc CSP runner for LogicAL: reads a FlatZinc (.fzn) file, solves it with logical::csp, writes standard
+// FlatZinc output on stdout (for `minizinc --solver logical`), and prints one JSON line on stderr for benchmarks:
+//   {"tool":"logical","instance":...,"answer":...,"objective":...,"seconds":...,"peak_rss_kb":...}
+//
+// Usage:
+//   csp_runner [options] <file.fzn>
+// Options:
+//   -a, --all-solutions          Enumerate all solutions (satisfaction) or print improving solutions (optimisation)
+//   -t <ms>, --time-limit <ms>   Time limit in milliseconds (0 = unlimited)
+//   -f, --free-search            Accepted and ignored (LogicAL ignores FlatZinc search annotations)
+//   --instance <name>            Override instance name in stderr JSON
+//   --heuristic <name>           Variable selection: first_fail | dom_wdeg | input_order (default: dom_wdeg)
+//   --no-restarts                Disable Luby restarts
+#include "common.hpp"
+
+#include <logical/csp/csp.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <exception>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace {
+  namespace csp     = logical::csp;
+  namespace compete = logical::compete;
+
+  void write_stdout(std::string_view text)
+  {
+    if (!text.empty()) {
+      (void)std::fwrite(text.data(), 1, text.size(), stdout);
+    }
+    (void)std::fflush(stdout);
+  }
+
+  void emit_json_stderr(std::string_view                                        instance,
+                        std::string_view                                        answer,
+                        bool                                                    has_objective,
+                        std::int64_t                                            objective,
+                        double                                                  seconds,
+                        std::int64_t                                            rss_kb,
+                        const std::vector<std::pair<std::string, std::string>>& extras = {})
+  {
+    std::string out;
+    out.reserve(256);
+    out += R"({"tool":"logical","instance":)";
+    out += compete::json_string(instance);
+    out += ",\"answer\":";
+    out += compete::json_string(answer);
+    out += ",\"objective\":";
+    out += has_objective ? std::to_string(objective) : "null";
+    out += ",\"seconds\":";
+    out += compete::json_double(seconds);
+    out += ",\"peak_rss_kb\":";
+    out += std::to_string(rss_kb);
+    for (const auto& [k, v] : extras) {
+      out += ",";
+      out += compete::json_string(k);
+      out += ":";
+      out += v;
+    }
+    out += "}\n";
+    (void)std::fwrite(out.data(), 1, out.size(), stderr);
+    (void)std::fflush(stderr);
+  }
+} // namespace
+
+int main(int    argc,
+         char** argv)
+{
+  std::string        fzn_path;
+  std::string        instance;
+  bool               all_solutions {false};
+  std::uint64_t      time_limit_ms {0};
+  csp::solve_options options       {};
+  options.variables     = csp::variable_selection::dom_wdeg;
+  options.restarts      = true;
+  options.restart_scale = 100;
+
+  try {
+    for (int i {1}; i < argc; ++i) {
+      const std::string_view arg {argv[i]};
+      if (arg == "-a" || arg == "--all-solutions") {
+        all_solutions = true;
+      }
+      else if (arg == "-f" || arg == "--free-search") {
+        // Ignored: LogicAL always uses its own search heuristics.
+      }
+      else if ((arg == "-t" || arg == "--time-limit" || arg == "-time") && i + 1 < argc) {
+        time_limit_ms = compete::parse_u64(argv[++i]);
+      }
+      else if (arg == "--instance" && i + 1 < argc) {
+        instance = argv[++i];
+      }
+      else if (arg == "--heuristic" && i + 1 < argc) {
+        const std::string_view h {argv[++i]};
+        if (h == "first_fail") {
+          options.variables = csp::variable_selection::first_fail;
+        }
+        else if (h == "dom_wdeg") {
+          options.variables = csp::variable_selection::dom_wdeg;
+        }
+        else if (h == "input_order") {
+          options.variables = csp::variable_selection::input_order;
+        }
+        else {
+          (void)std::fprintf(stderr, "csp_runner: unknown heuristic '%s'\n", argv[i]);
+          return 2;
+        }
+      }
+      else if (arg == "--no-restarts") {
+        options.restarts = false;
+      }
+      else if (!arg.empty() && arg[0] != '-' && fzn_path.empty()) {
+        fzn_path = std::string {arg};
+      }
+      else {
+        (void)std::fprintf(stderr, "csp_runner: unknown or incomplete option '%s'\n", argv[i]);
+        return 2;
+      }
+    }
+  } catch (const std::exception& err) {
+    (void)std::fprintf(stderr, "csp_runner: invalid argument: %s\n", err.what());
+    return 2;
+  }
+
+  if (fzn_path.empty()) {
+    (void)std::fprintf(stderr, "usage: csp_runner [-a] [-t <ms>] [-f] [--instance <name>] <file.fzn>\n");
+    return 2;
+  }
+  if (instance.empty()) {
+    instance = compete::base_name(fzn_path);
+  }
+
+  try {
+    const auto             t_start      {std::chrono::steady_clock::now()};
+    const bool             has_timeout  {time_limit_ms > 0U};
+    const auto             deadline     {t_start + std::chrono::milliseconds(time_limit_ms)};
+    const std::string      text         {compete::read_file_text(fzn_path)};
+    const csp::fzn_problem problem      {csp::parse_flatzinc(text)};
+    const auto             t_solve_0    {std::chrono::steady_clock::now()};
+
+    constexpr std::uint64_t slice_nodes {1024};
+    std::string_view        answer      {"UNKNOWN"};
+    bool                    have_obj    {false};
+    std::int64_t            obj_val     {0};
+    csp::statistics         stats       {};
+
+    if (all_solutions && !problem.model.has_objective()) {
+      csp::searcher s     {problem.model, options, csp::search_goal::enumerate};
+      std::uint64_t count {0};
+      while (!s.finished()) {
+        const csp::status st {s.next_solution(has_timeout ? slice_nodes : csp::unlimited)};
+        if (st == csp::status::satisfiable) {
+          ++count;
+          write_stdout(csp::format_flatzinc_solution(problem, s.solution()));
+          write_stdout("----------\n");
+        }
+        if (has_timeout && std::chrono::steady_clock::now() >= deadline) {
+          break;
+        }
+      }
+      stats = s.stats();
+      if (s.exhausted()) {
+        if (count > 0U) {
+          write_stdout("==========\n");
+          answer = "SAT";
+        }
+        else {
+          write_stdout("=====UNSATISFIABLE=====\n");
+          answer = "UNSAT";
+        }
+      }
+      else if (count > 0U) {
+        answer = "SAT";
+      }
+      else {
+        write_stdout("=====UNKNOWN=====\n");
+        answer = "UNKNOWN";
+      }
+    }
+    else {
+      csp::searcher s                 {problem.model, options, csp::search_goal::solve};
+      std::uint64_t printed_solutions {0};
+      if (!has_timeout && !all_solutions) {
+        (void)s.run();
+      }
+      else {
+        while (!s.finished()) {
+          (void)s.run(slice_nodes);
+          if (all_solutions && s.best().stats.solutions > printed_solutions) {
+            write_stdout(csp::format_flatzinc_solution(problem, s.best().values));
+            write_stdout("----------\n");
+            printed_solutions = s.best().stats.solutions;
+          }
+          if (has_timeout && std::chrono::steady_clock::now() >= deadline) {
+            break;
+          }
+        }
+      }
+      const csp::result& r {s.best()};
+      stats = r.stats;
+      if (r.status == csp::status::optimal || r.status == csp::status::satisfiable) {
+        if (r.stats.solutions > printed_solutions) {
+          write_stdout(csp::format_flatzinc_solution(problem, r.values));
+          write_stdout("----------\n");
+        }
+        if (r.status == csp::status::optimal) {
+          write_stdout("==========\n");
+          answer = "OPTIMAL";
+        }
+        else {
+          answer = "SAT";
+        }
+        if (problem.model.has_objective()) {
+          have_obj = true;
+          obj_val  = r.objective;
+        }
+      }
+      else if (r.status == csp::status::unsatisfiable) {
+        write_stdout("=====UNSATISFIABLE=====\n");
+        answer = "UNSAT";
+      }
+      else {
+        write_stdout("=====UNKNOWN=====\n");
+        answer = "UNKNOWN";
+      }
+    }
+
+    const auto                          t_end   {std::chrono::steady_clock::now()};
+    const std::chrono::duration<double> total_s {t_end - t_start};
+    const std::chrono::duration<double> solve_s {t_end - t_solve_0};
+    emit_json_stderr(
+      instance,
+      answer,
+      have_obj,
+      obj_val,
+      total_s.count(),
+      compete::peak_rss_kb(),
+    {
+      {"solve_seconds", compete::json_double(solve_s.count())},
+      {"vars", std::to_string(problem.model.var_count())},
+      {"constraints", std::to_string(problem.model.constraints().size())},
+      {"nodes", std::to_string(stats.nodes)},
+      {"fails", std::to_string(stats.fails)},
+      {"propagations", std::to_string(stats.propagations)},
+    });
+    return 0;
+  } catch (const std::exception& err) {
+    emit_json_stderr(instance, std::string {"ERROR: "} + err.what(), false, 0, 0.0, compete::peak_rss_kb());
+    return 1;
+  }
+}

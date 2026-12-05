@@ -1,0 +1,16 @@
+{
+  "id": "org.sciforge.logical",
+  "name": "LogicAL",
+  "description": "LogicAL C++20 header-only finite-domain CSP solver",
+  "version": "2026.12.0",
+  "mznlib": "../logical",
+  "executable": "../../../build/compete/compete/csp_runner",
+  "tags": ["cp", "int", "logical"],
+  "stdFlags": ["-a", "-f", "-t"],
+  "supportsMzn": false,
+  "supportsFzn": true,
+  "needsSolns2Out": true,
+  "needsMznExecutable": false,
+  "needsStdlibDir": false,
+  "isGUIApplication": false
+}

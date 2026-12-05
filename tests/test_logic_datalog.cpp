@@ -548,6 +548,11 @@ TEST(logic_datalog_aggregates)
   EXPECT_EQ(flat(q.query("aggregate_all(sum(_Y), e(a, _Y), S), S > 2")), std::string {"3"});
   EXPECT_EQ(flat(q.query("aggregate_all(count, e(_, _), N)")), std::string {"3"});
   EXPECT_EQ(flat(q.query("aggregate_all(count, true, N)")), std::string {"1"});
+  // A named variable local to a query's aggregate goal is existential: it is no answer variable. One shared with
+  // the rest of the query is an input, and answered.
+  EXPECT_EQ(flat(q.query("aggregate_all(sum(Y), e(a, Y), S)")), std::string {"3"});
+  EXPECT_EQ(flat(d.query("aggregate_all(count, edge(X, Y), N), node(X)")), std::string {"a 3 | b 3 | c 3"});
+  EXPECT_EQ(flat(d.query("node(X), aggregate_all(count, edge(X, Y), N)")), std::string {"a 2 | b 1 | c 0"});
   // Variables of the goal bound later are local: the count is over every edge, whatever the node.
   datalog early {"node(a). node(b). edge(a, 1). edge(b, 2). degree(X, N) :- aggregate_all(count, edge(_, Y), N), node(X)."};
   EXPECT_EQ(flat(early.facts("degree", 2)), std::string {"a 2 | b 2"});

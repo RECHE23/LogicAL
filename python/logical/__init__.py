@@ -24,7 +24,7 @@ from logical._logical import error
 
 __all__ = ["error", "get_include", "__version__"]
 
-__version__ = "2026.12.0"
+__version__ = "2026.12.1"
 
 if _logical.version() != __version__:  # pragma: no cover - a stale in-place build
     raise ImportError(f"logical: the extension was built as {_logical.version()}, the package is {__version__}: "

@@ -14,8 +14,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   search; `probe`, `subsume`, `eliminate` and `vivify` select the techniques. Incremental use stays sound: variables
   of assumptions and of clauses added after a solve are frozen, eliminated variables that reappear are restored with
   their clauses, and cores and RUP proofs remain valid. `solver::freeze`, `melt` and `is_frozen` protect variables
-  by hand; `solver::statistics` counts the work. It pays on hard structured formulas (`hole10` 34 s to 13 s, the
-  larger BMC instances, sgen) and costs on easy ones, so the default search is unchanged.
+  by hand; `solver::statistics` counts the work. The default search is unchanged (the same answers, conflict counts
+  and decision counts on all 92 compete instances). With simplification enabled, median-of-three aggregate time is
+  0.60x `main` on the main suite and 1.42x `main` on the held-out suite: it pays strongly on hard structured formulas
+  (`hole10` 35.5 s to 13.8 s, `bmc-ibm-13`, `sgen1-sat-120`) but costs on easy and held-out instances.
 - **Held-out SAT set** (`benchmarks/compete`, `--sat-group holdout`): 37 instances of other SATLIB families, never
   reported, to check that a tuning holds beyond the instances it was measured on.
 

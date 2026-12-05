@@ -284,6 +284,46 @@ namespace logical::sat {
       if (!ok_) {
         return false;
       }
+      if (!options_.preprocess && !options_.inprocess) {
+        scratch_.assign(literals.begin(), literals.end());
+        std::ranges::sort(scratch_);
+        const auto duplicates {std::ranges::unique(scratch_)};
+        scratch_.erase(duplicates.begin(), duplicates.end());
+        std::size_t kept      {0};
+        for (std::size_t k {0}; k < scratch_.size(); ++k) {
+          const literal l {scratch_[k]};
+          if (values_[l.code] > 0 || (k + 1 < scratch_.size() && scratch_[k + 1] == ~l)) {
+            return true;
+          }
+          if (values_[l.code] == 0) {
+            scratch_[kept] = l;
+            ++kept;
+          }
+        }
+        const bool shortened {kept < scratch_.size()};
+        scratch_.resize(kept);
+        if (scratch_.empty()) {
+          ok_ = false;
+          log_addition(scratch_);
+          return false;
+        }
+        if (shortened) {
+          log_addition(scratch_);
+        }
+        if (scratch_.size() == 1) {
+          assign(scratch_[0], no_clause);
+          if (propagate() != no_clause) {
+            ok_ = false;
+            log_addition({});
+            return false;
+          }
+          return true;
+        }
+        const std::uint32_t ref {allocate(scratch_, false, 0)};
+        clauses_.push_back(ref);
+        attach(ref);
+        return true;
+      }
       restore_literals(literals);
       if (has_solved_) {
         for (const literal l : literals) {
@@ -685,31 +725,27 @@ namespace logical::sat {
       if (v >= max_variables) {
         throw std::length_error("logical::sat::solver: too many variables");
       }
-      const std::uint32_t old_n {num_vars()};
-      if (v < old_n) {
-        return;
+      while (num_vars() <= v) {
+        const std::uint32_t fresh {num_vars()};
+        level_.push_back(0);
+        reason_.push_back(no_clause);
+        activity_.push_back(0.0);
+        phase_.push_back(false);
+        seen_.push_back(0);
+        frozen_.push_back(0);
+        eliminated_.push_back(0);
+        values_.push_back(0);
+        values_.push_back(0);
+        lit_marks_.push_back(0);
+        lit_marks_.push_back(0);
+        bin_watches_.emplace_back();
+        bin_watches_.emplace_back();
+        watches_.emplace_back();
+        watches_.emplace_back();
+        heap_position_.push_back(not_in_heap);
+        heap_insert(fresh);
       }
-      const std::uint32_t new_n {v + 1U};
-      const std::size_t   lits  {std::size_t {2} *new_n};
-      level_.resize(new_n, 0);
-      reason_.resize(new_n, no_clause);
-      activity_.resize(new_n, 0.0);
-      phase_.resize(new_n, false);
-      seen_.resize(new_n, 0);
-      frozen_.resize(new_n, 0);
-      eliminated_.resize(new_n, 0);
-      values_.resize(lits, 0);
-      lit_marks_.resize(lits, 0);
-      bin_watches_.resize(lits);
-      watches_.resize(lits);
-      heap_position_.resize(new_n, not_in_heap);
-      heap_.reserve(new_n);
-      // Fresh variables have activity 0.0 <= every existing activity, so appending preserves the max-heap invariant.
-      for (std::uint32_t fresh {old_n}; fresh < new_n; ++fresh) {
-        heap_position_[fresh] = static_cast<std::uint32_t>(heap_.size());
-        heap_.push_back(fresh);
-      }
-      trail_.reserve(new_n);
+      trail_.reserve(num_vars());
     }
 
     constexpr void assign(literal       l,
@@ -1030,7 +1066,7 @@ namespace logical::sat {
         for (std::uint32_t k {0}; k < size; ++k) {
           const literal       l {lits[k]};
           const std::uint32_t v {l.var()};
-          if (seen[v] != 0) {
+          if (seen[v] != 0 || lvls[v] == 0) {
             continue;
           }
           if (reasons[v] != no_clause && (abstract_level(lvls[v]) & levels) != 0) {
@@ -1083,7 +1119,7 @@ namespace logical::sat {
         for (std::uint32_t k {0}; k < size; ++k) {
           const literal       q {lits[k]};
           const std::uint32_t v {q.var()};
-          if (seen[v] != 0) {
+          if (seen[v] != 0 || levels[v] == 0) {
             continue;
           }
           bump_variable(v);
@@ -1169,7 +1205,7 @@ namespace logical::sat {
         else {
           for (std::uint32_t m {0}; m < size_of(c); ++m) {
             const std::uint32_t u {lit(c, m).var()};
-            if (u != v) {
+            if (u != v && level_[u] > 0) {
               seen_[u] = 1;
             }
           }
@@ -1348,14 +1384,21 @@ namespace logical::sat {
           }
         }
       }
-      for (std::size_t k {simplified_trail_}; k < trail_.size(); ++k) {
-        reason_[trail_[k].var()] = no_clause;
+      const bool simplify_clauses {options_.preprocess || options_.inprocess};
+      if (!simplify_clauses) {
+        for (const literal l : trail_) {
+          reason_[l.var()] = no_clause;
+        }
+      }
+      else {
+        for (std::size_t k {simplified_trail_}; k < trail_.size(); ++k) {
+          reason_[trail_[k].var()] = no_clause;
+        }
       }
       simplified_trail_ = trail_.size();
       // Shortening clauses by their root-false literals is part of the opt-in simplification: without it the default
       // search keeps the clause database, hence the search path, of the plain solver.
-      const bool strip {options_.preprocess || options_.inprocess};
-      const auto clean_list {[this, strip](std::vector<std::uint32_t>& list) {
+      const auto clean_list {[this, simplify_clauses](std::vector<std::uint32_t>& list) {
                                std::size_t kept {0};
                                for (const std::uint32_t c : list) {
                                  const std::uint32_t size        {size_of(c)};
@@ -1374,7 +1417,7 @@ namespace logical::sat {
                                  if (satisfied) {
                                    remove_clause(c);
                                  }
-                                 else if (false_count > 0 && strip) {
+                                 else if (false_count > 0 && simplify_clauses) {
                                    scratch_.clear();
                                    for (std::uint32_t k {0}; k < size; ++k) {
                                      const literal l {lit(c, k)};
@@ -2629,7 +2672,8 @@ namespace logical::sat {
     {
       while (!heap_.empty()) {
         const std::uint32_t v {heap_pop()};
-        if (values_[literal::positive(v).code] == 0 && eliminated_[v] == 0) {
+        if (values_[literal::positive(v).code] == 0
+            && ((!options_.preprocess && !options_.inprocess) || eliminated_[v] == 0)) {
           out = literal::make(v, !phase_[v]);
           return true;
         }
@@ -2641,7 +2685,7 @@ namespace logical::sat {
     constexpr status search(stop_flag stop)
     {
       std::uint64_t poll_at {stop_poll_interval}; // Poll stop flag every stop_poll_interval conflicts
-      while (true) {
+      for (;;) {
         const std::uint32_t conflict {propagate()};
         if (conflict != no_clause) {
           ++stats_.conflicts;

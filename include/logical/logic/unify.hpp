@@ -112,7 +112,7 @@ namespace logical::logic {
         if (x == v) {
           return unify_outcome::unified; // read: it occurs
         }
-        for (const term_id a : store.args(x)) {
+        for (const term_id a : term_access::args(store, x)) {
           walk.push_back(a);
         }
       }
@@ -150,8 +150,10 @@ namespace logical::logic {
         if (x == y) {
           continue;
         }
-        const term_kind kx {store.kind(x)};
-        const term_kind ky {store.kind(y)};
+        const auto&     cx {term_access::cell(store, x)};
+        const auto&     cy {term_access::cell(store, y)};
+        const term_kind kx {cx.kind};
+        const term_kind ky {cy.kind};
         if (kx == term_kind::variable || ky == term_kind::variable) {
           term_id var {x};
           term_id val {y};
@@ -162,7 +164,7 @@ namespace logical::logic {
           const bool in_block  {scratch.once != nullptr && var >= scratch.once_base};
           const bool exempt    {in_block
                                 && ((*scratch.once)[var - scratch.once_base] || (!exposed && val < scratch.once_base))};
-          const bool structure {store.kind(val) == term_kind::compound};
+          const bool structure {term_access::cell(store, val).kind == term_kind::compound};
           exposed = exposed || (scratch.once != nullptr && !in_block && val >= scratch.once_base && structure);
           if (occurs_check && !exempt && structure) {
             const unify_outcome o {occurs(store, binds, var, val, scratch.walk, budget)};
@@ -180,16 +182,16 @@ namespace logical::logic {
           return unify_outcome::failed;
         }
         if (kx == term_kind::integer) {
-          if (store.value(x) != store.value(y)) {
+          if (cx.value != cy.value) {
             return unify_outcome::failed;
           }
           continue;
         }
-        if (store.symbol(x) != store.symbol(y) || store.arity(x) != store.arity(y)) {
+        if (cx.symbol != cy.symbol || cx.arity != cy.arity) {
           return unify_outcome::failed;
         }
-        const auto ax {store.args(x)};
-        const auto ay {store.args(y)};
+        const auto ax {term_access::args(store, x)};
+        const auto ay {term_access::args(store, y)};
         for (std::size_t k {ax.size()}; k > 0; --k) {
           pairs.emplace_back(ax[k - 1], ay[k - 1]);
         }

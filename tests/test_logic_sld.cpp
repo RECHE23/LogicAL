@@ -176,6 +176,8 @@ TEST(logic_sld_builtins)
   EXPECT_EQ(answers(none, "f(a) == g(a)"), std::string {""});
   EXPECT_EQ(answers(none, "f(a) \\== f(a)"), std::string {""});
   EXPECT_EQ(answers(none, "X is 7 + 3 * 2 - 10 // 3"), std::string {"X = 10"});
+  EXPECT_EQ(answers(none, "P is +4, N is -4, A is abs(4), B is abs(-4), S is sign(-4), Z is sign(0)"),
+            std::string {"P = 4, N = -4, A = 4, B = 4, S = -1, Z = 0"});
   EXPECT_EQ(answers(none, "X is -7 // 2, Y is -7 mod 2, Z is -7 rem 2, W is 7 mod -2"),
             std::string {"X = -3, Y = 1, Z = -1, W = -1"});
   EXPECT_EQ(answers(none, "X is 6 mod 3, Y is 7 mod -1, Z is 7 rem -1, W is 7 // -1"),
@@ -353,6 +355,22 @@ TEST(logic_sld_arithmetic_edges)
             std::string {"X = 2, Y = -8, Z = -2, W = 8, V = 5"});
   for (const std::string_view goal : {"X is -9223372036854775807 + -5", "X is 9223372036854775807 - -1",
                                       "X is mod(1)", "X is [1]", "X is atom(1)", "\\+ X is [] + 1"}) {
+    EXPECT(program {none}.solve(goal).status == sld_status::error);
+  }
+  // A compound operand keeps evaluation on the iterative path after the flat-expression fast path.
+  EXPECT_EQ(answers(none, "A is +(1 + 0), B is -(1 + 0), C is abs(abs(-2)), D is sign(sign(-2)), "
+                    "E is (1 + 0) // 2, F is (-7 + 0) mod 2, G is (-7 + 0) rem 2, "
+                    "H is min(1 + 0, 2), I is max(1 + 0, 2), J is (5 + 0) // -1, "
+                    "K is (5 + 0) mod -1, L is (5 + 0) rem -1, M is 1 + (2 + 0), "
+                    "N is min(3 + 0, 2), O is max(3 + 0, 2), P is (-7 + 0) mod -2, "
+                    "Q is (6 + 0) mod 3"),
+            std::string {"A = 1, B = -1, C = 2, D = -1, E = 0, F = 1, G = -1, H = 1, I = 2, "
+                         "J = -5, K = 0, L = 0, M = 3, N = 2, O = 3, P = -1, Q = 0"});
+  for (const std::string_view goal : {
+    "X is (9223372036854775807 + 0) + 1",
+    "X is -(abs(-9223372036854775808))",
+    "X is (1 + 0) // 0",
+    "X is (-9223372036854775807 - 1) // -1"}) {
     EXPECT(program {none}.solve(goal).status == sld_status::error);
   }
   EXPECT(program {none}.solve("[]").status == sld_status::error);

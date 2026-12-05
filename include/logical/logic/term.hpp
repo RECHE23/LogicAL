@@ -259,6 +259,10 @@ namespace logical::logic {
 
   class bindings;
 
+  namespace detail {
+    struct term_access;
+  }
+
   /*!
    * \brief An append-only arena of terms with a symbol table, which can be rolled back to a `mark`.
    *
@@ -680,20 +684,29 @@ namespace logical::logic {
       if (from.cells > to.cells || from.args > to.args || to.cells > cells_.size() || to.args > args_.size()) {
         throw std::out_of_range("logical::logic::term_store: bad block");
       }
-      const auto cell_offset {static_cast<term_id>(cells_.size() - from.cells)};
-      const auto arg_offset  {static_cast<std::uint32_t>(args_.size() - from.args)};
-      for (std::size_t k {from.cells}; k < to.cells; ++k) {
-        cell c {cells_[k]};
-        if (c.kind == term_kind::compound) {
-          c.args += arg_offset;
+      const auto        cell_offset {static_cast<term_id>(cells_.size() - from.cells)};
+      const auto        arg_offset  {static_cast<std::uint32_t>(args_.size() - from.args)};
+      const std::size_t old_cells   {cells_.size()};
+      const std::size_t old_args    {args_.size()};
+      cells_.resize(old_cells + (to.cells - from.cells));
+      std::copy(cells_.begin() + static_cast<std::ptrdiff_t>(from.cells),
+                cells_.begin() + static_cast<std::ptrdiff_t>(to.cells),
+                cells_.begin() + static_cast<std::ptrdiff_t>(old_cells));
+      for (std::size_t k {old_cells}; k < cells_.size(); ++k) {
+        if (cells_[k].kind == term_kind::compound) {
+          cells_[k].args += arg_offset;
         }
-        cells_.push_back(c);
       }
       // An argument slot names an older cell: one past the block's end would be younger than the slot itself.
       const auto low {static_cast<term_id>(from.cells)};
-      for (std::size_t k {from.args}; k < to.args; ++k) {
-        const term_id a {args_[k]};
-        args_.push_back(a >= low ? a + cell_offset : a);
+      args_.resize(old_args + (to.args - from.args));
+      std::copy(args_.begin() + static_cast<std::ptrdiff_t>(from.args),
+                args_.begin() + static_cast<std::ptrdiff_t>(to.args),
+                args_.begin() + static_cast<std::ptrdiff_t>(old_args));
+      for (std::size_t k {old_args}; k < args_.size(); ++k) {
+        if (args_[k] >= low) {
+          args_[k] += cell_offset;
+        }
       }
       return cell_offset;
     }
@@ -766,7 +779,28 @@ namespace logical::logic {
     symbol_table          symbols_;
     std::vector<cell>     cells_;
     std::vector<term_id>  args_;
+
+    friend struct detail::term_access;
   };
+
+  namespace detail {
+    //! \brief Unchecked access for engine internals after validating the term id at the API boundary.
+    struct term_access
+    {
+      [[nodiscard]] static constexpr const auto& cell(const term_store& store,
+                                                      term_id           id) noexcept
+      {
+        return store.cells_[id];
+      }
+
+      [[nodiscard]] static constexpr std::span<const term_id> args(const term_store& store,
+                                                                   term_id           id) noexcept
+      {
+        const auto& c {store.cells_[id]};
+        return std::span<const term_id> {store.args_}.subspan(c.args, c.arity);
+      }
+    };
+  } // namespace detail
 
   /*!
    * \brief Bindings of variables to terms, with a trail to undo them: the state of a unification or a proof.

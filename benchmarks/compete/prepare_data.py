@@ -16,7 +16,7 @@ import os
 from pathlib import Path
 import re
 import tarfile
-from typing import Dict, Iterable, List, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -722,6 +722,120 @@ def prepare_datalog(archives: Path, data_dir: Path) -> None:
 # ---------------------------------------------------------------------------
 # Offline tiny smoke dataset (zero network required)
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# CSP (MiniZinc Challenge 2022-2025 pinned instances, 19 families, 25 instances)
+# ---------------------------------------------------------------------------
+# Each entry: (archive_name, id, year, family, kind, mzn_suffix, data_suffix_or_None)
+CSP_SELECTIONS: List[Tuple[str, str, int, str, str, str, Optional[str]]] = [
+    ("mznc2022_probs.tar.gz", "2022/rws/e-90-s-2", 2022, "rotating-workforce-scheduling", "sat",
+     "rotating-workforce-scheduling/rotating-workforce-scheduling.mzn",
+     "rotating-workforce-scheduling/rws-instance-e-90-s-2.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/chessboard/chessboard4", 2023, "chessboard", "opt",
+     "chessboard/chessboard.mzn", "chessboard/chessboard4.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/kidney-exchange/3_20_0.15_3", 2023, "kidney-exchange", "opt",
+     "kidney-exchange/ccmcp.mzn", "kidney-exchange/3_20_0.15_3.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/kidney-exchange/3_20_0.30_4", 2023, "kidney-exchange", "opt",
+     "kidney-exchange/ccmcp.mzn", "kidney-exchange/3_20_0.30_4.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/mrcpsp/j30_33_5", 2023, "mrcpsp", "opt",
+     "mrcpsp/mrcpsp.mzn", "mrcpsp/j30_33_5.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/pennies-opt/n5", 2023, "pennies-opt", "opt",
+     "pennies-opt/pennies.mzn", "pennies-opt/n5.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/pennies-opt/n7", 2023, "pennies-opt", "opt",
+     "pennies-opt/pennies.mzn", "pennies-opt/n7.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/roster/dataset_10", 2023, "roster", "opt",
+     "roster/roster_model.mzn", "roster/chicroster_dataset_10.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/roster/dataset_9", 2023, "roster", "opt",
+     "roster/roster_model.mzn", "roster/chicroster_dataset_9.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/speck-opt/easy_1", 2023, "speck-optimisation", "opt",
+     "speck-optimisation/SPECK-Optimisation.mzn", "speck-optimisation/easy_1.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/sudoku_fixed/p48", 2023, "sudoku_fixed", "sat",
+     "sudoku_fixed/sudoku_fixed.mzn", "sudoku_fixed/sudoku_p48.dzn"),
+    ("mznc2023_probs.tar.gz", "2023/table-layout/p1000_m3_r100_c10", 2023, "table-layout", "opt",
+     "table-layout/TableLayout.mzn", "table-layout/p1000_m3_r100_c10.dzn"),
+    ("mznc2024_probs.tar.gz", "2024/compression/bin_7", 2024, "compression", "opt",
+     "compression/compression.mzn", "compression/bin_7.json"),
+    ("mznc2024_probs.tar.gz", "2024/neighbours/new-2", 2024, "neighbours", "opt",
+     "neighbours/neighbours-rect.mzn", "neighbours/neightbours-new-2.dzn"),
+    ("mznc2024_probs.tar.gz", "2024/peacable_queens/pq_n7", 2024, "peacable_queens", "opt",
+     "peacable_queens/peaceable_queens_mznc2021.mzn", "peacable_queens/pq_n7.dzn"),
+    ("mznc2024_probs.tar.gz", "2024/portal/random_10_9_10", 2024, "portal", "opt",
+     "portal/portal.mzn", "portal/random_10_9_10.json"),
+    ("mznc2024_probs.tar.gz", "2024/word-eq/track_123", 2024, "word-equations", "sat",
+     "word-equations/word_equations_01_track_123-int.mzn", None),
+    ("mznc2024_probs.tar.gz", "2024/word-eq/track_140", 2024, "word-equations", "opt",
+     "word-equations/word_equations_01_track_140-int.mzn", None),
+    ("mznc2025_probs.tar.gz", "2025/atsp/inst1_0p05", 2025, "atsp", "opt",
+     "atsp/atsp.mzn", "atsp/instance1_0p05.dzn"),
+    ("mznc2025_probs.tar.gz", "2025/fbd1/FBDk04", 2025, "fbd1", "opt",
+     "fbd1/FBD1.mzn", "fbd1/FBDk04.dzn"),
+    ("mznc2025_probs.tar.gz", "2025/fbd1/FBDk06", 2025, "fbd1", "opt",
+     "fbd1/FBD1.mzn", "fbd1/FBDk06.dzn"),
+    ("mznc2025_probs.tar.gz", "2025/hitori/h5-1", 2025, "hitori", "opt",
+     "hitori/hitori.mzn", "hitori/h5-1.dzn"),
+    ("mznc2025_probs.tar.gz", "2025/is/vWQp9idqMs", 2025, "is", "opt",
+     "is/model.mzn", "is/vWQp9idqMs.dzn"),
+    ("mznc2025_probs.tar.gz", "2025/mondoku/8-8-4", 2025, "mondoku", "opt",
+     "mondoku/mondoku-gcc-model-balance.mzn", "mondoku/8-8-4.dzn"),
+    ("mznc2025_probs.tar.gz", "2025/mondoku/10-10-6", 2025, "mondoku", "opt",
+     "mondoku/mondoku-gcc-model-balance.mzn", "mondoku/10-10-6.dzn"),
+]
+
+
+def prepare_csp(archives: Path, data_dir: Path) -> None:
+    csp_dir = data_dir / "csp"
+    csp_dir.mkdir(parents=True, exist_ok=True)
+
+    by_archive: Dict[str, List[Tuple[str, int, str, str, str, Optional[str]]]] = {}
+    for arch, inst_id, year, family, kind, mzn_suf, data_suf in CSP_SELECTIONS:
+        by_archive.setdefault(arch, []).append((inst_id, year, family, kind, mzn_suf, data_suf))
+
+    extracted_bytes: Dict[Tuple[str, str], bytes] = {}
+    for arch_name, entries in by_archive.items():
+        needed = set()
+        for _, _, _, _, mzn_suf, data_suf in entries:
+            needed.add(mzn_suf)
+            if data_suf is not None:
+                needed.add(data_suf)
+        with tarfile.open(archives / arch_name, "r:gz") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                norm = member.name.lstrip("./")
+                for suf in list(needed):
+                    if norm == suf or norm.endswith("/" + suf):
+                        src = tf.extractfile(member)
+                        assert src is not None
+                        extracted_bytes[(arch_name, suf)] = src.read()
+
+    manifest: List[Dict[str, object]] = []
+    for arch_name, inst_id, year, family, kind, mzn_suf, data_suf in CSP_SELECTIONS:
+        if (arch_name, mzn_suf) not in extracted_bytes:
+            raise RuntimeError(f"Expected {mzn_suf} in {arch_name}, not found")
+        if data_suf is not None and (arch_name, data_suf) not in extracted_bytes:
+            raise RuntimeError(f"Expected {data_suf} in {arch_name}, not found")
+        inst_dir = csp_dir / inst_id
+        inst_dir.mkdir(parents=True, exist_ok=True)
+        mzn_dst = inst_dir / Path(mzn_suf).name
+        mzn_dst.write_bytes(extracted_bytes[(arch_name, mzn_suf)])
+        data_rel: Optional[str] = None
+        if data_suf is not None:
+            data_dst = inst_dir / Path(data_suf).name
+            data_dst.write_bytes(extracted_bytes[(arch_name, data_suf)])
+            data_rel = str(data_dst.relative_to(data_dir))
+        manifest.append(
+            {
+                "id": inst_id,
+                "year": year,
+                "family": family,
+                "kind": kind,
+                "mzn_path": str(mzn_dst.relative_to(data_dir)),
+                "data_path": data_rel,
+            }
+        )
+
+    (csp_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
 def prepare_smoke(data_dir: Path) -> None:
     data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -891,12 +1005,58 @@ def prepare_smoke(data_dir: Path) -> None:
     ]
     (dl_dir / "manifest.json").write_text(json.dumps(dl_manifest, indent=2) + "\n", encoding="utf-8")
 
+    # Tiny CSP: 6-queens (SAT), 0/1 knapsack (OPT), 3-queens (UNSAT)
+    csp_dir = data_dir / "csp" / "smoke"
+    csp_dir.mkdir(parents=True, exist_ok=True)
+    (csp_dir / "queens6.mzn").write_text(
+        'include "globals.mzn";\n'
+        "array [1..6] of var 1..6: q;\n"
+        "constraint all_different(q);\n"
+        "constraint all_different([q[i] + i | i in 1..6]);\n"
+        "constraint all_different([q[i] - i | i in 1..6]);\n"
+        "solve satisfy;\n",
+        encoding="utf-8",
+    )
+    (csp_dir / "knapsack.mzn").write_text(
+        "array [1..6] of int: w = [4, 3, 5, 7, 2, 6];\n"
+        "array [1..6] of int: v = [7, 4, 8, 11, 3, 9];\n"
+        "array [1..6] of var bool: x;\n"
+        "constraint sum (i in 1..6) (w[i] * x[i]) <= 15;\n"
+        "solve maximize sum (i in 1..6) (v[i] * x[i]);\n",
+        encoding="utf-8",
+    )
+    (csp_dir / "queens3_unsat.mzn").write_text(
+        'include "globals.mzn";\n'
+        "array [1..3] of var 1..3: q;\n"
+        "constraint all_different(q);\n"
+        "constraint all_different([q[i] + i | i in 1..3]);\n"
+        "constraint all_different([q[i] - i | i in 1..3]);\n"
+        "solve satisfy;\n",
+        encoding="utf-8",
+    )
+    (data_dir / "csp" / "manifest.json").write_text(
+        json.dumps(
+            [
+                {"id": "smoke/queens6", "year": 0, "family": "smoke", "kind": "sat",
+                 "mzn_path": "csp/smoke/queens6.mzn", "data_path": None},
+                {"id": "smoke/knapsack", "year": 0, "family": "smoke", "kind": "opt",
+                 "mzn_path": "csp/smoke/knapsack.mzn", "data_path": None},
+                {"id": "smoke/queens3_unsat", "year": 0, "family": "smoke", "kind": "sat",
+                 "mzn_path": "csp/smoke/queens3_unsat.mzn", "data_path": None},
+            ],
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--archives", type=Path, help="Directory holding verified downloaded archives")
     ap.add_argument("--data-dir", type=Path, required=True, help="Output data directory")
     ap.add_argument("--smoke", action="store_true", help="Generate tiny offline smoke datasets instead of unpacking archives")
+    ap.add_argument("--only-csp", action="store_true", help="Unpack only the CSP (MiniZinc Challenge) domain")
     args = ap.parse_args()
 
     if args.smoke:
@@ -907,11 +1067,17 @@ def main() -> int:
     if not args.archives:
         ap.error("--archives is required unless --smoke is set")
 
+    if args.only_csp:
+        prepare_csp(args.archives, args.data_dir)
+        print(f"prepare_data.py: prepared CSP dataset in {args.data_dir}")
+        return 0
+
     prepare_sat(args.archives, args.data_dir)
     prepare_graphs(args.archives, args.data_dir)
     prepare_prolog(args.archives, args.data_dir)
     prepare_datalog(args.archives, args.data_dir)
-    print(f"prepare_data.py: prepared SAT, Graphs, Prolog, and Datalog datasets in {args.data_dir}")
+    prepare_csp(args.archives, args.data_dir)
+    print(f"prepare_data.py: prepared SAT, Graphs, Prolog, Datalog, and CSP datasets in {args.data_dir}")
     return 0
 
 

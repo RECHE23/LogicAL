@@ -182,11 +182,13 @@ always:
 LINT_SOURCES = tests/main.cpp $(wildcard tests/$(TESTS))
 # The binding's units (python/src) too, against the interpreter's headers and the limited API setup.py compiles them for.
 PYTHON_INCLUDE = $(shell $(PYTHON) -c 'import sysconfig; print(sysconfig.get_paths()["include"])')
+# The competitor runners (Boost.Graph, LEMON) are thin wrappers over optional third-party headers, which CI lacks.
+LINT_RUNNERS = $(filter-out %/graph_boost_runner.cpp %/graph_lemon_runner.cpp,$(wildcard benchmarks/compete/*_runner.cpp))
 lint:
 	@ls $(LINT_SOURCES) | xargs -P $(JOBS) -I{} clang-tidy --quiet {} -- $(CXXSTD) -I$(CURDIR)/include -I$(SCIFORGE_INCLUDE)
 	@ls python/src/*.cpp | xargs -P $(JOBS) -I{} clang-tidy --quiet {} -- $(CXXSTD) -I$(CURDIR)/include \
 	    -I$(abspath $(SCIFORGE_INCLUDE)) -I$(PYTHON_INCLUDE) -DLOGICAL_VERSION=0 -DPy_LIMITED_API=0x030B0000
-	@ls benchmarks/compete/*_runner.cpp | xargs -P $(JOBS) -I{} clang-tidy --quiet {} -- $(CXXSTD) -I$(CURDIR)/include
+	@ls $(LINT_RUNNERS) | xargs -P $(JOBS) -I{} clang-tidy --quiet {} -- $(CXXSTD) -I$(CURDIR)/include
 
 lint-gate:
 	@mkdir -p $(BUILD)

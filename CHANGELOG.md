@@ -7,6 +7,11 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+## 2026.12.1 — 2026-12-05
+
+Interrupts that reach running searches, a FlatZinc front-end that makes LogicAL a MiniZinc solver, faster SLD
+resolution, and the first head-to-head measurements against the reference tools of each field (`BENCHMARKS.md`).
+
 ### Added
 - `logical::stop_flag` (`<logical/core/stop.hpp>`): `sat::solver::solve`, `csp::searcher::run` and `next_solution`,
   `logic::sld_engine::next` and `logic::datalog::evaluate` take an optional `const std::atomic<bool>*` that another

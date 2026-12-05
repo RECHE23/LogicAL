@@ -1653,12 +1653,12 @@ namespace logical::csp {
       [[nodiscard]] static constexpr std::pair<std::string_view, std::uint8_t> split_mode(std::string_view name) noexcept
       {
         if (name.ends_with("_reif")) {
-          return {name.substr(0, name.size() - 5U), 1U};
+          return {name.substr(0, name.size() - 5U), std::uint8_t {1}};
         }
         if (name.ends_with("_imp")) {
-          return {name.substr(0, name.size() - 4U), 2U};
+          return {name.substr(0, name.size() - 4U), std::uint8_t {2}};
         }
-        return {name, 0U};
+        return {name, std::uint8_t {0}};
       }
 
       [[nodiscard]] constexpr bool try_dispatch_linear(std::string_view name,

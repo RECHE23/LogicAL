@@ -7,9 +7,11 @@ Each case is one line of fuzz/logic_driver.cpp's format (see the comment at the 
 - unify / match / variant on random terms over a few functors, atoms, integers and variables, some built as
   instances of each other (so that they unify or match), compared with a Python Robinson unifier with the occurs
   check; a unifier's image is compared in canonical form, variables numbered by first occurrence.
-- datalog on random programs over a small domain (layered so that negation is stratified, with recursion and
-  comparisons), queries of one to three literals; compared with a naive bottom-up fixpoint per stratum. Adversarial
-  cases add a negative cycle (must be refused as not stratifiable) or an unsafe rule (must be refused).
+- datalog on random programs over a small domain (layered so that negation and aggregates are stratified, with
+  recursion, comparisons, arithmetic `is` with expressions, and aggregates with grouping), queries of one to three
+  literals; compared with a naive bottom-up fixpoint per stratum (64-bit-checked truncating arithmetic, floored
+  mod, set-based aggregates with empty max/min failing). Adversarial cases add a negative or aggregate cycle (must
+  be refused as not stratifiable) or an unsafe rule (must be refused).
 - prop on random formulas of up to 9 variables with every connective and constants: the negation normal form must
   be one (negations on variables only, no implication, equivalence or exclusive or) and equivalent, the simplified
   formula equivalent and constant-free unless it is a constant, the distributed CNF equivalent, and Tseitin's CNF
@@ -326,9 +328,109 @@ def dl_key(x):
     return (0, x, "") if isinstance(x, int) else (1, 0, x)
 
 
+def dl_var(a):
+    """A Datalog variable is a name starting with an uppercase letter (atoms start lowercase)."""
+    return isinstance(a, str) and a[:1].isupper()
+
+
+# Arithmetic expression trees: an int, a variable, (op, a, b) with op in + - * // mod min max, ('abs', a) or
+# ('neg', a). Evaluation is the engine's: 64-bit checked, `//` truncating, `mod` floored.
+I64_MIN, I64_MAX = -(1 << 63), (1 << 63) - 1
+
+
+def i64(x):
+    if not I64_MIN <= x <= I64_MAX:
+        raise ValueError("integer overflow")
+    return x
+
+
+def dl_eval(e, val):
+    """The value of expression `e`, variables read through `val`; ValueError on an atom operand, an overflow or a
+    zero divisor, exactly as the engine refuses."""
+    if isinstance(e, int):
+        return e
+    if isinstance(e, str):
+        x = val(e)
+        if x is None:
+            raise ValueError("unbound variable in arithmetic")
+        if not isinstance(x, int):
+            raise ValueError("atom in arithmetic")
+        return x
+    op = e[0]
+    if op == "abs":
+        return i64(abs(dl_eval(e[1], val)))
+    if op == "neg":
+        return i64(-dl_eval(e[1], val))
+    a, b = dl_eval(e[1], val), dl_eval(e[2], val)
+    if op == "+":
+        return i64(a + b)
+    if op == "-":
+        return i64(a - b)
+    if op == "*":
+        return i64(a * b)
+    if op == "//":
+        if b == 0:
+            raise ValueError("zero divisor")
+        q = abs(a) // abs(b)  # truncation toward zero, as C++
+        return i64(-q if (a < 0) != (b < 0) else q)
+    if op == "mod":
+        if b == 0:
+            raise ValueError("zero divisor")
+        return a % b  # Python's % is floored, as the engine's mod
+    if op == "min":
+        return min(a, b)
+    if op == "max":
+        return max(a, b)
+    raise AssertionError(f"bad operator {op!r}")
+
+
+def expr_vars(e):
+    if isinstance(e, str):
+        yield e
+    elif isinstance(e, tuple):
+        for a in e[1:]:
+            yield from expr_vars(a)
+
+
+def expr_render(e):
+    if isinstance(e, int):
+        return str(e) if e >= 0 else f"({e})"
+    if isinstance(e, str):
+        return e
+    op = e[0]
+    if op == "abs":
+        return f"abs({expr_render(e[1])})"
+    if op == "neg":
+        return f"(-{expr_render(e[1])})"
+    if op in ("min", "max"):
+        return f"{op}({expr_render(e[1])}, {expr_render(e[2])})"
+    return f"({expr_render(e[1])} {op} {expr_render(e[2])})"
+
+
+def gen_expr(rng, bound, depth):
+    """An expression over the bound variables and small integers, with the occasional huge or zero constant so
+    that overflow and zero divisors happen."""
+    if depth == 0 or rng.random() < 0.4:
+        if bound and rng.random() < 0.75:
+            return rng.choice(bound)
+        if rng.random() < 0.85:
+            return rng.randint(-3, 3)
+        return rng.choice([0, 1, 2**62, -(2**62), 2**63 - 1, -(2**63 - 1)])
+    r = rng.random()
+    if r < 0.12:
+        return ("abs", gen_expr(rng, bound, depth - 1))
+    if r < 0.24:
+        return ("neg", gen_expr(rng, bound, depth - 1))
+    op = rng.choice(["+", "+", "-", "-", "*", "//", "mod", "min", "max"])
+    return (op, gen_expr(rng, bound, depth - 1), gen_expr(rng, bound, depth - 1))
+
+
 class DatalogCase:
     """facts: {rel: set of tuples}; rules: [(head, body)] with head (rel, args) and body literals
-    ('+', rel, args) | ('-', rel, args) | ('\\=', a, b) | ('<', a, b); args are variables 'X…' or constants."""
+    ('+', rel, args) | ('-', rel, args) | ('\\=', a, b) | ('<', a, b) | ('is', result, expr) |
+    ('cmp', op, expr, expr) with op in < =< > >= =:= =\\= | ('agg', op, expr|None, goal, result) with op in
+    count/sum/max/min and goal a list of positive, comparison and `is` literals; args are variables 'X…' or
+    constants, expressions the trees gen_expr builds."""
 
     def __init__(self, arity, facts, rules, query, expect_error=False):
         self.arity, self.facts, self.rules, self.query, self.expect_error = arity, facts, rules, query, expect_error
@@ -341,6 +443,14 @@ class DatalogCase:
         if l[0] in ("+", "-"):
             text = l[1] + ("(" + ", ".join(self.arg(a) for a in l[2]) + ")" if l[2] else "")
             return text if l[0] == "+" else "\\+ " + text
+        if l[0] == "is":
+            return f"{self.arg(l[1])} is {expr_render(l[2])}"
+        if l[0] == "cmp":
+            return f"{expr_render(l[2])} {l[1]} {expr_render(l[3])}"
+        if l[0] == "agg":
+            spec = "count" if l[1] == "count" else f"{l[1]}({expr_render(l[2])})"
+            goal = ", ".join(self.lit(g) for g in l[3])
+            return f"aggregate_all({spec}, {f'({goal})' if len(l[3]) > 1 else goal}, {self.arg(l[4])})"
         return f"{self.arg(l[1])} {l[0]} {self.arg(l[2])}"
 
     def text(self):
@@ -364,7 +474,13 @@ class DatalogCase:
             for (h, _), body in self.rules:
                 for l in body:
                     if l[0] in ("+", "-"):
-                        need = level[l[1]] + (1 if l[0] == "-" else 0)
+                        needs = [(l[1], 1 if l[0] == "-" else 0)]
+                    elif l[0] == "agg":  # an aggregate stratifies like a negation
+                        needs = [(g[1], 1) for g in l[3] if g[0] == "+"]
+                    else:
+                        continue
+                    for r, plus in needs:
+                        need = level[r] + plus
                         if level[h] < need:
                             level[h] = need
                             changed = True
@@ -374,18 +490,79 @@ class DatalogCase:
                 return None
         return None
 
+    @staticmethod
+    def test_vars(l):
+        """The variables a test literal needs bound: a negation's or comparison's arguments, an expression's."""
+        if l[0] == "-":
+            return [a for a in l[2] if dl_var(a)]
+        if l[0] in ("\\=", "<"):
+            return [a for a in (l[1], l[2]) if dl_var(a)]
+        if l[0] == "is":
+            return list(expr_vars(l[2]))
+        if l[0] == "cmp":
+            return list(expr_vars(l[2])) + list(expr_vars(l[3]))
+        return []
+
+    def plan_body(self, body, bound, in_goal):
+        """The engine's planner: positive literals bind in written order, an aggregate binds its result alone, a
+        test waits until its variables are bound; `bound` updated. ValueError for an unbound test variable, or a
+        negated or aggregate literal in an aggregate's goal (as the engine refuses at plan time)."""
+        waiting = []
+        for l in body:
+            if l[0] == "+":
+                bound.update(a for a in l[2] if dl_var(a))
+            elif l[0] == "agg":
+                if in_goal:
+                    raise ValueError("nested aggregate")
+                goal_bound = set(bound)
+                self.plan_body(l[3], goal_bound, True)
+                if l[1] != "count":  # the folded expression's variables must be bound by the goal or before it
+                    for v in expr_vars(l[2]):
+                        if v not in goal_bound:
+                            raise ValueError("unsafe aggregate expression")
+                if dl_var(l[4]):
+                    bound.add(l[4])
+            elif l[0] == "-" and in_goal:
+                raise ValueError("negated literal in an aggregate's goal")
+            else:
+                waiting.append(l)
+            progress = True
+            while progress:
+                progress = False
+                for k, w in enumerate(waiting):
+                    if all(v in bound for v in self.test_vars(w)):
+                        if w[0] == "is" and dl_var(w[1]):
+                            bound.add(w[1])
+                        waiting.pop(k)
+                        progress = True
+                        break
+        if waiting:
+            raise ValueError("unsafe")
+
+    def safety(self):
+        """The refusals the engine issues at plan time, as ValueError: unsafe bodies, heads and goals."""
+        for (h, hargs), body in self.rules:
+            bound = set()
+            self.plan_body(list(body), bound, False)
+            if any(dl_var(a) and a not in bound for a in hargs):
+                raise ValueError("unsafe head")
+        self.plan_body(list(self.query), set(), False)
+
+    def ready(self, l, binding):
+        return all(v in binding for v in self.test_vars(l))
+
     def satisfy(self, body, model, binding):
         if not body:
             yield binding
             return
         l, rest = body[0], body[1:]
-        val = lambda a: binding.get(a, None) if isinstance(a, str) and a[:1].isupper() else a
+        val = lambda a: binding.get(a, None) if dl_var(a) else a
         if l[0] == "+":
             for t in model.get(l[1], ()):
                 b = dict(binding)
                 ok = True
                 for a, x in zip(l[2], t):
-                    if isinstance(a, str) and a[:1].isupper():
+                    if dl_var(a):
                         if a in b and b[a] != x:
                             ok = False
                             break
@@ -396,13 +573,15 @@ class DatalogCase:
                 if ok:
                     yield from self.satisfy(rest, model, b)
             return
-        # Tests run once their variables are bound: reorder by deferring.
-        args = l[2] if l[0] == "-" else (l[1], l[2])
-        if any(val(a) is None for a in args):
-            later = [x for x in rest if x[0] == "+"]
+        if l[0] == "agg":
+            yield from self.run_aggregate(l, rest, model, binding)
+            return
+        # Tests run once their variables are bound: reorder by deferring to the next literal that can run.
+        if not self.ready(l, binding):
+            later = [i for i, x in enumerate(rest) if x[0] in ("+", "agg") or self.ready(x, binding)]
             if not later:
                 raise ValueError("unsafe")
-            i = rest.index(later[0])
+            i = later[0]
             yield from self.satisfy(rest[: i + 1] + (l,) + rest[i + 1:], model, binding)
             return
         if l[0] == "-":
@@ -411,12 +590,107 @@ class DatalogCase:
         elif l[0] == "\\=":
             if val(l[1]) != val(l[2]):
                 yield from self.satisfy(rest, model, binding)
-        else:  # '<' on integers
+        elif l[0] == "<":
             x, y = val(l[1]), val(l[2])
             if not (isinstance(x, int) and isinstance(y, int)):
                 raise ValueError("atom compared")
             if x < y:
                 yield from self.satisfy(rest, model, binding)
+        elif l[0] == "is":
+            x = dl_eval(l[2], val)
+            r = l[1]
+            if dl_var(r):
+                if r in binding:
+                    if binding[r] != x:
+                        return
+                    yield from self.satisfy(rest, model, binding)
+                    return
+                b = dict(binding)
+                b[r] = x
+                yield from self.satisfy(rest, model, b)
+            elif r == x:
+                yield from self.satisfy(rest, model, binding)
+        else:  # 'cmp'
+            x, y = dl_eval(l[2], val), dl_eval(l[3], val)
+            if {"<": x < y, "=<": x <= y, ">": x > y, ">=": x >= y, "=:=": x == y, "=\\=": x != y}[l[1]]:
+                yield from self.satisfy(rest, model, binding)
+
+    def run_aggregate(self, l, rest, model, binding):
+        """aggregate_all: the aggregate of the goal's distinct solutions; the variables already bound are the
+        group's identity, the others are existential. count and sum of no solutions are 0, max and min fail."""
+        _, op, expr, goal, result = l
+        solutions = list(self.satisfy(tuple(goal), model, dict(binding)))
+        if op == "count":
+            value = len(solutions)
+        elif not solutions and op in ("max", "min"):
+            return
+        else:
+            value, first = 0, True
+            for b in solutions:
+                x = dl_eval(expr, lambda a: b.get(a, None) if dl_var(a) else a)
+                if op == "sum":
+                    value = i64(value + x)
+                elif op == "max":
+                    value = x if first else max(value, x)
+                else:
+                    value = x if first else min(value, x)
+                first = False
+        if dl_var(result):
+            if result in binding:
+                if binding[result] != value:
+                    return
+                yield from self.satisfy(rest, model, binding)
+                return
+            b = dict(binding)
+            b[result] = value
+            yield from self.satisfy(rest, model, b)
+        elif result == value:
+            yield from self.satisfy(rest, model, binding)
+
+    def answer_vars(self):
+        """The query's answer variables, in the engine's order: its named variables by first occurrence in the
+        text, less the variables occurring only inside an aggregate's goal or folded expression."""
+        order, outside = [], set()
+
+        def see(a, out):
+            if dl_var(a):
+                if a not in order:
+                    order.append(a)
+                if out:
+                    outside.add(a)
+
+        def walk(e, out):
+            if dl_var(e):
+                see(e, out)
+            elif isinstance(e, tuple):
+                for a in e[1:]:
+                    walk(a, out)
+
+        for l in self.query:
+            if l[0] in ("+", "-"):
+                for a in l[2]:
+                    see(a, True)
+            elif l[0] in ("\\=", "<"):
+                see(l[1], True), see(l[2], True)
+            elif l[0] == "is":
+                see(l[1], True), walk(l[2], True)
+            elif l[0] == "cmp":
+                walk(l[2], True), walk(l[3], True)
+            else:  # 'agg': the spec's expression and the goal are not answer positions
+                if l[1] != "count":
+                    walk(l[2], False)
+                for g in l[3]:
+                    if g[0] in ("+", "-"):
+                        for a in g[2]:
+                            see(a, False)
+                    elif g[0] in ("\\=", "<"):
+                        see(g[1], False), see(g[2], False)
+                    elif g[0] == "is":
+                        see(g[1], False), walk(g[2], False)
+                    elif g[0] == "cmp":
+                        walk(g[2], False), walk(g[3], False)
+                see(l[4], True)
+        return [v for v in order if v in outside and not v.startswith("_")]
 
     def expected(self):
         level = self.strata()
@@ -424,6 +698,7 @@ class DatalogCase:
             return "error"
         model = {r: set(ts) for r, ts in self.facts.items()}
         try:
+            self.safety()
             for s in range(max(level.values(), default=0) + 1):
                 rules = [r for r in self.rules if level[r[0][0]] == s]
                 while True:
@@ -439,11 +714,7 @@ class DatalogCase:
                             grew = True
                     if not grew:
                         break
-            names = []
-            for l in self.query:
-                for a in (l[2] if l[0] in ("+", "-") else (l[1], l[2])):
-                    if isinstance(a, str) and a[:1].isupper() and not a.startswith("_") and a not in names:
-                        names.append(a)
+            names = self.answer_vars()
             rows = {tuple(b[n] for n in names) for b in self.satisfy(tuple(self.query), model, {})}
         except ValueError:
             return "error"
@@ -479,7 +750,7 @@ def gen_datalog(rng):
     for _ in range(rng.randint(1, 7)):
         h = rng.choice([r for r in rels if layer[r] > 0] or rels)
         variables = ["X", "Y", "Z", "W"][: rng.randint(1, 4)]
-        body, bound = [], []
+        body, bound, arith_results = [], [], []
         for _ in range(rng.randint(1, 3)):
             candidates = [r for r in rels if layer[r] <= layer[h]]
             r = rng.choice(candidates)
@@ -493,7 +764,46 @@ def gen_datalog(rng):
                 body.insert(rng.randint(0, len(body)), ("-", r, tuple(rng.choice(bound) for _ in range(arity[r]))))
         if bound and rng.random() < 0.3:
             body.append(("\\=", rng.choice(bound), rng.choice(bound + domain)))
-        hargs = tuple(rng.choice(bound) if bound and rng.random() < 0.85 else rng.choice(domain)
+        if bound and rng.random() < 0.4:
+            roll = rng.random()
+            if roll < 0.45:
+                # `is` binding a fresh variable the head may read, or testing one already bound.
+                result = rng.choice(bound) if rng.random() < 0.2 else rng.choice(["R", "S"])
+                body.append(("is", result, gen_expr(rng, bound, rng.randint(1, 3))))
+                if result not in bound:
+                    arith_results.append(result)  # a source of fresh constants: see head_pool below
+                bound = bound + [result]
+            elif roll < 0.8:
+                # A numeric comparison with expressions on both sides.
+                body.append(("cmp", rng.choice(["<", "=<", ">", ">=", "=:=", "=\\="]),
+                             gen_expr(rng, bound, rng.randint(0, 2)), gen_expr(rng, bound, rng.randint(0, 2))))
+            else:
+                # An aggregate over strictly lower-layer relations, grouping by some of the bound variables.
+                lower = [r for r in rels if layer[r] < layer[h]]
+                if lower:
+                    r = rng.choice(lower)
+                    keep = [v for v in dict.fromkeys(bound) if rng.random() < 0.5]
+                    locals_ = [v for v in ("L", "M") if rng.random() < 0.6]
+                    gargs = tuple(rng.choice(keep + locals_) if (keep or locals_) and rng.random() < 0.8
+                                  else rng.choice(domain) for _ in range(arity[r]))
+                    goal = [("+", r, gargs)]
+                    gbound = [a for a in gargs if dl_var(a)]
+                    if gbound and rng.random() < 0.4:
+                        goal.append(("cmp", rng.choice(["<", "=<", ">", ">="]),
+                                     gen_expr(rng, gbound, 1), gen_expr(rng, gbound, 1)))
+                    if gbound and rng.random() < 0.3:
+                        goal.append(("is", "N", gen_expr(rng, gbound, 1)))
+                        gbound = gbound + ["N"]
+                    op = rng.choice(["count", "count", "sum", "max", "min"])
+                    expr = None if op == "count" else gen_expr(rng, gbound, rng.randint(0, 2))
+                    body.append(("agg", op, expr, goal, "R"))
+                    bound = bound + ["R"]
+        # A fresh `is` value may reach the head only when the rule cannot recurse (its positive literals read
+        # strictly lower layers): else each round would mint new constants and the fixpoint would not end. An
+        # aggregate's result is drawn from complete lower strata, so it is always finite.
+        strict = all(layer[l[1]] < layer[h] for l in body if l[0] == "+")
+        head_pool = bound if strict else [v for v in bound if v not in arith_results]
+        hargs = tuple(rng.choice(head_pool) if head_pool and rng.random() < 0.85 else rng.choice(domain)
                       for _ in range(arity[h]))
         rules.append(((h, hargs), body))
     expect_error = False
@@ -510,6 +820,21 @@ def gen_datalog(rng):
         if arity[r]:
             rules.append(((r, ("V",) * arity[r]), [("+", rels[0], ("X",) * arity[rels[0]])]))
             expect_error = True
+    elif roll < 0.125:
+        # A cycle through an aggregate: not stratifiable either.
+        arity.update({"ga": 2, "gb": 2, "gdom": 1})
+        facts["gdom"] = {(x,) for x in domain}
+        rules.append((("ga", ("X", "N")), [("+", "gdom", ("X",)),
+                                          ("agg", "count", None, [("+", "gb", ("X", "Y"))], "N")]))
+        rules.append((("gb", ("X", "Y")), [("+", "gdom", ("X",)), ("+", "gdom", ("Y",)), ("+", "ga", ("X", "N"))]))
+        expect_error = True
+    elif roll < 0.15:
+        # An unsafe `is`: its expression reads a variable nothing binds.
+        r = rng.choice(rels)
+        if arity[r]:
+            rules.append(((r, ("R",) + ("X",) * (arity[r] - 1)),
+                          [("+", rels[0], ("X",) * arity[rels[0]]), ("is", "R", ("+", "U", 1))]))
+            expect_error = True
     q = rng.choice(rels)
     qvars = ["A", "B", "C"]
     query = [("+", q, tuple(rng.choice(qvars) if rng.random() < 0.7 else rng.choice(domain) for _ in range(arity[q])))]
@@ -520,6 +845,21 @@ def gen_datalog(rng):
     if rng.random() < 0.2:
         r = rng.choice(rels)
         query.append(("+", r, tuple(rng.choice(qvars) for _ in range(arity[r]))))
+    qbound = [a for l in query if l[0] == "+" for a in l[2] if dl_var(a)]
+    if rng.random() < 0.25:
+        # An aggregate in the query, over one relation, its result a variable or a guessed constant.
+        r = rng.choice(rels)
+        gargs = tuple(rng.choice(qbound + ["L"]) if rng.random() < 0.7 else rng.choice(domain)
+                      for _ in range(arity[r]))
+        op = rng.choice(["count", "count", "sum", "max", "min"])
+        gbound = [a for a in gargs if dl_var(a)]
+        expr = None if op == "count" else gen_expr(rng, gbound, 1)
+        result = rng.choice(qvars) if rng.random() < 0.8 else rng.randint(-1, 4)
+        query.append(("agg", op, expr, [("+", r, gargs)], result))
+    elif qbound and rng.random() < 0.2:
+        # An `is` in the query, binding a fresh variable or testing a bound one.
+        result = rng.choice(qbound) if rng.random() < 0.4 else rng.choice(["R", "N"])
+        query.append(("is", result, gen_expr(rng, qbound, rng.randint(1, 2))))
     return DatalogCase(arity, facts, rules, query, expect_error)
 
 

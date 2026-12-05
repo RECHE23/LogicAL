@@ -1210,8 +1210,9 @@ namespace logical::logic {
     }
 
     /*!
-     * \brief The value of the compiled arithmetic expression `e`, whose variables `constant_of` maps to constant
-     *        ids (postfix evaluation on a scratch stack; no allocation once it has grown).
+     * \brief The value of the compiled arithmetic expression `e`, whose operands `constant_of` maps to constant
+     *        ids given the pushed argument and its step (postfix evaluation on a scratch stack; no allocation
+     *        once it has grown).
      * \throws std::invalid_argument On an atom operand, an overflow, or a division or modulus by zero.
      */
     template <typename Lookup>
@@ -1219,9 +1220,10 @@ namespace logical::logic {
                                                     Lookup&&                     constant_of)
     {
       arith_values_.clear();
-      for (const arith_step& s : e) {
+      for (std::size_t k {0}; k < e.size(); ++k) {
+        const arith_step& s {e[k]};
         if (s.push) {
-          const constant& c {constants_[constant_of(s.arg)]};
+          const constant& c {constants_[constant_of(s.arg, k)]};
           if (!c.integer) {
             refuse("arithmetic on an atom");
           }
@@ -1309,7 +1311,7 @@ namespace logical::logic {
         }
         return c.value;
       }
-      return eval_arith(e, [&](const argument& a) { return a.variable ? binding[a.id] : a.id; });
+      return eval_arith(e, [&](const argument& a, std::size_t) { return a.variable ? binding[a.id] : a.id; });
     }
 
     //! \brief Whether the test `l` holds under `binding` (binding a variable for `=`).
@@ -1431,17 +1433,19 @@ namespace logical::logic {
       }
       else if (inner.produced != 0 || l.agg == aggregate_op::sum) {
         const std::size_t width {l.expr_vars.size()};
+        // The column of each expression variable in the rows: expr_vars lists them all, in first-use order (an
+        // input variable's column holds its outer value, read from the binding at the goal's completion).
+        agg_cols_.assign(l.expr.size(), 0);
+        for (std::size_t k {0}; k < l.expr.size(); ++k) {
+          const arith_step& s {l.expr[k]};
+          if (s.push && s.arg.variable) {
+            agg_cols_[k] =
+                static_cast<std::uint32_t>(std::ranges::find(l.expr_vars, s.arg.id) - l.expr_vars.begin());
+          }
+        }
         for (std::size_t r {0}; r < inner.produced; ++r) {
-          const std::int64_t x {eval_arith(l.expr, [&](const argument& a) {
-                                                  if (!a.variable) {
-                                                    return a.id;
-                                                  }
-                                                  for (std::size_t k {0}; k < width; ++k) {
-                                                    if (l.expr_vars[k] == a.id) {
-                                                      return agg_rows_[(r * width) + k];
-                                                    }
-                                                  }
-                                                  return binding[a.id]; // an input variable
+          const std::int64_t x {eval_arith(l.expr, [&](const argument& a, std::size_t k) {
+                                                  return a.variable ? agg_rows_[(r * width) + agg_cols_[k]] : a.id;
                                                 })};
           if (l.agg == aggregate_op::sum) {
             const std::optional<std::int64_t> sum {detail::checked(detail::arith::add, value, x)};
@@ -1528,7 +1532,7 @@ namespace logical::logic {
       const literal& l {body[level]};
       if (l.kind == literal_kind::arithmetic) {
         // `X is Expr`: the value of the right side, bound to (or tested against) the left.
-        bind_value(integer_constant(eval_arith(l.expr, [&](const argument& a) {
+        bind_value(integer_constant(eval_arith(l.expr, [&](const argument& a, std::size_t) {
                                                      return a.variable ? binding[a.id] : a.id;
                                                    })),
                    l.args[0], body, level, binding, ranges, out);
@@ -1794,6 +1798,7 @@ namespace logical::logic {
     std::vector<std::uint32_t>                       scratch_; //!< A negated literal's values.
     std::vector<std::int64_t>                        arith_values_; //!< The stack of an arithmetic evaluation.
     std::vector<std::uint32_t>                       agg_rows_;     //!< An aggregate's rows (its expr's variables).
+    std::vector<std::uint32_t>                       agg_cols_;     //!< An aggregate expr's steps: their row column.
     std::vector<range>                               agg_ranges_;   //!< An aggregate goal's ranges (whole relations).
     std::vector<std::uint32_t>                       rank_;    //!< Per constant: its rank in the answers' order.
     std::vector<std::uint32_t>                       by_rank_; //!< Per rank: the constant.

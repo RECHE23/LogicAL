@@ -8,6 +8,18 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 ## Unreleased
 
 ### Added
+- **Arithmetic and aggregates in `logical::logic::datalog`**: `X is Expr` binds the value of an arithmetic
+  expression over integers and already-bound variables (`+`, `-`, `*`, `//` truncating, `mod` floored, `min`,
+  `max`, `abs`, unary minus; 64-bit checked, overflow and division or modulus by zero throw
+  `std::invalid_argument`), and the numeric comparisons (`<`, `=<`, `>`, `>=`, `=:=`, `=\=`) take such expressions
+  on both sides. A variable bound only by `is` counts as bound for the head and later literals.
+  `aggregate_all(count, Goal, N)` and `aggregate_all(sum(E)/max(E)/min(E), Goal, R)` aggregate the goal's distinct
+  solutions (set semantics, as Datalog relations are sets: SWI-Prolog counts duplicate proofs, we do not),
+  stratified like negation; the variables of the goal bound by earlier body literals are the group, the others are
+  existential, and the result variable is bound (or tested when already bound). An empty group counts and sums to
+  0 and has no maximum or minimum; `sum`/`max`/`min` on an atom throw. Recursive rules whose arithmetic creates
+  new constants may not terminate (as in Soufflé): the bounded `evaluate(max_rounds, stop)` path and the stop flag
+  are unchanged. Programs that use neither feature run exactly as before.
 - **`logical::sat` simplification, opt-in**: `solver_options::preprocess` and `inprocess` (both off by default) turn
   on root simplification, bounded failed-literal probing, subsumption and self-subsuming strengthening, bounded
   variable elimination with model reconstruction, and the vivification of learnt and irredundant clauses during

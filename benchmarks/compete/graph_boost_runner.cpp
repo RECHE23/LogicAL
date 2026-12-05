@@ -22,10 +22,12 @@ int main(int    argc,
 #include <boost/graph/breadth_first_search.hpp>
 #include <boost/graph/connected_components.hpp>
 #include <boost/graph/dijkstra_shortest_paths.hpp>
+#include <boost/graph/incremental_components.hpp>
 #include <boost/graph/kruskal_min_spanning_tree.hpp>
 #include <boost/graph/max_cardinality_matching.hpp>
 #include <boost/graph/push_relabel_max_flow.hpp>
 #include <boost/graph/strong_components.hpp>
+#include <boost/pending/disjoint_sets.hpp>
 #include <boost/property_map/property_map.hpp>
 
 #include <algorithm>
@@ -168,25 +170,22 @@ namespace {
       return "count=" + std::to_string(count) + ",max_size=" + std::to_string(max_of(label, count));
     }
     if (algo == "wcc") {
-      // Weak connectivity is connectivity of the underlying undirected graph.
-      ugraph      undirected {n};
-      std::size_t index      {0};
-      using di_edge = boost::graph_traits<digraph>::edge_iterator;
-      di_edge ei             {};
-      di_edge ei_end         {};
-      for (boost::tie(ei, ei_end) = boost::edges(g); ei != ei_end; ++ei) {
-        const auto u = boost::source(*ei, g);
-        const auto v = boost::target(*ei, g);
-        if (u == v) {
-          continue;
-        }
-        const auto added = boost::add_edge(u, v, undirected).first;
-        boost::put(boost::edge_index, undirected, added, index);
-        ++index;
+      // Weak connectivity: BGL's union-find over the arcs of the digraph itself (incremental_components), no copy.
+      std::vector<std::size_t>                           rank(n, 0);
+      std::vector<std::size_t>                           parent(n, 0);
+      boost::disjoint_sets<std::size_t*, std::size_t*> sets {rank.data(), parent.data()};
+      boost::initialize_incremental_components(g, sets);
+      boost::incremental_components(g, sets);
+      std::vector<std::size_t> size(n, 0);
+      std::size_t              count {0};
+      std::size_t              most  {0};
+      for (std::size_t v {0}; v < n; ++v) {
+        const std::size_t root {sets.find_set(v)};
+        count += (size[root] == 0U) ? 1U : 0U;
+        ++size[root];
+        most = std::max(most, size[root]);
       }
-      std::vector<int> label(n, 0);
-      const int        count {static_cast<int>(boost::connected_components(undirected, label.data()))};
-      return "count=" + std::to_string(count) + ",max_size=" + std::to_string(max_of(label, count));
+      return "count=" + std::to_string(count) + ",max_size=" + std::to_string(most);
     }
     if (algo == "dijkstra") {
       std::vector<std::int64_t> dist(n, std::numeric_limits<std::int64_t>::max());

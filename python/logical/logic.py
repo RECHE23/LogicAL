@@ -333,8 +333,13 @@ class Datalog:
     """A stratified Datalog program, evaluated bottom up (semi-naive) when queried.
 
     Facts and rules in Prolog syntax over constants (atoms and integers): no function symbol; rules safe; negation
-    (``\\+ p(X)``) on lower strata; comparisons (``=``, ``\\=``, ``<``, ``=<``…). Answers are sorted tuples of the
-    values of the query's named variables.
+    (``\\+ p(X)``) on lower strata; comparisons (``=``, ``\\=``, ``<``, ``=<``…). Arithmetic: ``X is Expr`` binds
+    the 64-bit-checked value of an expression (``+ - * // mod min max abs``, unary minus) over integers and bound
+    variables, and the numeric comparisons (``<``, ``=<``, ``>``, ``>=``, ``=:=``, ``=\\=``) take such expressions
+    on both sides. Aggregates, stratified like negation: ``aggregate_all(count, Goal, N)`` and
+    ``aggregate_all(sum(E)/max(E)/min(E), Goal, R)`` over the goal's distinct solutions, grouped by the variables
+    bound before it; an empty group counts and sums to 0, and has no maximum or minimum. Answers are sorted tuples
+    of the values of the query's named variables.
     """
 
     __slots__ = ("_native",)

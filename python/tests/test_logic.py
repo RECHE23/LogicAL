@@ -310,6 +310,47 @@ class TestDatalog(unittest.TestCase):
         with self.assertRaises(TypeError):
             d.query(5)
 
+    def test_arithmetic(self):
+        d = Datalog("""
+            n(1). n(2). n(3).
+            sq(X, Y) :- n(X), Y is X * X.
+            even(X) :- n(X), X mod 2 =:= 0.
+            close(X, Y) :- n(X), n(Y), abs(X - Y) =< 1, X < Y.
+            big(X) :- n(X), X + 1 > 3.
+        """)
+        self.assertEqual(d.facts("sq", 2), [(1, 1), (2, 4), (3, 9)])
+        self.assertEqual(d.facts("even", 1), [(2,)])
+        self.assertEqual(d.facts("close", 2), [(1, 2), (2, 3)])
+        self.assertEqual(d.facts("big", 1), [(3,)])
+        self.assertEqual(d.query("n(X), X is min(3, 2)"), [(2,)])
+        self.assertEqual(d.query("2 is 7 // 3"), [()])
+        for source in ("p(X) :- X is 9223372036854775807 + 1.", "p(X) :- X is 1 // 0.", "p(X) :- X is 1 mod 0.",
+                       "p(X) :- q(Y), X is Y + 1. q(a).", "p(X) :- q(Y), X is Z + 1. q(1)."):
+            with self.assertRaises(ValueError, msg=source):
+                Datalog(source).query("p(X)")
+
+    def test_aggregates(self):
+        d = Datalog("""
+            node(a). node(b). node(c).
+            edge(a, 1). edge(a, 2). edge(b, 3).
+            degree(X, N) :- node(X), aggregate_all(count, edge(X, _), N).
+            total(S) :- aggregate_all(sum(Y), edge(_, Y), S).
+            peak(X, M) :- node(X), aggregate_all(max(Y), edge(X, Y), M).
+            low(X, M) :- node(X), aggregate_all(min(Y), edge(X, Y), M).
+        """)
+        self.assertEqual(d.facts("degree", 2), [("a", 2), ("b", 1), ("c", 0)])
+        self.assertEqual(d.facts("total", 1), [(6,)])
+        self.assertEqual(d.facts("peak", 2), [("a", 2), ("b", 3)])  # no row for c: max of an empty group fails
+        self.assertEqual(d.facts("low", 2), [("a", 1), ("b", 3)])
+        self.assertEqual(d.query("aggregate_all(count, edge(a, _), N)"), [(2,)])
+        self.assertEqual(d.query("node(X), aggregate_all(count, edge(X, Y), N)"), [("a", 2), ("b", 1), ("c", 0)])
+        for source in ("p(N) :- aggregate_all(sum(X), q(X), N). q(a).",
+                       "p(X, N) :- q(X), aggregate_all(count, p(X, _), N). q(1).",
+                       "p(N) :- aggregate_all(count, (q(X), \\+ r(X)), N). q(1). r(1).",
+                       "p(N) :- aggregate_all(foo, q(_), N). q(1)."):
+            with self.assertRaises(ValueError, msg=source):
+                Datalog(source).query("p(X)")
+
 
 class TestFormula(unittest.TestCase):
     TEXTS = ["a & b", "a | !b", "(a -> b) & a", "a <-> b", "a ^ b ^ c", "!(a & b) <-> (!a | !b)", "true", "false",

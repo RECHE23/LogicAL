@@ -13,7 +13,8 @@ seams; LogicAL knows nothing of expressions or of any surface language.
 ```
             csp  ──────────┐        finite-domain variables, propagators, search, optimisation
              │             │
-   logic ── sat           graph     terms, unification, propositional → CNF, Datalog, SLD resolution
+   logic ── sat           graph     terms, unification, propositional → CNF, SLD resolution; Datalog with
+                                      stratified negation and aggregates, 64-bit-checked arithmetic
      │       │             │        CDCL satisfiability; graphs: traversal, paths, flows, matching…
      └───────┴──── sets ───┘        finite sets over a universe, binary relations and their closures
                     │
@@ -26,7 +27,7 @@ seams; LogicAL knows nothing of expressions or of any surface language.
 | `sets` | `logical::sets` | set theory, relational algebra | Python `set`/`frozenset`, brute force |
 | `graph` | `logical::graph` | Boost.Graph, networkx | networkx |
 | `sat` | `logical::sat` | MiniSat, CaDiCaL | PySAT (MiniSat, CaDiCaL), brute force for ≤ 20 variables |
-| `logic` | `logical::logic` | Prolog, Datalog | SWI-Prolog, a naive Datalog fixpoint, truth tables |
+| `logic` | `logical::logic` | Prolog, Datalog | SWI-Prolog, a naive Datalog fixpoint (arithmetic, aggregates), truth tables |
 | `csp` | `logical::csp` | MiniZinc, Gecode | OR-Tools CP-SAT, python-constraint, MiniZinc |
 
 A layer includes only layers below it (`csp` may use `graph` for matchings and `sat` for clause learning later; `logic`

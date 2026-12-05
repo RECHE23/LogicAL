@@ -533,11 +533,15 @@ TEST(logic_datalog_aggregates)
     pair(S) :- aggregate_all(sum(X + Y), (e(A, X), e(A, Y)), S).
     base(10).
     input(S) :- base(B), aggregate_all(sum(B + Y), e(_, Y), S).
+    plus1(S) :- aggregate_all(sum(X + 1), e(_, X), S).
+    big1(M) :- aggregate_all(max(min(X, 3)), e(_, X), M).
   )"};
   EXPECT_EQ(flat(goal.facts("big", 1)), std::string {"2"});
   EXPECT_EQ(flat(goal.facts("twice", 1)), std::string {"34"});
   EXPECT_EQ(flat(goal.facts("pair", 1)), std::string {"68"});
   EXPECT_EQ(flat(goal.facts("input", 1)), std::string {"57"});
+  EXPECT_EQ(flat(goal.facts("plus1", 1)), std::string {"21"});
+  EXPECT_EQ(flat(goal.facts("big1", 1)), std::string {"3"});
   // The result tested against an earlier binding, or a constant.
   datalog bound {"e(a, 1). e(a, 2). e(b, 5). p :- N is 3, aggregate_all(count, e(_, _), N). q :- aggregate_all(count, e(_, _), 3). r :- aggregate_all(count, e(_, _), 2)."};
   EXPECT_EQ(bound.query("p").size(), 1U);

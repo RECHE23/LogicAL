@@ -1,0 +1,823 @@
+// Differential, incremental, proof, and edge-case tests for logical::sat::solver's preprocessing and inprocessing
+// (failed-literal probing, subsumption, self-subsuming strengthening, bounded variable elimination with model
+// reconstruction and transitive restoration, freeze/melt, and vivification).
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include <sciforge/test/framework.hpp>
+#include <logical/core/random.hpp>
+#include <logical/sat/sat.hpp>
+
+namespace {
+
+  namespace sat = logical::sat;
+
+  using sat::literal;
+
+  constexpr literal pos(std::uint32_t v)
+  {
+    return literal::positive(v);
+  }
+
+  constexpr literal neg(std::uint32_t v)
+  {
+    return literal::negative(v);
+  }
+
+  //! \brief Options with every preprocessing and inprocessing technique disabled (baseline CDCL).
+  constexpr sat::solver_options plain_options(bool record_proof = false)
+  {
+    sat::solver_options opt;
+    opt.record_proof = record_proof;
+    opt.preprocess   = false;
+    opt.inprocess    = false;
+    return opt;
+  }
+
+  //! \brief Compile-time smoke test exercising freeze/melt, BVE model reconstruction, and incremental restoration.
+  constexpr bool constexpr_inprocessing_roundtrip()
+  {
+    sat::solver s;
+    s.add_clause({pos(0), pos(1)});
+    s.add_clause({neg(0), pos(2)});
+    s.add_clause({neg(1), pos(3)});
+    s.add_clause({pos(2), neg(3)});
+    s.freeze(3);
+    const bool frozen_ok {s.is_frozen(3) && !s.is_frozen(0) && !s.is_frozen(99)};
+    s.melt(3);
+    s.melt(99);
+    const bool solved1 {s.solve() == sat::status::satisfiable};
+    s.add_clause({neg(0)});
+    const bool unsat2  {s.solve({neg(2)}) == sat::status::unsatisfiable && s.core().size() == 1};
+    const bool solved3 {s.solve({pos(2)}) == sat::status::satisfiable};
+    return frozen_ok && solved1 && unsat2 && solved3 && s.model_value(neg(0)) && s.model_value(pos(1))
+           && s.model_value(pos(2)) && s.model_value(pos(3));
+  }
+
+  static_assert(constexpr_inprocessing_roundtrip());
+} // namespace
+
+TEST(differential_random_formulas_match_baseline_and_certify_answers)
+{
+  // Compare full pre/inprocessing and each individual option toggle against plain CDCL on random mixed CNFs,
+  // checking every SAT model against the original formula and every UNSAT RUP proof.
+  int sat_count   {0};
+  int unsat_count {0};
+  for (std::uint64_t seed {0}; seed < 60; ++seed) {
+    logical::splitmix64 rng     {seed + 500};
+    const auto          n       {static_cast<std::uint32_t>(8 + rng.below(18))};
+    const auto          m       {static_cast<std::size_t>(n * (2 + rng.below(4)))};
+    sat::cnf            formula {n};
+    for (std::size_t i {0}; i < m; ++i) {
+      const std::size_t k {rng.below(12) == 0 ? std::size_t {1} : (2 + static_cast<std::size_t>(rng.below(3)))};
+      sat::clause       c;
+      for (std::size_t j {0}; j < k; ++j) {
+        const auto v {static_cast<std::uint32_t>(rng.below(n))};
+        c.push_back(literal::make(v, (rng.next() & 1U) != 0));
+      }
+      formula.add_clause(c);
+    }
+    sat::solver       ref        {formula, plain_options()};
+    const sat::status ref_status {ref.solve()};
+
+    sat::solver_options proof_opt;
+    proof_opt.record_proof = true;
+    sat::solver       full        {formula, proof_opt};
+    const sat::status full_status {full.solve()};
+    EXPECT(full_status == ref_status);
+    if (full_status == sat::status::satisfiable) {
+      ++sat_count;
+      EXPECT(sat::satisfies(formula, full.model()));
+      EXPECT_EQ(full.model().size(), n);
+    }
+    else {
+      ++unsat_count;
+      EXPECT(sat::check_rup_proof(formula, full.proof()));
+    }
+
+    // Also test selective option toggles across seeds.
+    sat::solver_options toggled;
+    toggled.probe     = (seed & 1U) != 0;
+    toggled.subsume   = (seed & 2U) != 0;
+    toggled.eliminate = (seed & 4U) != 0;
+    toggled.vivify    = (seed & 8U) != 0;
+    toggled.inprocess = (seed & 16U) != 0;
+    sat::solver       alt        {formula, toggled};
+    const sat::status alt_status {alt.solve()};
+    EXPECT(alt_status == ref_status);
+    if (alt_status == sat::status::satisfiable) {
+      EXPECT(sat::satisfies(formula, alt.model()));
+    }
+  }
+  EXPECT(sat_count > 10);
+  EXPECT(unsat_count > 10);
+}
+
+TEST(differential_incremental_assumptions_and_clause_additions)
+{
+  // Interleaved solves, assumptions, and post-solve clause additions: full pre/inprocessing must match plain CDCL at
+  // every step, every model must satisfy the cumulative original clauses and assumptions, and every core must be an
+  // unsatisfiable subset of the assumptions.
+  int cores_checked  {0};
+  int models_checked {0};
+  for (std::uint64_t seed {0}; seed < 30; ++seed) {
+    logical::splitmix64 rng     {seed + 9000};
+    const std::uint32_t n       {18};
+    sat::cnf            formula {sat::random_k_cnf(n, 45, 3, seed + 9000)};
+    sat::solver         fast    {formula};
+    sat::solver         ref     {formula, plain_options()};
+    for (int step {0}; step < 12; ++step) {
+      if (step % 3 == 1) {
+        const std::size_t k {1 + static_cast<std::size_t>(rng.below(3))};
+        sat::clause       c;
+        for (std::size_t j {0}; j < k; ++j) {
+          c.push_back(literal::make(static_cast<std::uint32_t>(rng.below(n)), (rng.next() & 1U) != 0));
+        }
+        formula.add_clause(c);
+        fast.add_clause(c);
+        ref.add_clause(c);
+      }
+      std::vector<literal> assumptions;
+      const std::size_t    acount {static_cast<std::size_t>(rng.below(5))};
+      for (std::size_t a {0}; a < acount; ++a) {
+        assumptions.push_back(literal::make(static_cast<std::uint32_t>(rng.below(n)), (rng.next() & 1U) != 0));
+      }
+      const sat::status fast_ans {fast.solve(assumptions)};
+      const sat::status ref_ans  {ref.solve(assumptions)};
+      EXPECT(fast_ans == ref_ans);
+      if (fast_ans == sat::status::satisfiable) {
+        EXPECT(sat::satisfies(formula, fast.model()));
+        for (const literal a : assumptions) {
+          EXPECT(fast.model_value(a));
+        }
+        ++models_checked;
+      }
+      else {
+        for (const literal c : fast.core()) {
+          bool present {false};
+          for (const literal a : assumptions) {
+            present = present || a == c;
+          }
+          EXPECT(present);
+        }
+        sat::solver check {formula, plain_options()};
+        EXPECT(check.solve(fast.core()) == sat::status::unsatisfiable);
+        if (!fast.core().empty()) {
+          ++cores_checked;
+        }
+      }
+    }
+  }
+  EXPECT(models_checked > 50);
+  EXPECT(cores_checked > 20);
+}
+
+TEST(freeze_melt_and_transitive_restoration_keep_models_and_cores_sound)
+{
+  // Chain where variable 0 is eliminated, variable 1 (occurring in 0's clauses) is eliminated after it, and variable 4
+  // is eliminated independently. Restoring 0 must transitively restore 1 while keeping 4 on the reconstruction stack.
+  sat::solver_options opt;
+  opt.probe        = false;
+  opt.subsume      = false;
+  opt.record_proof = true;
+  sat::cnf formula {6};
+  // Variable 0: 1 pos, 1 neg -> score 1 (eliminated early, references var 1).
+  formula.add_clause({pos(0), pos(1)});
+  formula.add_clause({neg(0), pos(2)});
+  // Variable 1: 1 pos (from var 0's clause, then 1 pos in resolvent) and 1 neg -> eliminated after var 0.
+  formula.add_clause({neg(1), pos(3)});
+  // Variable 4: independent pure literal (score 0 -> eliminated before var 0!).
+  formula.add_clause({pos(4), pos(5)});
+  // Variable 5: keep var 5 frozen explicitly so var 4 stays untouched when var 0 is restored.
+  sat::solver s {formula, opt};
+  s.freeze(5);
+  EXPECT(s.is_frozen(5));
+  EXPECT(!s.is_frozen(0));
+  EXPECT(!s.is_frozen(100));
+  EXPECT(s.solve() == sat::status::satisfiable);
+  EXPECT(s.stats().eliminated_vars >= 2U);
+  EXPECT(sat::satisfies(formula, s.model()));
+
+  // Freeze an already-eliminated variable (0): must restore 0 and transitively restore 1 while leaving 4 eliminated.
+  s.freeze(0);
+  EXPECT(s.is_frozen(0));
+  s.melt(0);
+  EXPECT(s.is_frozen(0)); // restored variable is also auto-frozen
+  s.melt(5);
+  EXPECT(!s.is_frozen(5));
+  s.melt(100);            // out-of-range melt is a no-op
+
+  // Add clauses forcing a contradiction on the restored variables and verify the RUP proof still holds.
+  formula.add_clause({neg(0)});
+  formula.add_clause({neg(3)});
+  s.add_clause({neg(0)});
+  s.add_clause({neg(3)});
+  EXPECT(s.solve() == sat::status::unsatisfiable);
+  EXPECT(sat::check_rup_proof(formula, s.proof()));
+
+  // Freezing on an already-unsatisfiable solver does not fail or corrupt state.
+  s.freeze(4);
+  EXPECT(!s.okay());
+
+  // Also test restoring an eliminated variable that was NOT popped from the heap (never reached by pick_branch because
+  // another variable stayed frozen, or restored via assumption immediately after solve).
+  sat::cnf    f2 {4};
+  f2.add_clause({pos(0), pos(1)});
+  f2.add_clause({neg(0), pos(2)});
+  f2.add_clause({pos(2), pos(3)});
+  sat::solver s2 {f2, opt};
+  EXPECT(s2.solve() == sat::status::satisfiable);
+  EXPECT(sat::satisfies(f2, s2.model()));
+  // Now assume neg(0) and neg(1): must restore 0 and refute under assumptions with a valid core.
+  EXPECT(s2.solve({neg(0), neg(1)}) == sat::status::unsatisfiable);
+  sat::solver chk {f2, plain_options()};
+  EXPECT(chk.solve(s2.core()) == sat::status::unsatisfiable);
+}
+
+TEST(failed_literal_probing_derives_units_bridges_conflicts_and_honours_budget)
+{
+  // 1. Positive and negative failed literals + non-1-step-RUP common implications with proof logging.
+  {
+    sat::solver_options opt;
+    opt.subsume      = false;
+    opt.eliminate    = false;
+    opt.record_proof = true;
+    sat::cnf f {8};
+    // Common implication of pos(0) and neg(0) via ternary clauses: q = pos(3) and q2 = pos(4) (q => q2).
+    f.add_clause({neg(0), pos(1)});
+    f.add_clause({neg(0), neg(1), pos(3)});
+    f.add_clause({pos(0), pos(2)});
+    f.add_clause({pos(0), neg(2), pos(3)});
+    f.add_clause({neg(3), pos(4)});
+    // Negative probe failure on var 5: pos(5) implies pos(6), neg(5) implies pos(7) and neg(7) -> unit pos(5).
+    f.add_clause({neg(5), pos(6)});
+    f.add_clause({pos(5), pos(7)});
+    f.add_clause({pos(5), neg(7)});
+    // Force contradiction using the probed units pos(3) and pos(5).
+    f.add_clause({neg(3), neg(4), neg(5)});
+    sat::solver s {f, opt};
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+    EXPECT(s.stats().probed_units >= 2U);
+    EXPECT(sat::check_rup_proof(f, s.proof()));
+  }
+  // 2. Negative probe failure whose unit propagation immediately conflicts at level 0 (both polarities fail).
+  {
+    sat::solver_options opt;
+    opt.subsume      = false;
+    opt.eliminate    = false;
+    opt.record_proof = true;
+    sat::cnf f {3};
+    // pos(0) does not conflict (implies pos(1)), neg(0) conflicts via pos(2) & neg(2) -> unit pos(0),
+    // and pos(0) + (neg(0) v neg(1)) conflicts with pos(1)? Wait: make pos(0) conflict only on neg(0) failing:
+    // Actually: pos(0) => pos(1) (no conflict), neg(0) => pos(2) & neg(2) (conflict -> unit pos(0)).
+    // Add (neg(0) v neg(1)) so wait: if pos(0) => pos(1) and (neg(0) v neg(1)), then pos(0) ALREADY conflicted!
+    // For neg(0) to fail AND assigning its 1-UIP unit `u` to conflict at root:
+    // Let neg(0) => pos(1), pos(1) => pos(2), pos(1) => neg(2) -> 1-UIP is ~pos(1) = neg(1)!
+    // And pos(0) has (neg(0) v pos(1))? No, then pos(0) also fails. Instead: (pos(1) v pos(2)), (pos(1) v neg(2)) ->
+    // wait: neg(1) implies pos(2) AND neg(2)! So when neg(0) derives 1-UIP unit neg(1), propagating neg(1) conflicts!
+    f.add_clause({neg(0), pos(2)});          // pos(0) => pos(2) (no conflict, populates pos_implied!)
+    f.add_clause({pos(0), pos(1)});          // neg(0) => pos(1)
+    f.add_clause({neg(1), pos(2)});          // pos(1) => pos(2)
+    f.add_clause({neg(1), neg(2)});          // pos(1) => neg(2) -> neg(0) fails with 1-UIP neg(1)!
+    f.add_clause({pos(1), pos(2)});          // neg(1) => pos(2)
+    f.add_clause({pos(1), neg(2)});          // neg(1) => neg(2) -> assigning unit neg(1) conflicts at root!
+    sat::solver s {f, opt};
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+    EXPECT(sat::check_rup_proof(f, s.proof()));
+  }
+  // 3. Positive probe failure whose 1-UIP unit propagation conflicts at level 0.
+  {
+    sat::solver_options opt;
+    opt.subsume      = false;
+    opt.eliminate    = false;
+    opt.record_proof = true;
+    sat::cnf f {3};
+    f.add_clause({neg(0), pos(1)});
+    f.add_clause({neg(1), pos(2)});
+    f.add_clause({neg(1), neg(2)});
+    f.add_clause({pos(1), pos(2)});
+    f.add_clause({pos(1), neg(2)});
+    sat::solver s {f, opt};
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+    EXPECT(sat::check_rup_proof(f, s.proof()));
+  }
+  // 4. Probing budget exhaustion: a long binary chain exceeds `clauses * 8` propagations before scanning every var.
+  {
+    sat::solver_options opt;
+    opt.subsume   = false;
+    opt.eliminate = false;
+    constexpr std::uint32_t n {400};
+    sat::cnf                f {n};
+    for (std::uint32_t i {0}; i + 1 < n; ++i) {
+      f.add_clause({neg(i), pos(i + 1)});
+    }
+    sat::solver s {f, opt};
+    EXPECT(s.solve() == sat::status::satisfiable);
+    EXPECT(sat::satisfies(f, s.model()));
+  }
+}
+
+TEST(subsumption_strengthening_and_bve_edge_cases)
+{
+  // 1. Long clauses (> 16 literals for std::ranges::sort in add_clause_raw, and > 64 literals skipped in subsumption).
+  {
+    sat::cnf    f {70};
+    sat::clause c20;
+    sat::clause c66;
+    for (std::uint32_t v {0}; v < 20; ++v) {
+      c20.push_back(pos(19U - v));
+    }
+    for (std::uint32_t v {0}; v < 66; ++v) {
+      c66.push_back(pos(65U - v));
+    }
+    f.add_clause(c20);
+    f.add_clause(c66);
+    sat::solver s {f};
+    EXPECT(s.solve() == sat::status::satisfiable);
+    EXPECT(sat::satisfies(f, s.model()));
+  }
+  // 2. Subsumption + SSR producing a unit that cascades into a root conflict inside propagate_occ_units, with proof.
+  {
+    sat::solver_options opt;
+    opt.probe        = false;
+    opt.eliminate    = false;
+    opt.record_proof = true;
+    sat::cnf f {5};
+    f.add_clause({pos(0), pos(1)});
+    f.add_clause({pos(0), neg(1)});          // SSR -> unit pos(0)
+    f.add_clause({pos(0), pos(1), pos(2)});  // subsumed by {pos(0), pos(1)}
+    f.add_clause({neg(0), pos(2), pos(3)});  // shortened by unit pos(0) to {pos(2), pos(3)}
+    f.add_clause({neg(0), neg(2)});          // unit neg(2)
+    f.add_clause({neg(0), pos(2)});          // empty -> root conflict in propagate_occ_units!
+    sat::solver s {f, opt};
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+    EXPECT(s.stats().subsumed_clauses >= 1U);
+    EXPECT(s.stats().strengthened_clauses >= 1U);
+    EXPECT(sat::check_rup_proof(f, s.proof()));
+  }
+  // 3. BVE edge cases: contradictory resolvents + satisfied resolvent in one elimination, and root conflict via
+  //    propagate_occ_units after BVE.
+  {
+    sat::solver_options opt;
+    opt.probe        = false;
+    opt.subsume      = false;
+    opt.record_proof = true;
+    sat::cnf f {4};
+    // Eliminating var 0 produces: {pos(1)}, {pos(1), pos(2)} (satisfied by pos(1)!), {neg(1)} (empty -> UNSAT!).
+    f.add_clause({pos(0), pos(1)});
+    f.add_clause({neg(0), pos(1)});
+    f.add_clause({pos(0), pos(1), pos(2)});
+    f.add_clause({pos(0), neg(1)});
+    f.add_clause({neg(0), neg(1)});
+    sat::solver s {f, opt};
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+    EXPECT(sat::check_rup_proof(f, s.proof()));
+  }
+  // 4. BVE deriving a unit whose propagate_occ_units hits a conflict on other clauses.
+  {
+    sat::solver_options opt;
+    opt.probe        = false;
+    opt.subsume      = false;
+    opt.record_proof = true;
+    sat::cnf f {4};
+    f.add_clause({pos(0), pos(1)});
+    f.add_clause({neg(0), pos(1)}); // resolving var 0 -> unit pos(1)
+    f.add_clause({neg(1), pos(2)});
+    f.add_clause({neg(1), neg(2)}); // propagate_occ_units(pos(1)) -> pos(2) then empty!
+    f.add_clause({pos(1), pos(3)}); // satisfied by pos(1) in propagate_occ_units!
+    sat::solver s {f, opt};
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+    EXPECT(sat::check_rup_proof(f, s.proof()));
+  }
+  // 5. BVE max_resolvent_len (> 16) and dynamic > max_occ_per_side (10) on both polarities + work budget.
+  {
+    sat::solver_options opt;
+    opt.probe   = false;
+    opt.subsume = false;
+    sat::cnf f {40};
+    // Var 0: 1 pos clause of len 10, 1 neg clause of len 10 -> resolvent len 18 > 16 -> skipped!
+    // Freeze vars 1..18 so pure-literal BVE does not delete cp/cn before var 0 is tried.
+    sat::clause cp {pos(0)};
+    sat::clause cn {neg(0)};
+    for (std::uint32_t k {1}; k <= 9; ++k) {
+      cp.push_back(pos(k));
+      cn.push_back(pos(k + 9U));
+    }
+    f.add_clause(cp);
+    f.add_clause(cn);
+    // Var 20 starts with 9 pos and 9 neg clauses, and eliminating var 21 adds 3 more clauses containing pos(20) and
+    // neg(20) so var 20 dynamically exceeds max_occ_per_side (10) in both positive and negative scans.
+    for (std::uint32_t k {0}; k < 9; ++k) {
+      f.add_clause({pos(20), pos(22U + k)});
+      f.add_clause({neg(20), neg(22U + k)});
+    }
+    f.add_clause({pos(21), pos(20), pos(31)});
+    f.add_clause({pos(21), neg(20), pos(32)});
+    f.add_clause({neg(21), pos(33)});
+    f.add_clause({neg(21), pos(34)});
+    // Another variable (35) becomes assigned by an earlier elimination of 36 before its turn in `candidates`.
+    f.add_clause({pos(36), pos(35)});
+    f.add_clause({neg(36), pos(35)});
+    f.add_clause({pos(35), pos(37)});
+    f.add_clause({neg(35), pos(38)});
+    f.add_clause({pos(35), pos(38)});
+    f.add_clause({neg(35), pos(37)});
+    sat::solver s {f, opt};
+    for (std::uint32_t k {1}; k <= 18; ++k) {
+      s.freeze(k);
+    }
+    EXPECT(s.solve() == sat::status::satisfiable);
+    EXPECT(sat::satisfies(f, s.model()));
+  }
+  // 6. Subsumption check_budget exhaustion (also skipping BVE when work == budget) & BVE work_budget exhaustion.
+  {
+    sat::solver_options opt;
+    opt.probe = false;
+    // Dense 3-clauses over 12 vars (all clauses have small occ lists with full signature overlap):
+    // 360 clauses -> occ_budget = 23040; ~40000 checks exhausts budget inside run_subsumption (skipping run_bve).
+    sat::cnf            f1  {12};
+    logical::splitmix64 rng {42};
+    for (int i {0}; i < 360; ++i) {
+      const auto a {static_cast<std::uint32_t>(rng.below(12))};
+      const auto b {static_cast<std::uint32_t>((a + 1U + rng.below(5)) % 12U)};
+      const auto c {static_cast<std::uint32_t>((b + 1U + rng.below(5)) % 12U)};
+      f1.add_clause({pos(a), pos(b), pos(c)});
+    }
+    sat::solver s1 {f1, opt};
+    EXPECT(s1.solve() == sat::status::satisfiable);
+    EXPECT(sat::satisfies(f1, s1.model()));
+
+    // Now craft a formula where subsumption consumes ~19500 of the 20000 budget, leaving ~500 work so run_bve starts
+    // and hits `work >= work_budget` mid-loop (and also exits round loop via `work < budget` false).
+    sat::cnf f2 {120};
+    for (std::uint32_t i {0}; i < 10; ++i) {
+      for (std::uint32_t j {i + 1}; j < 10; ++j) {
+        for (std::uint32_t k {j + 1}; k < 10; ++k) {
+          f2.add_clause({pos(i), pos(j), pos(k)});
+        }
+      }
+    }
+    // Add 30 independent variables with 5 pos + 5 neg clauses each (25 work each -> 750 work total) plus 1 pure var.
+    f2.add_clause({pos(119), pos(118)});
+    for (std::uint32_t g {0}; g < 25; ++g) {
+      const std::uint32_t v {20U + (g * 3U)};
+      for (std::uint32_t m {0}; m < 5; ++m) {
+        f2.add_clause({pos(v), pos(v + 1U), pos(10U + m)});
+        f2.add_clause({neg(v), pos(v + 2U), neg(10U + m)});
+      }
+    }
+    sat::solver s2 {f2, opt};
+    EXPECT(s2.solve() == sat::status::satisfiable);
+    EXPECT(sat::satisfies(f2, s2.model()));
+  }
+  // 7. Subsumption encounters an already-deleted entry in `occ` (`is_deleted(e.ref)` true after sig/size match).
+  {
+    sat::solver_options opt;
+    opt.probe     = false;
+    opt.eliminate = false;
+    sat::cnf f {4};
+    f.add_clause({pos(0), pos(1)});
+    f.add_clause({pos(0), pos(2)});
+    f.add_clause({pos(0), pos(1), pos(2)}); // subsumed by {0,1}; still in occ[0] when {0,2} scans occ[0]
+    sat::solver s {f, opt};
+    EXPECT(s.solve() == sat::status::satisfiable);
+    EXPECT(s.stats().subsumed_clauses >= 1U);
+    EXPECT(sat::satisfies(f, s.model()));
+  }
+}
+
+TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
+{
+  // 1. Hard UNSAT instance (> 5000 conflicts) with proof recording: exercises vivification, learnt subsumption,
+  //    irredundant-clause vivification, and RUP proof verification over inprocessing.
+  {
+    sat::solver_options opt;
+    opt.record_proof     = true;
+    opt.restarts         = sat::restart_policy::luby;
+    opt.luby_unit        = 4;
+    opt.first_reduce     = 200;
+    opt.reduce_increment = 50;
+    const sat::cnf f {sat::pigeonhole(8, 7)};
+    sat::solver    s {f, opt};
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+    EXPECT(s.stats().vivified_clauses > 0U);
+    EXPECT(s.stats().subsumed_clauses + s.stats().strengthened_clauses > 0U);
+    EXPECT(!s.proof().empty());
+    EXPECT(s.proof().back().literals.empty());
+  }
+  // 2. Smaller formula with tight reduction cap + proof verification via check_rup_proof: build a formula that forces
+  //    > 2000 conflicts on ~35 vars AND verify the full DRAT proof with check_rup_proof!
+  {
+    sat::solver_options opt;
+    opt.record_proof     = true;
+    opt.first_reduce     = 100;
+    opt.reduce_increment = 25;
+    // PHP(7, 6) has 42 vars and ~850 conflicts; couple it with a second independent copy or use Luby=1 to push past
+    // 2000 conflicts so inprocess() runs and check_rup_proof verifies every single vivified/subsumed/BVE step!
+    opt.restarts         = sat::restart_policy::luby;
+    opt.luby_unit        = 1;
+    const sat::cnf f {sat::pigeonhole(7, 6)};
+    sat::solver    s {f, opt};
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+    EXPECT(sat::check_rup_proof(f, s.proof()));
+  }
+  // 3. Inprocessing with root units appearing mid-search, triggering vivified_flag reset, inprocessing BVE with
+  //    existing learnt clauses (including learnt clauses touching eliminated vars and learnt clauses subsuming
+  //    irredundant clauses!), and vivification deriving root units + root conflicts.
+  {
+    sat::solver_options opt;
+    opt.preprocess       = false; // leave eliminable variables and redundant clauses for inprocessing!
+    opt.record_proof     = true;
+    opt.restarts         = sat::restart_policy::luby;
+    opt.luby_unit        = 4;
+    opt.first_reduce     = 150;
+    opt.reduce_increment = 25;
+    // Start from PHP(8, 7) (56 vars, ~5000+ conflicts under Luby=4 -> triggers inprocess() multiple times) and append
+    // a decoupled subformula on vars 56..70 that has eliminable gates, subsumable irredundant clauses, and vivifiable
+    // units!
+    sat::cnf            f {sat::pigeonhole(8, 7)};
+    const std::uint32_t b {f.num_vars()};
+    // Subformula on b..b+10:
+    // - (b v b+1 v b+9), (b v b+1 v ~b+9), (b v ~b+1) -> vivification derives root unit b!
+    f.add_clause({pos(b), pos(b + 1), pos(b + 9)});
+    f.add_clause({pos(b), pos(b + 1), neg(b + 9)});
+    f.add_clause({pos(b), neg(b + 1)});
+    // - (~b v b+2) -> root propagation implies b+2 (exercises propagate_vivified_unit proof logging of implied units!)
+    f.add_clause({neg(b), pos(b + 2)});
+    // - (b+2 v b+3 v b+4) -> root-satisfied in vivify_batch after unit b+2 is derived!
+    f.add_clause({pos(b + 2), pos(b + 3), pos(b + 4)});
+    // - Eliminable gate var b+5 (will be eliminated during inprocessing BVE once root unit b appears!)
+    f.add_clause({pos(b + 5), pos(b + 6)});
+    f.add_clause({neg(b + 5), pos(b + 7)});
+    // - Redundant long irredundant clause subsumable by shorter clauses
+    f.add_clause({pos(b + 6), pos(b + 7), pos(b + 8)});
+    sat::solver s {f, opt};
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+    EXPECT(s.stats().vivified_clauses > 0U);
+    EXPECT(s.stats().eliminated_vars > 0U);
+    EXPECT(s.proof().back().literals.empty());
+  }
+  // 4. Inprocessing with only vivify disabled, only subsume disabled, only eliminate disabled, and all disabled,
+  //    plus a long (> 100 literals) irredundant clause skipped by vivification, and tight `first_reduce` so
+  //    `inprocess()` hits `reduce_learnts()` directly.
+  {
+    sat::cnf    f {sat::pigeonhole(8, 7)};
+    sat::clause huge;
+    for (std::uint32_t v {0}; v < 102; ++v) {
+      huge.push_back(pos(60U + v));
+    }
+    f.add_clause(huge);
+    for (int mode {0}; mode < 5; ++mode) {
+      sat::solver_options opt;
+      opt.preprocess       = false;
+      opt.restarts         = sat::restart_policy::luby;
+      opt.luby_unit        = 4;
+      opt.first_reduce     = mode == 4 ? 10U : 200U;
+      opt.reduce_increment = mode == 4 ? 0U : 50U;
+      opt.vivify           = (mode != 0);
+      opt.subsume          = (mode != 1);
+      opt.eliminate        = (mode != 2);
+      opt.inprocess        = (mode != 3);
+      sat::solver s {f, opt};
+      EXPECT(s.solve() == sat::status::unsatisfiable);
+    }
+  }
+  // 5. Inprocessing where vivification itself finishes the UNSAT proof, AND where run_occ_simplification finishes the
+  //    UNSAT proof, AND where vivification derives units without proof recording, AND where a learnt clause is
+  //    shortened by propagate_occ_units, promotes to irredundant by subsuming an irredundant clause, and gets dropped
+  //    when BVE eliminates a variable it mentions (and BVE triggered by irred_changes_ >= 8!).
+  {
+    const sat::cnf      php          {sat::pigeonhole(8, 7)};
+    const std::uint32_t g            {php.num_vars()};
+    auto                make_guarded {[&]() {
+                                        sat::cnf guarded {g + 25};
+                                        for (const sat::clause & c : php.clauses()) {
+                                          sat::clause gc {c};
+                                          gc.push_back(neg(g));
+                                          guarded.add_clause(gc);
+                                        }
+                                        return guarded;
+                                      }};
+    // 5a: Vivification derives a non-conflicting root unit and then refutes the added gadget directly
+    //     (`record_proof = false` exercises the non-proof branch in `propagate_vivified_unit`).
+    {
+      sat::solver_options opt;
+      opt.preprocess = false;
+      opt.subsume    = false;
+      opt.eliminate  = false;
+      sat::solver s {make_guarded(), opt};
+      EXPECT(s.solve({pos(g)}, 1950) == sat::status::unknown);
+      // Non-conflicting vivifiable unit `pos(g + 10)` implying `pos(g + 13)`.
+      s.add_clause({pos(g + 10), pos(g + 11), pos(g + 12)});
+      s.add_clause({pos(g + 10), neg(g + 11)});
+      s.add_clause({pos(g + 10), pos(g + 11), neg(g + 12)});
+      s.add_clause({neg(g + 10), pos(g + 13)});
+      // Conflicting vivifiable gadget.
+      s.add_clause({pos(g + 1), pos(g + 2), pos(g + 4)});
+      s.add_clause({pos(g + 1), neg(g + 2)});
+      s.add_clause({pos(g + 1), pos(g + 2), neg(g + 4)});
+      s.add_clause({neg(g + 1), pos(g + 3)});
+      s.add_clause({neg(g + 1), neg(g + 3)});
+      EXPECT(s.solve({pos(g)}) == sat::status::unsatisfiable);
+      EXPECT(!s.okay());
+      EXPECT(s.core().empty());
+    }
+    // 5b: run_occ_simplification inside inprocess() refutes the added gadget directly (`vivify = false`).
+    {
+      sat::solver_options opt;
+      opt.preprocess = false;
+      opt.vivify     = false;
+      sat::solver s {make_guarded(), opt};
+      EXPECT(s.solve({pos(g)}, 1950) == sat::status::unknown);
+      s.add_clause({pos(g + 10)});
+      s.add_clause({pos(g + 1), pos(g + 2)});
+      s.add_clause({pos(g + 1), neg(g + 2)});
+      s.add_clause({neg(g + 1), pos(g + 3)});
+      s.add_clause({neg(g + 1), neg(g + 3)});
+      EXPECT(s.solve({pos(g)}) == sat::status::unsatisfiable);
+      EXPECT(!s.okay());
+    }
+    // 5c: Inprocessing BVE triggered purely by `irred_changes_ >= 8` (no root units), eliminating an unfrozen
+    //     variable `e2` that appears in a learnt clause so the learnt clause is dropped during compaction.
+    {
+      sat::solver_options opt;
+      opt.preprocess = false;
+      opt.restarts   = sat::restart_policy::luby;
+      opt.luby_unit  = 4;
+      const std::uint32_t g2 {g + 1};
+      const std::uint32_t d  {g + 2};
+      sat::cnf            f  {d + 35U};
+      // 9 vivifiable size-3 clauses; double-guard PHP clauses so every PHP clause has size >= 4 and these 9 are
+      // strictly first in `irred_candidates`.
+      for (std::uint32_t k {0}; k < 9; ++k) {
+        const std::uint32_t u {d + (k * 2U)};
+        f.add_clause({pos(u), pos(u + 1U)});
+        f.add_clause({pos(u), neg(u + 1U), pos(d + 20U)});
+      }
+      const std::uint32_t a  {d + 22U};
+      const std::uint32_t x  {d + 23U};
+      const std::uint32_t z1 {d + 24U};
+      const std::uint32_t z2 {d + 25U};
+      const std::uint32_t e2 {d + 31U};
+      // Two chains `a -> z1`, `a -> z2` and `(z1 & z2 & ~e2) -> (x & ~x)` so solving `{neg(g), neg(d+30), pos(a)}`
+      // learns binary `{neg(a), pos(e2)}` which does not subsume any irredundant clause, stays learnt, and is dropped
+      // during learnt compaction when BVE eliminates `e2`.
+      f.add_clause({neg(a), pos(z1)});
+      f.add_clause({neg(a), pos(z2)});
+      f.add_clause({neg(z1), pos(e2), pos(x)});
+      f.add_clause({neg(z2), pos(e2), neg(x)});
+      f.add_clause({neg(e2), pos(d + 30U)});
+      for (const sat::clause& c : php.clauses()) {
+        sat::clause gc {c};
+        gc.push_back(neg(g));
+        gc.push_back(neg(g2));
+        f.add_clause(gc);
+      }
+      sat::solver s {f, opt};
+      s.freeze(z1);
+      s.freeze(z2);
+      EXPECT(s.solve({pos(g), pos(g2)}, 1950) == sat::status::unknown);
+      // Assume `neg(g)` so PHP is immediately satisfied and the gadget learns `{neg(a), pos(e2)}` in 1 conflict.
+      EXPECT(s.solve({neg(g), neg(d + 30U), pos(a)}) == sat::status::unsatisfiable);
+      EXPECT(s.solve({pos(g), pos(g2)}) == sat::status::unsatisfiable);
+      EXPECT(s.stats().eliminated_vars > 0U);
+    }
+    // 5d: Learnt clause promotes to irredundant by subsuming an irredundant superset, and a 3-literal learnt clause
+    //     is shortened to size 2 by a unit derived in `run_subsumption` (`propagate_occ_units`).
+    {
+      sat::solver_options opt;
+      opt.preprocess = false;
+      opt.vivify     = false;
+      opt.restarts   = sat::restart_policy::luby;
+      opt.luby_unit  = 4;
+      const std::uint32_t d {g + 1};
+      sat::cnf            f {d + 20U};
+      const std::uint32_t a {d};
+      const std::uint32_t e {d + 1U};
+      const std::uint32_t x {d + 2U};
+      const std::uint32_t y {d + 3U};
+      f.add_clause({neg(a), pos(e), pos(x), pos(y)});
+      f.add_clause({neg(a), pos(e), neg(x), pos(y)});
+      f.add_clause({neg(a), pos(e), pos(x), neg(y)});
+      f.add_clause({neg(a), pos(e), neg(x), neg(y)});
+      f.add_clause({neg(e), pos(d + 4U)});
+      // Irredundant superset subsumed by learnt `(neg(a) v pos(e))`.
+      f.add_clause({neg(a), pos(e), pos(d + 5U)});
+      // Learnt `(neg(a) v pos(d+6) v pos(d+7))` shortened by SSR-derived unit `neg(d+7)` in `propagate_occ_units`.
+      f.add_clause({neg(a), pos(d + 6U), pos(d + 7U), pos(x)});
+      f.add_clause({neg(a), pos(d + 6U), pos(d + 7U), neg(x)});
+      for (const sat::clause& c : php.clauses()) {
+        sat::clause gc {c};
+        gc.push_back(neg(g));
+        f.add_clause(gc);
+      }
+      sat::solver s {f, opt};
+      // Freeze `e` so BVE doesn't eliminate it before checking learnt compaction / promotion.
+      s.freeze(e);
+      // Learn binary `{neg(a), pos(e)}` first (never dropped by `reduce_learnts`).
+      EXPECT(s.solve({neg(g), pos(a), neg(d + 4U)}) == sat::status::unsatisfiable);
+      EXPECT(s.solve({pos(g)}, 1975) == sat::status::unknown);
+      // Add a dummy root unit (also clears `continued_`) then run 1 conflict so `reduce_learnts()` shrinks `learnts_`
+      // well below `max_learnts_` before learning the 3-literal clause.
+      s.add_clause({pos(d + 12U)});
+      EXPECT(s.solve({pos(g)}, 1) == sat::status::unknown);
+      EXPECT(s.solve({neg(g), pos(a), neg(d + 6U), neg(d + 7U)}) == sat::status::unsatisfiable);
+      s.add_clause({neg(d + 7U), pos(d + 8U)});
+      s.add_clause({neg(d + 7U), neg(d + 8U)});
+      EXPECT(s.solve({pos(g)}) == sat::status::unsatisfiable);
+      EXPECT(s.stats().subsumed_clauses > 0U);
+      EXPECT(s.stats().strengthened_clauses > 0U);
+    }
+    // 5e: Inprocessing with `subsume = false` and `eliminate = true` triggered by a new root unit (`do_sub == false`,
+    //     `do_elim == true`).
+    {
+      sat::solver_options opt;
+      opt.preprocess = false;
+      opt.vivify     = false;
+      opt.subsume    = false;
+      sat::solver s {make_guarded(), opt};
+      EXPECT(s.solve({pos(g)}, 1950) == sat::status::unknown);
+      s.add_clause({pos(g + 10)});
+      EXPECT(s.solve({pos(g)}) == sat::status::unsatisfiable);
+    }
+    // 5f: BVE budget exhaustion inside `run_bve` after at least one elimination (`work >= work_budget` break and
+    //     outer `round < 2 && work < budget` exit).
+    {
+      // 324 all-positive 5-clauses over 5 mod-64 signature slots (3x3x3x3x4): identical signature, 0 subsumptions,
+      // `l_min = 81`, burning exactly 324 * 80 = 25,920 checks out of `406 * 64 = 25,984`, leaving 64 work for BVE.
+      sat::cnf f;
+      for (std::uint32_t a {0}; a < 3; ++a) {
+        for (std::uint32_t b {0}; b < 3; ++b) {
+          for (std::uint32_t c {0}; c < 3; ++c) {
+            for (std::uint32_t d {0}; d < 3; ++d) {
+              for (std::uint32_t e {0}; e < 4; ++e) {
+                f.add_clause({pos(a * 64U), pos((b * 64U) + 1U), pos((c * 64U) + 2U), pos((d * 64U) + 3U),
+                              pos((e * 64U) + 4U)});
+              }
+            }
+          }
+        }
+      }
+      // 82 extra clauses with unique leaf vars (`l_min = 1` -> 0 subsumption checks): 1 pure eliminable var `e0`,
+      // 8 independent 5x5 BVE vars (each burns 11 work before hitting `res_count >= orig_clauses`), plus 1 padding clause.
+      std::uint32_t              next_v {300};
+      std::vector<std::uint32_t> to_freeze;
+      const std::uint32_t        e0     {next_v++};
+      const std::uint32_t        x0     {next_v++};
+      to_freeze.push_back(x0);
+      f.add_clause({pos(e0), pos(x0)});
+      for (int k {0}; k < 8; ++k) {
+        const std::uint32_t bk {next_v++};
+        const std::uint32_t zk {next_v++};
+        to_freeze.push_back(zk);
+        for (int i {0}; i < 5; ++i) {
+          const std::uint32_t u {next_v++};
+          to_freeze.push_back(u);
+          f.add_clause({pos(bk), pos(u), pos(zk)});
+        }
+        for (int i {0}; i < 5; ++i) {
+          const std::uint32_t w {next_v++};
+          to_freeze.push_back(w);
+          f.add_clause({neg(bk), pos(w), pos(zk)});
+        }
+      }
+      const std::uint32_t p0 {next_v++};
+      const std::uint32_t p1 {next_v++};
+      to_freeze.push_back(p0);
+      to_freeze.push_back(p1);
+      f.add_clause({pos(p0), pos(p1)});
+      sat::solver_options opt;
+      opt.probe = false;
+      sat::solver s {f, opt};
+      for (const std::uint32_t fv : to_freeze) {
+        s.freeze(fv);
+      }
+      EXPECT(s.solve() == sat::status::satisfiable);
+      EXPECT(s.stats().eliminated_vars == 1U);
+      EXPECT(sat::satisfies(f, s.model()));
+    }
+    // 5g: `run_subsumption` itself exhausts `occ_budget` so `run_bve` is skipped (`do_elim && work < budget` false).
+    {
+      sat::cnf f;
+      for (std::uint32_t a {0}; a < 3; ++a) {
+        for (std::uint32_t b {0}; b < 3; ++b) {
+          for (std::uint32_t c {0}; c < 3; ++c) {
+            for (std::uint32_t d {0}; d < 3; ++d) {
+              for (std::uint32_t e {0}; e < 4; ++e) {
+                f.add_clause({pos(a * 64U), pos((b * 64U) + 1U), pos((c * 64U) + 2U), pos((d * 64U) + 3U),
+                              pos((e * 64U) + 4U)});
+              }
+            }
+          }
+        }
+      }
+      sat::solver_options opt;
+      opt.probe = false;
+      sat::solver s {f, opt};
+      EXPECT(s.solve() == sat::status::satisfiable);
+      EXPECT(s.stats().eliminated_vars == 0U);
+      EXPECT(sat::satisfies(f, s.model()));
+    }
+  }
+}

@@ -8,6 +8,7 @@ import os
 import random
 import shutil
 import subprocess
+import tempfile
 import threading
 import unittest
 
@@ -440,8 +441,13 @@ class TestAgainstSWIProlog(unittest.TestCase):
         program = FAMILY + LISTS
         goals = ["ancestor(tom, Y)", "app(X, Y, [1, 2, 3, 4])", "nrev([1, 2, 3], R)", "grandparent(X, Y)"]
         for goal in goals:
-            script = program + f"\n:- initialization((findall(x, ({goal}), L), length(L, N), write(N), halt)).\n"
-            done = subprocess.run(["swipl", "-q", "-"], input=script, capture_output=True, text=True, check=False)
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "program.pl")
+                with open(path, "w", encoding="utf-8") as file:
+                    file.write(program)
+                count = f"findall(x, ({goal}), L), length(L, N), write(N)"
+                done = subprocess.run(["swipl", "-q", "-g", count, "-t", "halt", path],
+                                      capture_output=True, text=True, check=False)
             self.assertEqual(int(done.stdout.strip()), len(list(Program(program).query(goal))), goal)
 
 

@@ -3,6 +3,9 @@
 These tests measure how quickly interrupt() stops a search, ensuring that the
 resumable search with stop predicates provides responsive interrupts.
 """
+import platform
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -16,6 +19,16 @@ from logical import sat, csp, logic
 LATENCY_LIMIT_MS = 250
 
 
+def _translated() -> bool:
+    """Whether this process runs under binary translation (an x86_64 wheel tested under Rosetta on Apple silicon),
+    where wall-clock latencies swing by tens of times from one run to the next and say nothing about the code."""
+    if sys.platform != "darwin" or platform.machine() != "x86_64":
+        return False
+    done = subprocess.run(["sysctl", "-n", "sysctl.proc_translated"], capture_output=True, text=True, check=False)
+    return done.stdout.strip() == "1"
+
+
+@unittest.skipIf(_translated(), "latency is not measurable under Rosetta translation")
 class TestInterruptLatency(unittest.TestCase):
     """Test that interrupt() returns within a bounded latency for hard instances."""
 

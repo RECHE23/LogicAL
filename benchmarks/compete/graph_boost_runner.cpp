@@ -173,7 +173,7 @@ namespace {
       // Weak connectivity: BGL's union-find over the arcs of the digraph itself (incremental_components), no copy.
       std::vector<std::size_t>                           rank(n, 0);
       std::vector<std::size_t>                           parent(n, 0);
-      boost::disjoint_sets<std::size_t*, std::size_t*> sets {rank.data(), parent.data()};
+      boost::disjoint_sets<std::size_t*, std::size_t*>   sets {rank.data(), parent.data()};
       boost::initialize_incremental_components(g, sets);
       boost::incremental_components(g, sets);
       std::vector<std::size_t> size(n, 0);

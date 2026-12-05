@@ -116,6 +116,59 @@ fetch_pinned "parity.tar.gz" \
   "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/DIMACS/PARITY/parity.tar.gz" \
   "d18ef13699ec3aafe0e70861fc1b9316205a6264c818cf2f69ebf3478534ba4f"
 
+# SAT held-out archives (used only by sat holdout manifests unless explicitly requested).
+fetch_pinned "uf200-860.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/RND3SAT/uf200-860.tar.gz" \
+  "e9555c366352154b892db52bc40a78b0f9d9cafba014375e77a7f3e7768ed72f"
+
+fetch_pinned "uuf200-860.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/RND3SAT/uuf200-860.tar.gz" \
+  "c0cee6ad2a35bc24d9ff02e87fbb6008919a7e4fe6bc98dad12e9379edae03fd"
+
+fetch_pinned "flat150-360.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/GCP/flat150-360.tar.gz" \
+  "c97a2fac40bfd9a6e379397acb46eb3d74fddc791fafb48b0bd49af5278a9891"
+
+fetch_pinned "ais.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/AIS/ais.tar.gz" \
+  "b0b13d9ffd5c645ade40c9e5293ab5522ca57a09f198f0700acec9b71b4b4659"
+
+fetch_pinned "QG.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/QG/QG.tar.gz" \
+  "6b8153ace76d0c0f042ce061360ebd40cdf67429b1477ffbdac631c2e9cc4207"
+
+fetch_pinned "blocksworld.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/PLANNING/BlocksWorld/blocksworld.tar.gz" \
+  "f1f2e630f84975857bec6661a459e3bf1220de857fe3b487bcfe1ef8a93ac3a2"
+
+fetch_pinned "hanoi.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/DIMACS/HANOI/hanoi.tar.gz" \
+  "bc025d53024d946c0265afa6906d6b4b30145f1f449ea1d0b12597c0e8d75ac9"
+
+fetch_pinned "inductive-inference.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/DIMACS/II/inductive-inference.tar.gz" \
+  "862f8d1b23e062161f7cc630b4c835f0c851c19b97ef6563674c0cae2bb32f52"
+
+fetch_pinned "jnh.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/DIMACS/JNH/jnh.tar.gz" \
+  "f2c41a8f11b017649de32ac7ffa377be8e5cc18d1c8601147ece713a9446d3cc"
+
+fetch_pinned "ssa.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/DIMACS/SSA/ssa.tar.gz" \
+  "cea3458ff3dcdd757a7997c72da0ab97852cd94aa9fd2ca133262932a68b9b5f"
+
+fetch_pinned "bf.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/DIMACS/BF/bf.tar.gz" \
+  "8a100ce6753ec4da9068f3915e63b7b95719c468c46cd78b0c9140d7acda5b4d"
+
+fetch_pinned "dubois.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/DIMACS/DUBOIS/dubois.tar.gz" \
+  "c0ffe431d4b3fc69226f5f5e0444068d5619642f18f8e4f8c8023c24c9ef263c"
+
+fetch_pinned "pret.tar.gz" \
+  "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/DIMACS/PRET/pret.tar.gz" \
+  "22719743d775f844c73d51b5255c6945ac77c86b6e9205aa718d714ce0006ef2"
+
 # SAT-Competition Anniversary Track 2022 sgen family (GBD content-addressed hashes)
 fetch_pinned "s57-100.cnf.xz" \
   "https://benchmark-database.de/file/a03161dfe27323ee20614f27d8a803db?context=cnf" \

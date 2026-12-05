@@ -972,7 +972,13 @@ class DomainResult:
 
 
 def run_sat_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path) -> DomainResult:
-    manifest = json.loads((data_dir / "sat" / "manifest.json").read_text(encoding="utf-8"))
+    # The main suite (manifest.json) is the one reported; the held-out set validates tuning on families it never saw.
+    sat_dir = data_dir / "sat"
+    groups = {"main": ["manifest.json"], "holdout": ["manifest_holdout.json"],
+              "all": ["manifest.json", "manifest_holdout.json"]}[args.sat_group]
+    manifest = []
+    for name in groups:
+        manifest += json.loads((sat_dir / name).read_text(encoding="utf-8"))
     tools: List[Tuple[str, str]] = [("logical", str(build_dir / "sat_runner"))]
     skipped: Dict[str, str] = {}
     for name in ("kissat", "cadical", "minisat"):
@@ -1388,6 +1394,7 @@ def main() -> int:
     ap.add_argument("--report", type=Path, default=SCRIPT_DIR / "report.md", help="Output Markdown report path")
     ap.add_argument("--python", default=None, help="Python executable for graph/datalog competitors (auto-detects /opt/oracles/bin/python)")
     ap.add_argument("--minizinc", default=None, help="Path to minizinc binary for the csp domain")
+    ap.add_argument("--sat-group", choices=("main", "holdout", "all"), default="main", help="SAT manifest group to run (default: main)")
     ap.add_argument("--smoke", action="store_true", help="Generate and run tiny offline smoke inputs (default repeats=1)")
     args = ap.parse_args()
 

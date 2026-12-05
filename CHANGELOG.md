@@ -7,6 +7,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Added
+- **Held-out SAT set** (`benchmarks/compete`, `--sat-group holdout`): 37 instances of other SATLIB families, never
+  reported, to check that a tuning holds beyond the instances it was measured on.
+
 ## 2026.12.1 — 2026-12-05
 
 Interrupts that reach running searches, a FlatZinc front-end that makes LogicAL a MiniZinc solver, faster SLD

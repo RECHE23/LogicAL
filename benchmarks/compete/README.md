@@ -45,6 +45,7 @@ make compete-run COMPETE_ARGS="--timeout 60 --repeats 3"
 
 # Run one domain or pass custom flags:
 make compete-run COMPETE_ARGS="--domains sat --timeout 60 --repeats 3"
+make compete-run COMPETE_ARGS="--domains sat --sat-group holdout --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains graph --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains prolog --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains datalog --timeout 60 --repeats 3"
@@ -87,7 +88,7 @@ MiniZinc's `solns2out`) with the schema `{"tool","instance","answer","seconds","
 All downloaded archives are pinned by URL and verified against hardcoded SHA-256 digests in
 [`fetch.sh`](fetch.sh).
 
-### 1. Satisfiability (SAT) — 55 instances
+### 1. Satisfiability (SAT) — 55 main-suite instances (+ optional held-out set)
 
 Competitors: `kissat`, `cadical`, `minisat` native binaries. Every `SAT` answer has its full assignment verified
 against every clause of the original DIMACS `.cnf` file, and all solvers must agree on `SAT`/`UNSAT`.
@@ -101,6 +102,11 @@ against every clause of the original DIMACS `.cnf` file, and all solvers must ag
 | `pigeonhole` | SATLIB `pigeon-hole.tar.gz` (`hole6`..`hole10`) | 5 | Combinatorial pigeonhole PHP(7,6)..PHP(11,10) (UNSAT) |
 | `parity` | SATLIB `parity.tar.gz` (`par16-1-c`..`5-c`) | 5 | Compressed 16-bit XOR parity learning (317–349 vars, SAT) |
 | `sgen` | SAT-Comp Anni 2022 via `benchmark-database.de` (`s57-100`, `s61-100`, `sgen1-sat-100-100`, `sgen1-sat-120-100`, `sgen1-unsat-73-100`) | 5 | Spence's small hard formulas (SAT + UNSAT; GBD `minisat1m = yes`) |
+
+`prepare_data.py` also writes `sat/manifest_holdout.json` (37 instances from distinct SATLIB families such as
+`uf200`, `uuf200`, `flat150`, `ais`, `bw_large`, `qg`, `hanoi`, `ii`, `jnh`, `ssa`, `bf`, `dubois`) for tuning
+validation outside the reported 55-instance table. Run it explicitly with `--sat-group holdout` (or `all`) when
+needed.
 
 ### 2. Graphs — 3 SNAP datasets (28 graph × algorithm tasks)
 

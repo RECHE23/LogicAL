@@ -66,11 +66,27 @@ SAT_XZ_SELECTIONS: List[Tuple[str, str, str]] = [
     ("sgen1-unsat-73-100.cnf.xz", "sgen", "sgen1-unsat-73-100.cnf"),
 ]
 
+SAT_HOLDOUT_TAR_SELECTIONS: List[Tuple[str, str, Sequence[str]]] = [
+    ("uf200-860.tar.gz", "uf200", [f"uf200-0{i}.cnf" for i in range(1, 5)]),
+    ("uuf200-860.tar.gz", "uuf200", [f"uuf200-0{i}.cnf" for i in range(1, 5)]),
+    ("flat150-360.tar.gz", "flat150", [f"flat150-{i}.cnf" for i in range(1, 4)]),
+    ("ais.tar.gz", "ais", ["ais6.cnf", "ais8.cnf", "ais10.cnf", "ais12.cnf"]),
+    ("blocksworld.tar.gz", "bw_large", ["bw_large.a.cnf", "bw_large.b.cnf", "bw_large.c.cnf", "bw_large.d.cnf"]),
+    ("QG.tar.gz", "qg", ["qg1-07.cnf", "qg1-08.cnf", "qg2-07.cnf", "qg2-08.cnf"]),
+    ("hanoi.tar.gz", "hanoi", ["hanoi4.cnf", "hanoi5.cnf"]),
+    ("inductive-inference.tar.gz", "ii", ["ii16a1.cnf", "ii16b1.cnf", "ii16c1.cnf"]),
+    ("jnh.tar.gz", "jnh", ["jnh1.cnf", "jnh2.cnf", "jnh3.cnf"]),
+    ("ssa.tar.gz", "ssa", ["ssa0432-003.cnf", "ssa2670-130.cnf"]),
+    ("bf.tar.gz", "bf", ["bf0432-007.cnf", "bf1355-075.cnf"]),
+    ("dubois.tar.gz", "dubois", ["dubois20.cnf", "dubois21.cnf"]),
+]
+
 
 def prepare_sat(archives: Path, data_dir: Path) -> None:
     sat_dir = data_dir / "sat"
     sat_dir.mkdir(parents=True, exist_ok=True)
-    manifest: List[Dict[str, str]] = []
+    main_manifest: List[Dict[str, str]] = []
+    holdout_manifest: List[Dict[str, str]] = []
 
     for archive_name, family, wanted in SAT_TAR_SELECTIONS:
         fam_dir = sat_dir / family
@@ -95,11 +111,12 @@ def prepare_sat(archives: Path, data_dir: Path) -> None:
         for base in wanted:
             if base not in extracted:
                 raise RuntimeError(f"Expected {base} in {archive_name}, not found")
-            manifest.append(
+            main_manifest.append(
                 {
                     "id": f"{family}/{base[:-4]}",
                     "family": family,
                     "path": str(extracted[base].relative_to(data_dir)),
+                    "group": "main",
                 }
             )
 
@@ -109,15 +126,46 @@ def prepare_sat(archives: Path, data_dir: Path) -> None:
         dst = fam_dir / out_name
         with lzma.open(archives / xz_name, "rb") as src:
             dst.write_bytes(src.read())
-        manifest.append(
+        main_manifest.append(
             {
                 "id": f"{family}/{out_name[:-4]}",
                 "family": family,
                 "path": str(dst.relative_to(data_dir)),
+                "group": "main",
             }
         )
+    for archive_name, family, wanted in SAT_HOLDOUT_TAR_SELECTIONS:
+        fam_dir = sat_dir / family
+        fam_dir.mkdir(parents=True, exist_ok=True)
+        wanted_set = set(wanted)
+        extracted: Dict[str, Path] = {}
+        with tarfile.open(archives / archive_name, "r:gz") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                base = os.path.basename(member.name)
+                if base in wanted_set:
+                    src = tf.extractfile(member)
+                    assert src is not None
+                    dst = fam_dir / base
+                    data = src.read()
+                    cut = data.find(b"\n%")
+                    dst.write_bytes(data[: cut + 1] if cut >= 0 else data)
+                    extracted[base] = dst
+        for base in wanted:
+            if base not in extracted:
+                raise RuntimeError(f"Expected {base} in {archive_name}, not found")
+            holdout_manifest.append(
+                {
+                    "id": f"{family}/{base[:-4]}",
+                    "family": family,
+                    "path": str(extracted[base].relative_to(data_dir)),
+                    "group": "holdout",
+                }
+            )
 
-    (sat_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (sat_dir / "manifest_holdout.json").write_text(json.dumps(holdout_manifest, indent=2) + "\n", encoding="utf-8")
+    (sat_dir / "manifest.json").write_text(json.dumps(main_manifest, indent=2) + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------

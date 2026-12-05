@@ -1,0 +1,1071 @@
+#!/usr/bin/env python3
+"""Head-to-head benchmark orchestrator for LogicAL vs established native tools.
+
+Domains covered:
+  - sat:     LogicAL sat_runner vs kissat, cadical, minisat binaries (SAT/UNSAT agreement + CNF model verification)
+  - graph:   LogicAL graph_runner vs networkx and (when installed) igraph, networkit
+  - prolog:  LogicAL prolog_runner vs swipl (solution count verification + calibrated execution)
+  - datalog: LogicAL datalog_runner vs souffle (when installed) and a Python semi-naive baseline
+
+Writes per-domain JSONL records to <out-dir>/<domain>.jsonl and a Markdown report to <report>.
+
+Usage:
+  python3 benchmarks/compete/run.py [--domains all] [--timeout 60] [--repeats 3] [--smoke]
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+import datetime
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent.parent
+
+
+# ---------------------------------------------------------------------------
+# Subprocess execution with exact per-child peak RSS via os.wait4 + timeout
+# ---------------------------------------------------------------------------
+@dataclass
+class ProcResult:
+    returncode: int
+    stdout: str
+    stderr: str
+    wall_seconds: float
+    peak_rss_kb: int
+    timed_out: bool
+
+
+def run_proc(cmd: Sequence[str], timeout_s: float) -> ProcResult:
+    """Runs `cmd` in its own process group, enforces `timeout_s`, and measures exact child peak RSS."""
+    out_f = tempfile.TemporaryFile(mode="w+b")
+    err_f = tempfile.TemporaryFile(mode="w+b")
+    timed_out = [False]
+    t0 = time.perf_counter()
+    try:
+        proc = subprocess.Popen(
+            list(cmd),
+            stdout=out_f,
+            stderr=err_f,
+            start_new_session=True,
+        )
+
+        def _kill() -> None:
+            timed_out[0] = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+        timer = threading.Timer(timeout_s, _kill)
+        timer.daemon = True
+        timer.start()
+        try:
+            _, status, rusage = os.wait4(proc.pid, 0)
+        finally:
+            timer.cancel()
+        wall = time.perf_counter() - t0
+        rc = os.waitstatus_to_exitcode(status)
+        # Prevent Popen.__del__ from warning about an unwaited child since os.wait4 already reaped it.
+        proc.returncode = rc
+
+        rss = int(rusage.ru_maxrss)
+        if sys.platform == "darwin":
+            rss //= 1024
+
+        out_f.seek(0)
+        err_f.seek(0)
+        stdout = out_f.read().decode("utf-8", errors="replace")
+        stderr = err_f.read().decode("utf-8", errors="replace")
+        return ProcResult(
+            returncode=rc,
+            stdout=stdout,
+            stderr=stderr,
+            wall_seconds=wall,
+            peak_rss_kb=rss,
+            timed_out=timed_out[0],
+        )
+    finally:
+        out_f.close()
+        err_f.close()
+
+
+# ---------------------------------------------------------------------------
+# Environment detection
+# ---------------------------------------------------------------------------
+def detect_oracle_python(override: Optional[str]) -> str:
+    if override:
+        return override
+    opt = Path("/opt/oracles/bin/python")
+    if opt.is_file() and os.access(opt, os.X_OK):
+        return str(opt)
+    venv = REPO_ROOT / ".venv" / "bin" / "python"
+    if venv.is_file() and os.access(venv, os.X_OK):
+        return str(venv)
+    return sys.executable
+
+
+def probe_python_module(python_exe: str, module_name: str) -> Optional[str]:
+    code = (
+        f"import {module_name} as m; "
+        f"print(getattr(m, '__version__', 'installed'))"
+    )
+    res = subprocess.run([python_exe, "-c", code], capture_output=True, text=True)
+    if res.returncode == 0:
+        return res.stdout.strip().splitlines()[-1] if res.stdout.strip() else "installed"
+    return None
+
+
+def probe_binary_version(binary: str, args: Sequence[str] = ("--version",)) -> Optional[str]:
+    path = shutil.which(binary)
+    if not path:
+        return None
+    try:
+        res = subprocess.run([path, *args], capture_output=True, text=True, timeout=5)
+        text = (res.stdout + "\n" + res.stderr).strip()
+        for line in text.splitlines():
+            line = line.strip()
+            if line:
+                return line[:100]
+        return path
+    except Exception:
+        return path
+
+
+def system_info(oracle_python: str) -> Dict[str, str]:
+    info: Dict[str, str] = {
+        "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "cpu_count": str(os.cpu_count() or "?"),
+        "python": oracle_python,
+    }
+    try:
+        with open("/proc/cpuinfo", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("model name"):
+                    info["cpu"] = line.split(":", 1)[1].strip()
+                    break
+    except OSError:
+        pass
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("MemTotal:"):
+                    kb = int(line.split()[1])
+                    info["memory"] = f"{kb / (1024 * 1024):.1f} GiB"
+                    break
+    except OSError:
+        pass
+    return info
+
+
+# ---------------------------------------------------------------------------
+# SAT certificate verification & solver wrappers
+# ---------------------------------------------------------------------------
+def parse_dimacs_clauses(cnf_path: Path) -> Tuple[int, List[List[int]]]:
+    num_vars = 0
+    clauses: List[List[int]] = []
+    cur: List[int] = []
+    with cnf_path.open("r", encoding="latin1") as fh:
+        for line in fh:
+            words = line.split()
+            if not words or words[0].startswith("c"):
+                continue
+            if words[0].startswith("%"):
+                break
+            if words[0] == "p":
+                num_vars = int(words[2])
+                continue
+            for w in words:
+                lit = int(w)
+                if lit == 0:
+                    clauses.append(cur)
+                    cur = []
+                else:
+                    cur.append(lit)
+    if cur:
+        clauses.append(cur)
+    return num_vars, clauses
+
+
+def verify_sat_model(cnf_path: Path, model_lits: Sequence[int]) -> Tuple[bool, str]:
+    num_vars, clauses = parse_dimacs_clauses(cnf_path)
+    assign: Dict[int, bool] = {}
+    for lit in model_lits:
+        if lit == 0:
+            continue
+        v = abs(lit)
+        val = lit > 0
+        if v in assign and assign[v] != val:
+            return False, f"contradictory literal for var {v}"
+        assign[v] = val
+    for idx, clause in enumerate(clauses):
+        if not any(assign.get(abs(l), False) == (l > 0) for l in clause):
+            return False, f"clause {idx + 1} unsatisfied"
+    if num_vars > 0 and not assign:
+        return False, "empty model"
+    return True, "ok"
+
+
+def parse_v_lines(text: str) -> List[int]:
+    lits: List[int] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("v ") or s == "v":
+            for tok in s.split()[1:]:
+                val = int(tok)
+                if val == 0:
+                    break
+                lits.append(val)
+    return lits
+
+
+def run_sat_once(tool: str, binary: str, cnf_path: Path, instance_id: str, timeout_s: float) -> Dict[str, Any]:
+    with tempfile.TemporaryDirectory() as tmp:
+        model_file = Path(tmp) / "model.txt"
+        if tool == "logical":
+            cmd = [binary, str(cnf_path), "--model-out", str(model_file), "--instance", instance_id]
+            res = run_proc(cmd, timeout_s)
+            if res.timed_out:
+                return {"status": "timeout", "answer": "TIMEOUT", "seconds": timeout_s, "peak_rss_kb": res.peak_rss_kb}
+            if res.returncode != 0 or not res.stdout.strip():
+                return {
+                    "status": "error",
+                    "answer": f"ERROR(rc={res.returncode})",
+                    "seconds": res.wall_seconds,
+                    "peak_rss_kb": res.peak_rss_kb,
+                    "detail": (res.stdout + res.stderr).strip()[:300],
+                }
+            data = json.loads(res.stdout.strip().splitlines()[-1])
+            ans = str(data["answer"])
+            verified = True
+            v_msg = "ok"
+            if ans == "SAT":
+                if not model_file.exists():
+                    verified, v_msg = False, "missing model file"
+                else:
+                    lits = parse_v_lines(model_file.read_text(encoding="utf-8"))
+                    verified, v_msg = verify_sat_model(cnf_path, lits)
+            return {
+                "status": "ok" if ans in ("SAT", "UNSAT") else "error",
+                "answer": ans,
+                "seconds": float(data["seconds"]),
+                "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
+                "verified": verified,
+                "verify_msg": v_msg,
+                "extra": {k: data[k] for k in ("solve_seconds", "vars", "clauses", "conflicts") if k in data},
+            }
+
+        if tool in ("kissat", "cadical"):
+            cmd = [binary, str(cnf_path)]
+            res = run_proc(cmd, timeout_s)
+            if res.timed_out:
+                return {"status": "timeout", "answer": "TIMEOUT", "seconds": timeout_s, "peak_rss_kb": res.peak_rss_kb}
+            ans = "UNKNOWN"
+            if res.returncode == 20 or re.search(r"(?m)^s\s+UNSATISFIABLE\b", res.stdout):
+                ans = "UNSAT"
+            elif res.returncode == 10 or re.search(r"(?m)^s\s+SATISFIABLE\b", res.stdout):
+                ans = "SAT"
+            else:
+                return {
+                    "status": "error",
+                    "answer": f"ERROR(rc={res.returncode})",
+                    "seconds": res.wall_seconds,
+                    "peak_rss_kb": res.peak_rss_kb,
+                    "detail": (res.stderr or res.stdout).strip()[:300],
+                }
+            verified, v_msg = True, "ok"
+            if ans == "SAT":
+                lits = parse_v_lines(res.stdout)
+                verified, v_msg = verify_sat_model(cnf_path, lits)
+            return {
+                "status": "ok",
+                "answer": ans,
+                "seconds": res.wall_seconds,
+                "peak_rss_kb": res.peak_rss_kb,
+                "verified": verified,
+                "verify_msg": v_msg,
+            }
+
+        if tool == "minisat":
+            cmd = [binary, str(cnf_path), str(model_file)]
+            res = run_proc(cmd, timeout_s)
+            if res.timed_out:
+                return {"status": "timeout", "answer": "TIMEOUT", "seconds": timeout_s, "peak_rss_kb": res.peak_rss_kb}
+            ans = "UNKNOWN"
+            if res.returncode == 20 or re.search(r"(?m)^\s*(s\s+)?UNSATISFIABLE\s*$", res.stdout):
+                ans = "UNSAT"
+            elif res.returncode == 10 or re.search(r"(?m)^\s*(s\s+)?SATISFIABLE\s*$", res.stdout):
+                ans = "SAT"
+            else:
+                return {
+                    "status": "error",
+                    "answer": f"ERROR(rc={res.returncode})",
+                    "seconds": res.wall_seconds,
+                    "peak_rss_kb": res.peak_rss_kb,
+                    "detail": (res.stderr or res.stdout).strip()[:300],
+                }
+            verified, v_msg = True, "ok"
+            if ans == "SAT":
+                if not model_file.exists():
+                    verified, v_msg = False, "missing minisat model file"
+                else:
+                    lines = model_file.read_text(encoding="utf-8").splitlines()
+                    if not lines or lines[0].strip() != "SAT":
+                        verified, v_msg = False, "unexpected minisat model header"
+                    else:
+                        lits = [int(t) for t in " ".join(lines[1:]).split() if int(t) != 0]
+                        verified, v_msg = verify_sat_model(cnf_path, lits)
+            return {
+                "status": "ok",
+                "answer": ans,
+                "seconds": res.wall_seconds,
+                "peak_rss_kb": res.peak_rss_kb,
+                "verified": verified,
+                "verify_msg": v_msg,
+            }
+
+        raise ValueError(f"unknown sat tool {tool}")
+
+
+# ---------------------------------------------------------------------------
+# Graph runner wrappers
+# ---------------------------------------------------------------------------
+def run_graph_once(
+    tool: str,
+    runner_bin: str,
+    oracle_python: str,
+    graph_path: Path,
+    algo: str,
+    instance_id: str,
+    timeout_s: float,
+) -> Dict[str, Any]:
+    if tool == "logical":
+        cmd = [runner_bin, str(graph_path), algo, "--instance", instance_id]
+    else:
+        cmd = [oracle_python, str(SCRIPT_DIR / "graph_competitor.py"), tool, str(graph_path), algo, "--instance", instance_id]
+
+    res = run_proc(cmd, timeout_s)
+    if res.timed_out:
+        return {"status": "timeout", "answer": "TIMEOUT", "seconds": timeout_s, "peak_rss_kb": res.peak_rss_kb}
+    if res.returncode == 3:
+        return {"status": "unsupported", "answer": "UNSUPPORTED", "seconds": 0.0, "peak_rss_kb": res.peak_rss_kb}
+    if res.returncode != 0 or not res.stdout.strip():
+        return {
+            "status": "error",
+            "answer": f"ERROR(rc={res.returncode})",
+            "seconds": res.wall_seconds,
+            "peak_rss_kb": res.peak_rss_kb,
+            "detail": (res.stdout + res.stderr).strip()[:300],
+        }
+    data = json.loads(res.stdout.strip().splitlines()[-1])
+    ans = str(data["answer"])
+    if ans == "UNSUPPORTED":
+        return {"status": "unsupported", "answer": "UNSUPPORTED", "seconds": 0.0, "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb))}
+    return {
+        "status": "ok" if not ans.startswith("ERROR:") else "error",
+        "answer": ans,
+        "seconds": float(data["seconds"]),
+        "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
+        "verified": True,
+        "extra": {k: data[k] for k in ("load_seconds", "vertices", "edges") if k in data},
+    }
+
+
+# ---------------------------------------------------------------------------
+# Prolog runner wrappers
+# ---------------------------------------------------------------------------
+def run_prolog_once(
+    tool: str,
+    binary: str,
+    pl_path: Path,
+    goal: str,
+    instance_id: str,
+    timeout_s: float,
+) -> Dict[str, Any]:
+    if tool == "logical":
+        cmd = [binary, str(pl_path), goal, "--instance", instance_id]
+        res = run_proc(cmd, timeout_s)
+        if res.timed_out:
+            return {"status": "timeout", "answer": "TIMEOUT", "seconds": timeout_s, "peak_rss_kb": res.peak_rss_kb}
+        if res.returncode != 0 or not res.stdout.strip():
+            return {
+                "status": "error",
+                "answer": f"ERROR(rc={res.returncode})",
+                "seconds": res.wall_seconds,
+                "peak_rss_kb": res.peak_rss_kb,
+                "detail": (res.stdout + res.stderr).strip()[:300],
+            }
+        data = json.loads(res.stdout.strip().splitlines()[-1])
+        ans = str(data["answer"])
+        ok = ans.startswith("solutions=")
+        return {
+            "status": "ok" if ok else "error",
+            "answer": ans,
+            "seconds": float(data["seconds"]),
+            "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
+            "verified": ok,
+            "extra": {k: data[k] for k in ("inferences", "consult_seconds", "first_solution") if k in data},
+        }
+
+    if tool == "swipl":
+        swi_goal = (
+            f"get_time(_T0), findall(1, ({goal}), _L), get_time(_T1), "
+            f"length(_L, _N), _DT is _T1 - _T0, "
+            f"format('PROLOG_RESULT solutions=~w seconds=~9f~n', [_N, _DT])"
+        )
+        cmd = [binary, "-q", "-s", str(pl_path), "-g", swi_goal, "-t", "halt"]
+        res = run_proc(cmd, timeout_s)
+        if res.timed_out:
+            return {"status": "timeout", "answer": "TIMEOUT", "seconds": timeout_s, "peak_rss_kb": res.peak_rss_kb}
+        m = re.search(r"PROLOG_RESULT solutions=(\d+) seconds=([0-9.eE+-]+)", res.stdout)
+        if res.returncode != 0 or not m:
+            return {
+                "status": "error",
+                "answer": f"ERROR(rc={res.returncode})",
+                "seconds": res.wall_seconds,
+                "peak_rss_kb": res.peak_rss_kb,
+                "detail": (res.stderr or res.stdout).strip()[:300],
+            }
+        return {
+            "status": "ok",
+            "answer": f"solutions={m.group(1)}",
+            "seconds": float(m.group(2)),
+            "peak_rss_kb": res.peak_rss_kb,
+            "verified": True,
+            "extra": {"wall_seconds": round(res.wall_seconds, 9)},
+        }
+
+    raise ValueError(f"unknown prolog tool {tool}")
+
+
+# ---------------------------------------------------------------------------
+# Datalog runner wrappers
+# ---------------------------------------------------------------------------
+def run_datalog_once(
+    tool: str,
+    binary: str,
+    oracle_python: str,
+    item: Dict[str, Any],
+    data_dir: Path,
+    timeout_s: float,
+    use_hash: bool,
+) -> Dict[str, Any]:
+    instance_id = str(item["id"])
+    target_rel = str(item["target_relation"])
+
+    if tool == "logical":
+        cmd = [binary, str(data_dir / item["dl_path"]), "--instance", instance_id]
+        if use_hash:
+            cmd.append("--hash")
+        res = run_proc(cmd, timeout_s)
+        if res.timed_out:
+            return {"status": "timeout", "answer": "TIMEOUT", "seconds": timeout_s, "peak_rss_kb": res.peak_rss_kb}
+        if res.returncode != 0 or not res.stdout.strip():
+            return {
+                "status": "error",
+                "answer": f"ERROR(rc={res.returncode})",
+                "seconds": res.wall_seconds,
+                "peak_rss_kb": res.peak_rss_kb,
+                "detail": (res.stdout + res.stderr).strip()[:300],
+            }
+        data = json.loads(res.stdout.strip().splitlines()[-1])
+        ans = str(data["answer"])
+        return {
+            "status": "ok" if ans.startswith("tuples=") else "error",
+            "answer": ans,
+            "seconds": float(data["seconds"]),
+            "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
+            "verified": ans.startswith("tuples="),
+            "extra": {k: data[k] for k in ("parse_seconds", "eval_seconds", "query_seconds", "total_facts") if k in data},
+        }
+
+    if tool == "souffle":
+        cmd = [binary, "-F", str(data_dir / item["facts_dir"]), str(data_dir / item["souffle_path"])]
+        res = run_proc(cmd, timeout_s)
+        if res.timed_out:
+            return {"status": "timeout", "answer": "TIMEOUT", "seconds": timeout_s, "peak_rss_kb": res.peak_rss_kb}
+        m = re.search(rf"^{re.escape(target_rel)}\s+(\d+)\s*$", res.stdout, flags=re.M)
+        if res.returncode != 0 or not m:
+            return {
+                "status": "error",
+                "answer": f"ERROR(rc={res.returncode})",
+                "seconds": res.wall_seconds,
+                "peak_rss_kb": res.peak_rss_kb,
+                "detail": (res.stderr or res.stdout).strip()[:300],
+            }
+        return {
+            "status": "ok",
+            "answer": f"tuples={m.group(1)}",
+            "seconds": res.wall_seconds,
+            "peak_rss_kb": res.peak_rss_kb,
+            "verified": True,
+        }
+
+    if tool == "py-seminaive":
+        cmd = [
+            oracle_python,
+            str(SCRIPT_DIR / "datalog_baseline.py"),
+            str(item["kind"]),
+            str(data_dir / item["facts_dir"]),
+            "--instance",
+            instance_id,
+        ]
+        if use_hash:
+            cmd.append("--hash")
+        res = run_proc(cmd, timeout_s)
+        if res.timed_out:
+            return {"status": "timeout", "answer": "TIMEOUT", "seconds": timeout_s, "peak_rss_kb": res.peak_rss_kb}
+        if res.returncode != 0 or not res.stdout.strip():
+            return {
+                "status": "error",
+                "answer": f"ERROR(rc={res.returncode})",
+                "seconds": res.wall_seconds,
+                "peak_rss_kb": res.peak_rss_kb,
+                "detail": (res.stdout + res.stderr).strip()[:300],
+            }
+        data = json.loads(res.stdout.strip().splitlines()[-1])
+        ans = str(data["answer"])
+        return {
+            "status": "ok" if ans.startswith("tuples=") else "error",
+            "answer": ans,
+            "seconds": float(data["seconds"]),
+            "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
+            "verified": ans.startswith("tuples="),
+        }
+
+    raise ValueError(f"unknown datalog tool {tool}")
+
+
+# ---------------------------------------------------------------------------
+# Repetition aggregation & cross-tool agreement
+# ---------------------------------------------------------------------------
+def aggregate_runs(tool: str, domain: str, instance_id: str, runs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if not runs:
+        return {
+            "domain": domain,
+            "tool": tool,
+            "instance": instance_id,
+            "status": "error",
+            "answer": "NO_RUNS",
+            "seconds": 0.0,
+            "peak_rss_kb": -1,
+            "runs_seconds": [],
+            "verified": False,
+        }
+    ok_runs = [r for r in runs if r["status"] == "ok"]
+    if not ok_runs:
+        last = runs[-1]
+        return {
+            "domain": domain,
+            "tool": tool,
+            "instance": instance_id,
+            "status": last["status"],
+            "answer": last["answer"],
+            "seconds": round(float(last["seconds"]), 9),
+            "peak_rss_kb": int(last["peak_rss_kb"]),
+            "runs_seconds": [round(float(r["seconds"]), 9) for r in runs],
+            "verified": False,
+            "detail": last.get("detail", ""),
+        }
+    times = [float(r["seconds"]) for r in ok_runs]
+    answers = {str(r["answer"]) for r in ok_runs}
+    all_verified = all(bool(r.get("verified", True)) for r in ok_runs)
+    consistent = len(answers) == 1
+    first_ok = ok_runs[0]
+    rec: Dict[str, Any] = {
+        "domain": domain,
+        "tool": tool,
+        "instance": instance_id,
+        "status": "ok" if (consistent and all_verified) else "error",
+        "answer": next(iter(answers)) if consistent else f"NONDETERMINISTIC({sorted(answers)})",
+        "seconds": round(statistics.median(times), 9),
+        "peak_rss_kb": max(int(r["peak_rss_kb"]) for r in ok_runs),
+        "runs_seconds": [round(t, 9) for t in times],
+        "verified": consistent and all_verified,
+    }
+    if not all_verified:
+        bad = [r.get("verify_msg", "verification failed") for r in ok_runs if not r.get("verified", True)]
+        rec["detail"] = "; ".join(bad)
+    if "extra" in first_ok:
+        rec["extra"] = first_ok["extra"]
+    return rec
+
+
+def run_repeated(fn, repeats: int) -> List[Dict[str, Any]]:
+    runs: List[Dict[str, Any]] = []
+    for _ in range(repeats):
+        r = fn()
+        runs.append(r)
+        # Do not waste repeats on timeouts, unsupported algorithms, or hard errors.
+        if r["status"] != "ok":
+            break
+    return runs
+
+
+def canonical_datalog_count(ans: str) -> str:
+    return ans.split(",", 1)[0]
+
+
+def check_agreement(domain: str, by_tool: Dict[str, Dict[str, Any]]) -> Tuple[bool, str]:
+    for tool, r in by_tool.items():
+        if r["status"] == "error" and not r.get("verified", True):
+            detail = r.get("detail") or r["answer"]
+            if r["answer"].startswith("NONDETERMINISTIC") or any(
+                kw in detail for kw in ("unsatisfied", "contradictory", "empty model", "missing model", "minisat model")
+            ):
+                return False, f"BAD_CERT({tool}: {detail})"
+
+    ok_recs = [r for r in by_tool.values() if r["status"] == "ok"]
+    if not ok_recs:
+        return True, "no-ok"
+
+    if domain == "datalog":
+        # Compare tuple counts across all tools (including Souffle, which prints counts only), AND compare full
+        # FNV-1a hashes between tools that emitted hashes (logical and py-seminaive).
+        counts = {canonical_datalog_count(r["answer"]) for r in ok_recs}
+        if len(counts) > 1:
+            detail = ", ".join(f"{t}={r['answer']}" for t, r in by_tool.items() if r["status"] == "ok")
+            return False, f"DISAGREE({detail})"
+        hashes = {r["answer"] for r in ok_recs if ",hash=" in r["answer"]}
+        if len(hashes) > 1:
+            detail = ", ".join(f"{t}={r['answer']}" for t, r in by_tool.items() if r["status"] == "ok" and ",hash=" in r["answer"])
+            return False, f"HASH_MISMATCH({detail})"
+        return True, "ok"
+
+    answers = {r["answer"] for r in ok_recs}
+    if len(answers) > 1:
+        detail = ", ".join(f"{t}={r['answer']}" for t, r in by_tool.items() if r["status"] == "ok")
+        return False, f"DISAGREE({detail})"
+    return True, "ok"
+
+
+# ---------------------------------------------------------------------------
+# Domain runners
+# ---------------------------------------------------------------------------
+@dataclass
+class DomainResult:
+    domain: str
+    tools: List[str]
+    skipped_tools: Dict[str, str] = field(default_factory=dict)
+    rows: List[Dict[str, Any]] = field(default_factory=list)
+    records: List[Dict[str, Any]] = field(default_factory=list)
+    disagreements: List[str] = field(default_factory=list)
+    failures: List[str] = field(default_factory=list)
+
+
+def run_sat_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path) -> DomainResult:
+    manifest = json.loads((data_dir / "sat" / "manifest.json").read_text(encoding="utf-8"))
+    tools: List[Tuple[str, str]] = [("logical", str(build_dir / "sat_runner"))]
+    skipped: Dict[str, str] = {}
+    for name in ("kissat", "cadical", "minisat"):
+        found = shutil.which(name)
+        if found:
+            tools.append((name, found))
+        else:
+            skipped[name] = "binary not found on PATH"
+
+    res = DomainResult(domain="sat", tools=[t for t, _ in tools], skipped_tools=skipped)
+    for item in manifest:
+        inst_id = item["id"]
+        cnf_path = data_dir / item["path"]
+        by_tool: Dict[str, Dict[str, Any]] = {}
+        for tname, tbin in tools:
+            runs = run_repeated(
+                lambda tn=tname, tb=tbin: run_sat_once(tn, tb, cnf_path, inst_id, args.timeout),
+                args.repeats,
+            )
+            agg = aggregate_runs(tname, "sat", inst_id, runs)
+            by_tool[tname] = agg
+            res.records.append(agg)
+            if agg["status"] in ("timeout", "error"):
+                res.failures.append(f"[sat] {inst_id} / {tname}: {agg['answer']} {agg.get('detail', '')}".strip())
+
+        ok, msg = check_agreement("sat", by_tool)
+        if not ok:
+            res.disagreements.append(f"[sat] {inst_id}: {msg}")
+        res.rows.append({"instance": inst_id, "by_tool": by_tool, "agree": ok, "check": msg})
+        print(f"  [sat] {inst_id:32s} " + "  ".join(f"{t}={fmt_cell(by_tool[t])}" for t, _ in tools) + f"  [{msg}]", flush=True)
+    return res
+
+
+def run_graph_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path, oracle_python: str) -> DomainResult:
+    manifest = json.loads((data_dir / "graphs" / "manifest.json").read_text(encoding="utf-8"))
+    runner_bin = str(build_dir / "graph_runner")
+    tools: List[str] = ["logical"]
+    skipped: Dict[str, str] = {}
+    for mod in ("networkx", "igraph", "networkit"):
+        ver = probe_python_module(oracle_python, mod)
+        if ver is not None:
+            tools.append(mod)
+        else:
+            skipped[mod] = f"not importable from {oracle_python}"
+
+    res = DomainResult(domain="graph", tools=tools, skipped_tools=skipped)
+    for item in manifest:
+        g_id = item["id"]
+        g_path = data_dir / item["path"]
+        for algo in item["algos"]:
+            inst_id = f"{g_id}:{algo}"
+            by_tool: Dict[str, Dict[str, Any]] = {}
+            for tname in tools:
+                runs = run_repeated(
+                    lambda tn=tname: run_graph_once(tn, runner_bin, oracle_python, g_path, algo, inst_id, args.timeout),
+                    args.repeats,
+                )
+                agg = aggregate_runs(tname, "graph", inst_id, runs)
+                by_tool[tname] = agg
+                res.records.append(agg)
+                if agg["status"] in ("timeout", "error"):
+                    res.failures.append(f"[graph] {inst_id} / {tname}: {agg['answer']} {agg.get('detail', '')}".strip())
+
+            ok, msg = check_agreement("graph", by_tool)
+            if not ok:
+                res.disagreements.append(f"[graph] {inst_id}: {msg}")
+            res.rows.append({"instance": inst_id, "by_tool": by_tool, "agree": ok, "check": msg})
+            print(f"  [graph] {inst_id:34s} " + "  ".join(f"{t}={fmt_cell(by_tool[t])}" for t in tools) + f"  [{msg}]", flush=True)
+    return res
+
+
+def run_prolog_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path) -> DomainResult:
+    manifest = json.loads((data_dir / "prolog" / "manifest.json").read_text(encoding="utf-8"))
+    tools: List[Tuple[str, str]] = [("logical", str(build_dir / "prolog_runner"))]
+    skipped: Dict[str, str] = {}
+    swipl_bin = shutil.which("swipl")
+    if swipl_bin:
+        tools.append(("swipl", swipl_bin))
+    else:
+        skipped["swipl"] = "binary not found on PATH"
+
+    res = DomainResult(domain="prolog", tools=[t for t, _ in tools], skipped_tools=skipped)
+    for item in manifest:
+        inst_id = item["id"]
+        pl_path = data_dir / item["path"]
+        goal = item["goal"]
+        verify_goal = item.get("verify_goal", goal)
+
+        # 1. Verify solution counts on verify_goal across all available Prolog engines.
+        verify_answers: Dict[str, str] = {}
+        verify_ok = True
+        verify_note = "ok"
+        for tname, tbin in tools:
+            vr = run_prolog_once(tname, tbin, pl_path, verify_goal, f"{inst_id}:verify", args.timeout)
+            verify_answers[tname] = vr["answer"]
+            if vr["status"] != "ok":
+                verify_ok = False
+                verify_note = f"VERIFY_FAIL({tname}:{vr['answer']})"
+        if verify_ok and len(set(verify_answers.values())) > 1:
+            verify_ok = False
+            verify_note = "VERIFY_DISAGREE(" + ", ".join(f"{k}={v}" for k, v in verify_answers.items()) + ")"
+
+        # 2. Timed runs on the calibrated benchmark goal.
+        by_tool: Dict[str, Dict[str, Any]] = {}
+        for tname, tbin in tools:
+            runs = run_repeated(
+                lambda tn=tname, tb=tbin: run_prolog_once(tn, tb, pl_path, goal, inst_id, args.timeout),
+                args.repeats,
+            )
+            agg = aggregate_runs(tname, "prolog", inst_id, runs)
+            agg["verify_goal"] = verify_goal
+            agg["verify_answer"] = verify_answers.get(tname, "")
+            by_tool[tname] = agg
+            res.records.append(agg)
+            if agg["status"] in ("timeout", "error"):
+                res.failures.append(f"[prolog] {inst_id} / {tname}: {agg['answer']} {agg.get('detail', '')}".strip())
+
+        ok, msg = check_agreement("prolog", by_tool)
+        if not verify_ok:
+            ok = False
+            msg = verify_note
+        if not ok:
+            res.disagreements.append(f"[prolog] {inst_id}: {msg}")
+        res.rows.append({"instance": inst_id, "by_tool": by_tool, "agree": ok, "check": msg})
+        print(f"  [prolog] {inst_id:18s} " + "  ".join(f"{t}={fmt_cell(by_tool[t])}" for t, _ in tools) + f"  [{msg}]", flush=True)
+    return res
+
+
+def run_datalog_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path, oracle_python: str) -> DomainResult:
+    manifest = json.loads((data_dir / "datalog" / "manifest.json").read_text(encoding="utf-8"))
+    tools: List[Tuple[str, str]] = [("logical", str(build_dir / "datalog_runner"))]
+    skipped: Dict[str, str] = {}
+    souffle_bin = shutil.which("souffle")
+    if souffle_bin:
+        tools.append(("souffle", souffle_bin))
+    else:
+        skipped["souffle"] = "binary not found on PATH (using Python semi-naive baseline)"
+    tools.append(("py-seminaive", oracle_python))
+
+    res = DomainResult(domain="datalog", tools=[t for t, _ in tools], skipped_tools=skipped)
+    for item in manifest:
+        inst_id = item["id"]
+        by_tool: Dict[str, Dict[str, Any]] = {}
+        for tname, tbin in tools:
+            runs = run_repeated(
+                lambda tn=tname, tb=tbin: run_datalog_once(
+                    tn, tb, oracle_python, item, data_dir, args.timeout, use_hash=True
+                ),
+                args.repeats,
+            )
+            agg = aggregate_runs(tname, "datalog", inst_id, runs)
+            by_tool[tname] = agg
+            res.records.append(agg)
+            if agg["status"] in ("timeout", "error"):
+                res.failures.append(f"[datalog] {inst_id} / {tname}: {agg['answer']} {agg.get('detail', '')}".strip())
+
+        ok, msg = check_agreement("datalog", by_tool)
+        if not ok:
+            res.disagreements.append(f"[datalog] {inst_id}: {msg}")
+        res.rows.append({"instance": inst_id, "by_tool": by_tool, "agree": ok, "check": msg})
+        print(f"  [datalog] {inst_id:26s} " + "  ".join(f"{t}={fmt_cell(by_tool[t])}" for t, _ in tools) + f"  [{msg}]", flush=True)
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Formatting & Markdown report generation
+# ---------------------------------------------------------------------------
+def fmt_time(sec: float) -> str:
+    if sec < 0.001:
+        return f"{sec * 1e6:.0f} us"
+    if sec < 1.0:
+        return f"{sec * 1e3:.2f} ms"
+    return f"{sec:.3f} s"
+
+
+def fmt_cell(rec: Dict[str, Any]) -> str:
+    st = rec["status"]
+    if st == "timeout":
+        return "TIMEOUT"
+    if st == "unsupported":
+        return "—"
+    if st != "ok":
+        return "ERROR"
+    return fmt_time(float(rec["seconds"]))
+
+
+def ratio_vs_best(by_tool: Dict[str, Dict[str, Any]], competitors: Sequence[str]) -> Optional[float]:
+    lrec = by_tool.get("logical")
+    if not lrec or lrec["status"] != "ok":
+        return None
+    comp_times = [float(by_tool[c]["seconds"]) for c in competitors if c in by_tool and by_tool[c]["status"] == "ok"]
+    if not comp_times:
+        return None
+    best = min(comp_times)
+    if best <= 0.0:
+        return None
+    return float(lrec["seconds"]) / best
+
+
+def geomean(vals: Sequence[float]) -> Optional[float]:
+    pos = [v for v in vals if v > 0.0]
+    if not pos:
+        return None
+    return math.exp(sum(math.log(v) for v in pos) / len(pos))
+
+
+def write_report(
+    report_path: Path,
+    results: Sequence[DomainResult],
+    env: Dict[str, str],
+    tool_versions: Dict[str, str],
+    args: argparse.Namespace,
+) -> None:
+    lines: List[str] = []
+    lines.append("# LogicAL Head-to-Head Benchmark Report\n")
+    lines.append(f"- **Date:** {env.get('date', '')}")
+    lines.append(f"- **Host:** {env.get('platform', '')} ({env.get('cpu', env.get('machine', ''))}, {env.get('cpu_count', '?')} CPUs, {env.get('memory', '?')})")
+    lines.append(f"- **Settings:** timeout = {args.timeout:g} s, repetitions = {args.repeats} (median), smoke = {args.smoke}")
+    if tool_versions:
+        lines.append("- **Detected tools:**")
+        for k, v in sorted(tool_versions.items()):
+            lines.append(f"  - `{k}`: {v}")
+    lines.append("")
+
+    # Summary table
+    lines.append("## Summary\n")
+    lines.append("| Domain | Instances | LogicAL solved | Competitors | Geomean (LogicAL / best) | Disagreements | Timeouts/Errors |")
+    lines.append("| --- | ---: | ---: | --- | ---: | ---: | ---: |")
+    for dr in results:
+        n_inst = len(dr.rows)
+        l_ok = sum(1 for row in dr.rows if row["by_tool"]["logical"]["status"] == "ok")
+        comps = [t for t in dr.tools if t != "logical"]
+        ratios = [r for row in dr.rows if (r := ratio_vs_best(row["by_tool"], comps)) is not None]
+        gm = geomean(ratios)
+        gm_str = f"{gm:.2f}x" if gm is not None else "—"
+        comp_str = ", ".join(comps) if comps else "*(none available)*"
+        lines.append(
+            f"| {dr.domain} | {n_inst} | {l_ok}/{n_inst} | {comp_str} | {gm_str} | {len(dr.disagreements)} | {len(dr.failures)} |"
+        )
+    lines.append("")
+
+    # Per-domain tables
+    titles = {
+        "sat": "Satisfiability (SAT)",
+        "graph": "Graphs (SNAP)",
+        "prolog": "Prolog (van Roy / SWI bench)",
+        "datalog": "Datalog (SNAP + Soufflé)",
+    }
+    for dr in results:
+        lines.append(f"## {titles.get(dr.domain, dr.domain)}\n")
+        if dr.skipped_tools:
+            lines.append("**Skipped competitors:** " + "; ".join(f"`{k}` ({v})" for k, v in dr.skipped_tools.items()) + "\n")
+        comps = [t for t in dr.tools if t != "logical"]
+        header = ["Instance", "Answer"] + dr.tools + ["LogicAL / best", "Peak RSS (LogicAL)", "Check"]
+        align = ["---", "---"] + ["---:" for _ in dr.tools] + ["---:", "---:", "---"]
+        lines.append("| " + " | ".join(header) + " |")
+        lines.append("| " + " | ".join(align) + " |")
+        for row in dr.rows:
+            bt = row["by_tool"]
+            lrec = bt["logical"]
+            ans = lrec["answer"]
+            if len(ans) > 28:
+                ans = ans.split(",", 1)[0]
+            cells = [f"`{row['instance']}`", f"`{ans}`"]
+            for t in dr.tools:
+                cells.append(fmt_cell(bt[t]))
+            ratio = ratio_vs_best(bt, comps)
+            cells.append(f"{ratio:.2f}x" if ratio is not None else "—")
+            rss = int(lrec.get("peak_rss_kb", -1))
+            cells.append(f"{rss / 1024:.1f} MiB" if rss >= 0 else "—")
+            cells.append("ok" if row["agree"] else f"**{row['check']}**")
+            lines.append("| " + " | ".join(cells) + " |")
+        lines.append("")
+
+    # Failures / Timeouts / Disagreements section
+    all_disagree = [d for dr in results for d in dr.disagreements]
+    all_fail = [f for dr in results for f in dr.failures]
+    lines.append("## Failures, Timeouts, and Disagreements\n")
+    if not all_disagree and not all_fail:
+        lines.append("None — every run completed within the timeout and all tool answers/certificates agreed.\n")
+    else:
+        if all_disagree:
+            lines.append("### Disagreements / Verification Failures\n")
+            for item in all_disagree:
+                lines.append(f"- {item}")
+            lines.append("")
+        if all_fail:
+            lines.append("### Timeouts and Errors\n")
+            for item in all_fail:
+                lines.append(f"- {item}")
+            lines.append("")
+
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--domains", default="all", help="Comma-separated subset of sat,graph,prolog,datalog or 'all'")
+    ap.add_argument("--timeout", type=float, default=60.0, help="Per-instance timeout in seconds (default: 60)")
+    ap.add_argument("--repeats", type=int, default=None, help="Repetitions per instance, median taken (default: 3, or 1 with --smoke)")
+    ap.add_argument("--build-dir", type=Path, default=REPO_ROOT / "build" / "compete" / "compete", help="Directory containing *_runner executables")
+    ap.add_argument("--data-dir", type=Path, default=None, help="Dataset directory (default: benchmarks/compete/data)")
+    ap.add_argument("--out-dir", type=Path, default=SCRIPT_DIR / "results", help="Output directory for *.jsonl")
+    ap.add_argument("--report", type=Path, default=SCRIPT_DIR / "report.md", help="Output Markdown report path")
+    ap.add_argument("--python", default=None, help="Python executable for graph/datalog competitors (auto-detects /opt/oracles/bin/python)")
+    ap.add_argument("--smoke", action="store_true", help="Generate and run tiny offline smoke inputs (default repeats=1)")
+    args = ap.parse_args()
+
+    if args.repeats is None:
+        args.repeats = 1 if args.smoke else 3
+
+    oracle_python = detect_oracle_python(args.python)
+    domains = ["sat", "graph", "prolog", "datalog"] if args.domains == "all" else [d.strip() for d in args.domains.split(",") if d.strip()]
+    for d in domains:
+        if d not in ("sat", "graph", "prolog", "datalog"):
+            ap.error(f"unknown domain {d!r}")
+
+    # Verify required LogicAL runners exist before launching.
+    runner_map = {
+        "sat": "sat_runner",
+        "graph": "graph_runner",
+        "prolog": "prolog_runner",
+        "datalog": "datalog_runner",
+    }
+    for d in domains:
+        rb = args.build_dir / runner_map[d]
+        if not rb.is_file() or not os.access(rb, os.X_OK):
+            print(f"run.py: missing LogicAL runner {rb} (run `make compete-build` first)", file=sys.stderr)
+            return 2
+
+    tmp_smoke_dir: Optional[tempfile.TemporaryDirectory[str]] = None
+    if args.data_dir is not None:
+        data_dir = args.data_dir
+    elif args.smoke:
+        tmp_smoke_dir = tempfile.TemporaryDirectory(prefix="logical_compete_smoke_")
+        data_dir = Path(tmp_smoke_dir.name)
+        subprocess.run(
+            [sys.executable, str(SCRIPT_DIR / "prepare_data.py"), "--smoke", "--data-dir", str(data_dir)],
+            check=True,
+        )
+    else:
+        data_dir = SCRIPT_DIR / "data"
+
+    try:
+        # Collect tool versions for the report header.
+        tool_versions: Dict[str, str] = {"logical": f"runners in {args.build_dir}"}
+        for b, flag in (("kissat", ("--version",)), ("cadical", ("--version",)), ("minisat", ("--help",)),
+                        ("swipl", ("--version",)), ("souffle", ("--version",))):
+            ver = probe_binary_version(b, flag)
+            if ver:
+                tool_versions[b] = ver
+        for mod in ("networkx", "igraph", "networkit"):
+            ver = probe_python_module(oracle_python, mod)
+            if ver:
+                tool_versions[mod] = f"{ver} ({oracle_python})"
+
+        env = system_info(oracle_python)
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        results: List[DomainResult] = []
+
+        for d in domains:
+            print(f"==> Domain: {d} (timeout={args.timeout:g}s, repeats={args.repeats})", flush=True)
+            if d == "sat":
+                dr = run_sat_domain(args, args.build_dir, data_dir)
+            elif d == "graph":
+                dr = run_graph_domain(args, args.build_dir, data_dir, oracle_python)
+            elif d == "prolog":
+                dr = run_prolog_domain(args, args.build_dir, data_dir)
+            else:
+                dr = run_datalog_domain(args, args.build_dir, data_dir, oracle_python)
+            results.append(dr)
+
+            jsonl_path = args.out_dir / f"{d}.jsonl"
+            with jsonl_path.open("w", encoding="utf-8") as fh:
+                for rec in dr.records:
+                    fh.write(json.dumps(rec) + "\n")
+            print(f"    wrote {jsonl_path} ({len(dr.records)} records)", flush=True)
+
+        write_report(args.report, results, env, tool_versions, args)
+        print(f"==> Wrote report: {args.report}", flush=True)
+
+        total_disagree = sum(len(dr.disagreements) for dr in results)
+        if total_disagree > 0:
+            print(f"run.py: FAILED with {total_disagree} answer/certificate disagreement(s)", file=sys.stderr)
+            return 1
+        return 0
+    finally:
+        if tmp_smoke_dir is not None:
+            tmp_smoke_dir.cleanup()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

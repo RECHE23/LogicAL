@@ -10,3 +10,5 @@ dist/
 .DS_Store
 .idea/
 .cache/
+benchmarks/compete/data/
+benchmarks/compete/results/

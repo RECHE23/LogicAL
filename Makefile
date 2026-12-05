@@ -41,6 +41,7 @@ export ASAN_OPTIONS ?= verify_asan_link_order=0
 
 .PHONY: help all build test test-gcc test-small-stack sanitize coverage coverage-build lint lint-gate misra format format-check doc doc-check \
         headers-alone constexpr-check python python-test fuzz fuzz-build fuzz-long bench bench-build bench-compare \
+        compete compete-fetch compete-build compete-run \
         check-pins version-check release-bump actionlint install uninstall clean always
 
 .DEFAULT_GOAL := help
@@ -68,6 +69,8 @@ help:
 	@echo "  make fuzz-long       The same, long, from a fresh seed (ITERATIONS=, SEED=)"
 	@echo "  make bench           The C++ benchmarks (benchmarks/bench_*.cpp), informational"
 	@echo "  make bench-compare   The drivers against the oracles, timed (informational)"
+	@echo "  make compete-build   Build the native head-to-head runners (benchmarks/compete/*_runner.cpp)"
+	@echo "  make compete         Fetch standard datasets, build native runners and run the head-to-head campaign"
 	@echo "  make check-pins      One SciForge version pinned everywhere"
 	@echo "  make version-check   pyproject = __init__ = CMake-derived version"
 	@echo "  make check-commit    Before each commit: format, headers, doc, coverage at 100 %"
@@ -183,6 +186,7 @@ lint:
 	@ls $(LINT_SOURCES) | xargs -P $(JOBS) -I{} clang-tidy --quiet {} -- $(CXXSTD) -I$(CURDIR)/include -I$(SCIFORGE_INCLUDE)
 	@ls python/src/*.cpp | xargs -P $(JOBS) -I{} clang-tidy --quiet {} -- $(CXXSTD) -I$(CURDIR)/include \
 	    -I$(abspath $(SCIFORGE_INCLUDE)) -I$(PYTHON_INCLUDE) -DLOGICAL_VERSION=0 -DPy_LIMITED_API=0x030B0000
+	@ls benchmarks/compete/*_runner.cpp | xargs -P $(JOBS) -I{} clang-tidy --quiet {} -- $(CXXSTD) -I$(CURDIR)/include
 
 lint-gate:
 	@mkdir -p $(BUILD)
@@ -302,6 +306,23 @@ bench-compare: bench-build
 	   echo "── $$script"; \
 	   $(PYRUN) $$script --driver $(BENCH_DIR)/fuzz/$${layer}_driver || exit 1; \
 	 done
+
+# Head-to-head native benchmark campaign against established tools (SAT, Graphs, Prolog, Datalog).
+COMPETE_DIR    := $(BUILD)/compete
+COMPETE_PYTHON ?= $(if $(wildcard /opt/oracles/bin/python),/opt/oracles/bin/python,$(PYTHON))
+COMPETE_ARGS   ?=
+
+compete-fetch:
+	bash benchmarks/compete/fetch.sh
+
+compete-build:
+	$(CMAKE) -S . -B $(COMPETE_DIR) $(CMAKE_CXX) -DCMAKE_BUILD_TYPE=Release -DLOGICAL_BUILD_TESTS=OFF -DLOGICAL_BUILD_COMPETE=ON
+	$(CMAKE) --build $(COMPETE_DIR) --parallel $(JOBS)
+
+compete-run: compete-build
+	$(COMPETE_PYTHON) benchmarks/compete/run.py --build-dir $(COMPETE_DIR)/compete $(COMPETE_ARGS)
+
+compete: compete-fetch compete-build compete-run
 
 # Pin drift: one SciForge version across the workflows, CMake and pyproject's sciforge-build floor, and the sibling
 # checkout at that version (SciForge's tools/check-pins.sh). Skipped with a warning when the tool is absent.

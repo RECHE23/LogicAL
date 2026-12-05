@@ -72,6 +72,7 @@ namespace {
     return d.query("p(3, Y)").front().front() == "8" && d.query("q(X)").size() == 1
            && d.query("r(1, Z)").front().front() == "2";
   }
+
   static_assert(arithmetic_model());
 
   // Each aggregate, by the compiler: count with grouping (an empty group counts 0), sum, max and min.
@@ -89,6 +90,7 @@ namespace {
            && d.query("s(S)").front().front() == "6" && d.query("mx(M)").front().front() == "3"
            && d.query("mn(M)").front().front() == "1";
   }
+
   static_assert(aggregate_model());
 } // namespace
 
@@ -482,10 +484,10 @@ TEST(logic_datalog_arithmetic_errors)
 {
   // Overflow of the 64-bit integers, in every operation that can overflow.
   for (const std::string_view bad : {
-         "p(X) :- X is 9223372036854775807 + 1.", "p(X) :- X is -9223372036854775807 - 2.",
-         "p(X) :- X is 4611686018427387904 * 4.", "p(X) :- X is -9223372036854775808 // -1.",
-         "p(X) :- X is abs(-9223372036854775808).", "p(X) :- Y is -9223372036854775807 - 1, X is -Y.",
-         "p(X) :- X is 1 // 0.", "p(X) :- X is 1 mod 0."}) {
+    "p(X) :- X is 9223372036854775807 + 1.", "p(X) :- X is -9223372036854775807 - 2.",
+    "p(X) :- X is 4611686018427387904 * 4.", "p(X) :- X is -9223372036854775808 // -1.",
+    "p(X) :- X is abs(-9223372036854775808).", "p(X) :- Y is -9223372036854775807 - 1, X is -Y.",
+    "p(X) :- X is 1 // 0.", "p(X) :- X is 1 mod 0."}) {
     EXPECT_THROWS(datalog {bad}.evaluate(), std::invalid_argument);
   }
   // -1 times the most negative integer does not overflow the modulus; a zero is exact.
@@ -600,15 +602,15 @@ TEST(logic_datalog_aggregate_errors)
 {
   // An unknown aggregate, a goal that is not positive, a nested aggregate, an unbound expression variable.
   for (const std::string_view bad : {
-         "p(X, N) :- q(X), aggregate_all(bag(Y), r(X, Y), N). q(1). r(1, 2).",
-         "p(N) :- aggregate_all(foo, q(_), N). q(1).",
-         "p(N) :- aggregate_all(sum(X, X), q(_), N). q(1).",
-         "p(N) :- aggregate_all(V, q(_), N). q(1).",
-         "p(X, N) :- q(X), aggregate_all(count, (r(X, Y), \\+ s(Y)), N). q(1). r(1, 2). s(2).",
-         "p(N) :- aggregate_all(count, aggregate_all(count, q(_), X), N). q(1).",
-         "p(S) :- aggregate_all(sum(W), q(X), S). q(1).",
-         "p(N) :- aggregate_all(count, (q(X), X > Y), N). q(1).",
-         "p(S) :- aggregate_all(sum(X), q(X), S). q(9223372036854775807). q(1)."}) {
+    "p(X, N) :- q(X), aggregate_all(bag(Y), r(X, Y), N). q(1). r(1, 2).",
+    "p(N) :- aggregate_all(foo, q(_), N). q(1).",
+    "p(N) :- aggregate_all(sum(X, X), q(_), N). q(1).",
+    "p(N) :- aggregate_all(V, q(_), N). q(1).",
+    "p(X, N) :- q(X), aggregate_all(count, (r(X, Y), \\+ s(Y)), N). q(1). r(1, 2). s(2).",
+    "p(N) :- aggregate_all(count, aggregate_all(count, q(_), X), N). q(1).",
+    "p(S) :- aggregate_all(sum(W), q(X), S). q(1).",
+    "p(N) :- aggregate_all(count, (q(X), X > Y), N). q(1).",
+    "p(S) :- aggregate_all(sum(X), q(X), S). q(9223372036854775807). q(1)."}) {
     EXPECT_THROWS(datalog {bad}.evaluate(), std::invalid_argument);
   }
   // sum, max and min on an atom; count tolerates them.
@@ -620,7 +622,7 @@ TEST(logic_datalog_aggregate_errors)
   datalog atoms {"q(a). p(N) :- aggregate_all(count, q(X), N)."};
   EXPECT_EQ(flat(atoms.facts("p", 1)), std::string {"1"});
   // Not stratifiable: an aggregate over the head's own stratum, directly or through another relation.
-  datalog self {"p(X, N) :- q(X), aggregate_all(count, p(X, _), N). q(1)."};
+  datalog self     {"p(X, N) :- q(X), aggregate_all(count, p(X, _), N). q(1)."};
   EXPECT_THROWS(self.evaluate(), std::invalid_argument);
   datalog indirect {R"(
     p(X, N) :- q(X), aggregate_all(count, r(X, _), N).
@@ -645,8 +647,8 @@ TEST(logic_datalog_arithmetic_rounds)
   EXPECT(d.evaluated());
   EXPECT_EQ(d.fact_count(), 4001U);
   EXPECT_EQ(flat(d.query("n(X), X > 3998")), std::string {"3999 | 4000"});
-  std::atomic<bool> flag {true};
-  datalog         halted {"n(0). n(Y) :- n(X), X < 50, Y is X + 1."};
+  std::atomic<bool> flag   {true};
+  datalog           halted {"n(0). n(Y) :- n(X), X < 50, Y is X + 1."};
   EXPECT(!halted.evaluate(1000000, &flag));
   EXPECT(!halted.evaluated());
   flag = false;

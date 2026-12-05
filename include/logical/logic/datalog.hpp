@@ -303,17 +303,17 @@ namespace logical::logic {
       std::uint32_t              extra    {no_id}; //!< A built-in's record in `extras_` (`is`, a numeric
                                                    //!< comparison, an aggregate); `no_id` otherwise.
       std::vector<argument>      args;
-      std::vector<std::uint32_t> key;   //!< A positive literal's columns bound when it is reached, in order.
+      std::vector<std::uint32_t> key;              //!< A positive literal's columns bound when it is reached, in order.
     };
     //! \brief What a built-in literal needs beyond `literal`, kept out of it (in `extras_`) so that a literal
     //!        stays exactly one cache line and the join of a program without built-ins is not slowed down.
     struct literal_extra
     {
       aggregate_op               agg {aggregate_op::count};
-      std::vector<arith_step>    expr;  //!< `is`: the right side; a numeric comparison: its left side; an
-                                        //!< aggregate: the expression folded (empty for `count`).
-      std::vector<arith_step>    expr2; //!< A numeric comparison's right side.
-      std::vector<literal>       goal;  //!< An aggregate's goal, planned against the variables bound before it.
+      std::vector<arith_step>    expr;      //!< `is`: the right side; a numeric comparison: its left side; an
+                                            //!< aggregate: the expression folded (empty for `count`).
+      std::vector<arith_step>    expr2;     //!< A numeric comparison's right side.
+      std::vector<literal>       goal;      //!< An aggregate's goal, planned against the variables bound before it.
       std::vector<std::uint32_t> expr_vars; //!< An aggregate: the variable indices of `expr`, first-use order.
     };
     struct rule
@@ -578,7 +578,7 @@ namespace logical::logic {
     //! \brief The id of the integer constant `v`, interning it on first sight (arithmetic creates constants).
     constexpr std::uint32_t integer_constant(std::int64_t v)
     {
-      std::string key {"i"};
+      std::string key    {"i"};
       detail::append_integer(key, v);
       const symbol_id id {constant_keys_.intern(key)};
       if (id == constants_.size()) {
@@ -924,7 +924,7 @@ namespace logical::logic {
                                   const std::vector<bool>& bound_before)
     {
       std::vector<bool> bound {bound_before};
-      literal_extra&    x {extras_[l.extra]};
+      literal_extra&    x     {extras_[l.extra]};
       x.goal = order(std::move(x.goal), bound, true);
       if (!expr_bound(x.expr, bound)) {
         refuse("unsafe aggregate: a variable of the aggregate's expression is not bound by its goal or before it");
@@ -954,7 +954,7 @@ namespace logical::logic {
                                         while (progress) {
                                           progress = false;
                                           for (std::size_t k {0}; k < waiting.size(); ++k) {
-                                            literal& l {waiting[k]};
+                                            literal& l     {waiting[k]};
                                             bool     ready {false};
                                             if (l.kind == literal_kind::arithmetic) {
                                               ready = expr_bound(extras_[l.extra].expr, bound);
@@ -1013,7 +1013,7 @@ namespace logical::logic {
       if (!waiting.empty()) {
         refuse(goal ? "unsafe aggregate goal: a variable of a comparison or `is` is not bound"
                     : "unsafe clause: a variable of a negated literal, a comparison or `is` is not bound by a "
-                      "positive literal");
+               "positive literal");
       }
       return out;
     }
@@ -1071,17 +1071,17 @@ namespace logical::logic {
       // variable local to a goal is existential (as in SWI-Prolog): it is never bound in an answer.
       std::vector<bool> outside(q.body.variables, false);
       auto              mark      = [&](const argument& a) {
-                       if (a.variable) {
-                         outside[a.id] = true;
-                       }
-                     };
+                                      if (a.variable) {
+                                        outside[a.id] = true;
+                                      }
+                                    };
       auto              mark_expr = [&](const std::vector<arith_step>& e) {
-                       for (const arith_step& step : e) {
-                         if (step.push) {
-                           mark(step.arg);
-                         }
-                       }
-                     };
+                                      for (const arith_step& step : e) {
+                                        if (step.push) {
+                                          mark(step.arg);
+                                        }
+                                      }
+                                    };
       for (const literal& l : q.body.body) {
         for (const argument& a : l.args) {
           mark(a);
@@ -1239,7 +1239,7 @@ namespace logical::logic {
      */
     template <typename Lookup>
     [[nodiscard]] constexpr std::int64_t eval_arith(const std::vector<arith_step>& e,
-                                                    Lookup&&                     constant_of)
+                                                    Lookup&&                       constant_of)
     {
       arith_values_.clear();
       for (std::size_t k {0}; k < e.size(); ++k) {
@@ -1322,7 +1322,7 @@ namespace logical::logic {
 
     //! \brief The value of one side of a numeric comparison: read directly when it is a single term (the common
     //!        case), evaluated otherwise.
-    [[nodiscard]] constexpr std::int64_t operand(const std::vector<arith_step>&   e,
+    [[nodiscard]] constexpr std::int64_t operand(const std::vector<arith_step>&    e,
                                                  const std::vector<std::uint32_t>& binding)
     {
       if (e.size() == 1) {
@@ -1350,8 +1350,8 @@ namespace logical::logic {
       }
       if (numeric(l.op)) {
         const literal_extra& sides {extras_[l.extra]};
-        const std::int64_t   x {operand(sides.expr, binding)};
-        const std::int64_t   y {operand(sides.expr2, binding)};
+        const std::int64_t   x     {operand(sides.expr, binding)};
+        const std::int64_t   y     {operand(sides.expr2, binding)};
         switch (l.op) {
           case compare_op::less:
             return x < y;
@@ -1442,7 +1442,7 @@ namespace logical::logic {
                                    sink&                         out)
     {
       const literal_extra& x {extras_[l.extra]};
-      literal inner_head; // its args: the variables the aggregate's expression reads, for the rows
+      literal              inner_head; // its args: the variables the aggregate's expression reads, for the rows
       for (const std::uint32_t v : x.expr_vars) {
         inner_head.args.push_back({.variable = true, .id = v});
       }
@@ -1466,14 +1466,14 @@ namespace logical::logic {
           const arith_step& s {x.expr[k]};
           if (s.push && s.arg.variable) {
             agg_cols_[k] =
-                static_cast<std::uint32_t>(std::ranges::find(x.expr_vars, s.arg.id) - x.expr_vars.begin());
+              static_cast<std::uint32_t>(std::ranges::find(x.expr_vars, s.arg.id) - x.expr_vars.begin());
           }
         }
         for (std::size_t r {0}; r < inner.produced; ++r) {
           const std::int64_t folded {eval_arith(x.expr, [&](const argument& a, std::size_t k) {
-                                                      return a.variable ? agg_rows_[(r * width) + agg_cols_[k]]
+                                                  return a.variable ? agg_rows_[(r * width) + agg_cols_[k]]
                                                                         : a.id;
-                                                    })};
+                                                })};
           if (x.agg == aggregate_op::sum) {
             const std::optional<std::int64_t> sum {detail::checked(detail::arith::add, value, folded)};
             if (!sum) {
@@ -1836,15 +1836,15 @@ namespace logical::logic {
     std::vector<compiled_query>                      queries_;
     bool                                             evaluated_ {false};
     evaluation                                       progress_;
-    std::vector<std::uint32_t>                       trail_;   //!< The variables a join bound, to unbind.
-    std::vector<std::uint32_t>                       scratch_; //!< A negated literal's values.
+    std::vector<std::uint32_t>                       trail_;        //!< The variables a join bound, to unbind.
+    std::vector<std::uint32_t>                       scratch_;      //!< A negated literal's values.
     std::vector<std::int64_t>                        arith_values_; //!< The stack of an arithmetic evaluation.
     std::vector<std::uint32_t>                       agg_rows_;     //!< An aggregate's rows (its expr's variables).
     std::vector<std::uint32_t>                       agg_cols_;     //!< An aggregate expr's steps: their row column.
     std::vector<range>                               agg_ranges_;   //!< An aggregate goal's ranges (whole relations).
-    std::vector<std::uint32_t>                       rank_;    //!< Per constant: its rank in the answers' order.
-    std::vector<std::uint32_t>                       by_rank_; //!< Per rank: the constant.
-    std::vector<std::string>                         text_;    //!< Per constant: its text.
+    std::vector<std::uint32_t>                       rank_;         //!< Per constant: its rank in the answers' order.
+    std::vector<std::uint32_t>                       by_rank_;      //!< Per rank: the constant.
+    std::vector<std::string>                         text_;         //!< Per constant: its text.
   };
 } // namespace logical::logic
 

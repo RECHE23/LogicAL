@@ -17,21 +17,23 @@ Reproduce with `PYTHONPATH=python .venv/bin/python benchmarks/py_bench_compare.p
 ## Native head-to-head (standard instances)
 
 LogicAL's C++ against the reference native tools of each field, on standard instance sets, every answer checked
-(SAT models verified, Prolog solution counts, graph results, Datalog relation hashes): `make compete` in
+(SAT models verified, Prolog solution counts, graph results, Datalog relation hashes, CSP statuses and objectives): `make compete` in
 `benchmarks/compete/` (see its README). The full tables are in `benchmarks/compete/reports/`.
 
 - **Date:** 2026-12-05. **Machine:** Intel i7-9700T, 4 cores of an LXC container, 8 GB, Linux 7.0; GCC 15 `-O2`.
 - **Method:** median of 3 runs, 60 s timeout. SAT and Datalog: wall clock of each process (parse, solve, output) for
   every tool. Graphs: the algorithm alone, the graph already loaded, for every tool. Prolog: the query alone, the
   program already consulted, for both. Soufflé is measured twice: interpreted, and compiled to C++ ahead of time
-  (compilation not timed).
+  (compilation not timed). CSP: each solver's FlatZinc executable on its own flattened model (flattening not timed),
+  Gecode and CP-SAT on one thread.
 
 | Domain | Instances | Competitors | LogicAL / best (geomean) | Disagreements |
 | --- | ---: | --- | ---: | ---: |
 | SAT: SATLIB uf250, flat200, logistics, bmc, pigeonhole, parity, sgen | 55 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 1.33x | 0 |
 | Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | igraph 1.0, networkit 11.3, networkx 3.7 | 0.32x | 0 |
-| Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 3.29x | 0 |
+| Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 1.84x | 0 |
 | Datalog: transitive closure, same generation on SNAP; Soufflé examples | 10 | Soufflé 2.5 (interpreted and compiled) | 0.71x | 0 |
+| CSP: MiniZinc Challenge 2022–2025, 25 instances of 19 problems | 25 | Gecode 6.6, Chuffed 0.14, OR-Tools CP-SAT 9.15 | 2.25x (19 solved) | 0 |
 
 Below 1 LogicAL is faster than the best competitor. What the numbers say:
 
@@ -41,11 +43,17 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
   elimination, vivification, subsumption) that Kissat and CaDiCaL run and LogicAL does not yet.
 - **Graphs:** 2–8x faster than igraph and networkit on traversal, components, bridges and spanning trees; level with
   them on Dijkstra and max-flow (0.6–0.9x), except max-flow on ca-GrQc where igraph's push-relabel wins (2.2x).
-- **Prolog:** 2–6x slower than SWI-Prolog, a WAM compiler with first-argument indexing; LogicAL interprets clauses
-  over a term store. The widest gaps (nreverse 5.9x, meta_qsort 5.1x) are list-heavy deterministic code.
+- **Prolog:** 1.84x SWI-Prolog's time (3.29x before the engine work of 2026-12-05); faster than SWI on crypt, query
+  and sendmore (0.83–0.97x), within 2x on most of the suite. The widest gaps (nreverse 3.8x, meta_qsort 3.3x) are
+  list-heavy deterministic code, where SWI's WAM compiles clauses and LogicAL still copies terms at each call.
 - **Datalog:** faster than compiled Soufflé on 8 of 10 programs (0.39–0.92x), level on one (1.0x), behind on one
   (family, 1.1x), and 1.4–3.5x faster than interpreted Soufflé.
-- **Constraints (MiniZinc Challenge):** not yet compared: LogicAL has no FlatZinc front-end.
+- **Constraints (MiniZinc Challenge):** through the FlatZinc front-end (`minizinc --solver logical`). LogicAL proves
+  19 of 25 instances, Gecode 25, Chuffed 24, CP-SAT 23. On the instances LogicAL solves, against each solver alone
+  (geomean): 0.57x Gecode, 0.98x Chuffed, 0.43x CP-SAT; far ahead on table-layout (0.03x), roster, sudoku and
+  word-eq. Behind on search-heavy optimisation where lazy clause generation (Chuffed) or LP/SAT relaxations
+  (CP-SAT) prune what plain propagation cannot (hitori, mrcpsp, kidney-exchange, pennies-opt n7), and on models
+  that rely on their search annotations, which LogicAL ignores (portal, rotating workforce).
 
 ## Satisfiability
 

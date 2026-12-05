@@ -265,11 +265,11 @@ def run_sat_once(tool: str, binary: str, cnf_path: Path, instance_id: str, timeo
             return {
                 "status": "ok" if ans in ("SAT", "UNSAT") else "error",
                 "answer": ans,
-                "seconds": float(data["seconds"]),
+                "seconds": res.wall_seconds,  # process wall clock, as for the competitors
                 "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
                 "verified": verified,
                 "verify_msg": v_msg,
-                "extra": {k: data[k] for k in ("solve_seconds", "vars", "clauses", "conflicts") if k in data},
+                "extra": {k: data[k] for k in ("seconds", "solve_seconds", "vars", "clauses", "conflicts") if k in data},
             }
 
         if tool in ("kissat", "cadical"):
@@ -458,6 +458,21 @@ def run_prolog_once(
 # ---------------------------------------------------------------------------
 # Datalog runner wrappers
 # ---------------------------------------------------------------------------
+_SOUFFLE_CACHE: Dict[str, Optional[Path]] = {}
+
+
+def souffle_compiled(binary: str, program: Path, timeout_s: float) -> Optional[Path]:
+    """Compiles a Soufflé program to a native executable once (cached); None if compilation fails."""
+    key = str(program)
+    if key not in _SOUFFLE_CACHE:
+        out_dir = SCRIPT_DIR / "results" / "souffle-bin"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        exe = out_dir / program.stem
+        res = run_proc([binary, "-o", str(exe), str(program)], max(timeout_s, 600.0))
+        _SOUFFLE_CACHE[key] = exe if (res.returncode == 0 and exe.exists()) else None
+    return _SOUFFLE_CACHE[key]
+
+
 def run_datalog_once(
     tool: str,
     binary: str,
@@ -490,14 +505,20 @@ def run_datalog_once(
         return {
             "status": "ok" if ans.startswith("tuples=") else "error",
             "answer": ans,
-            "seconds": float(data["seconds"]),
+            "seconds": res.wall_seconds,  # process wall clock, as for souffle
             "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
             "verified": ans.startswith("tuples="),
-            "extra": {k: data[k] for k in ("parse_seconds", "eval_seconds", "query_seconds", "total_facts") if k in data},
+            "extra": {k: data[k] for k in ("seconds", "parse_seconds", "eval_seconds", "query_seconds", "total_facts") if k in data},
         }
 
-    if tool == "souffle":
-        cmd = [binary, "-F", str(data_dir / item["facts_dir"]), str(data_dir / item["souffle_path"])]
+    if tool in ("souffle", "souffle-compiled"):
+        if tool == "souffle":  # the interpreter: parsing and planning the program are part of the run
+            cmd = [binary, "-F", str(data_dir / item["facts_dir"]), str(data_dir / item["souffle_path"])]
+        else:  # the program compiled to C++ once, outside the timing (Soufflé's fastest mode)
+            exe = souffle_compiled(binary, data_dir / item["souffle_path"], timeout_s)
+            if exe is None:
+                return {"status": "error", "answer": "ERROR(compile)", "seconds": 0.0, "peak_rss_kb": 0}
+            cmd = [str(exe), "-F", str(data_dir / item["facts_dir"])]
         res = run_proc(cmd, timeout_s)
         if res.timed_out:
             return {"status": "timeout", "answer": "TIMEOUT", "seconds": timeout_s, "peak_rss_kb": res.peak_rss_kb}
@@ -807,6 +828,7 @@ def run_datalog_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path
     souffle_bin = shutil.which("souffle")
     if souffle_bin:
         tools.append(("souffle", souffle_bin))
+        tools.append(("souffle-compiled", souffle_bin))
     else:
         skipped["souffle"] = "binary not found on PATH (using Python semi-naive baseline)"
     tools.append(("py-seminaive", oracle_python))

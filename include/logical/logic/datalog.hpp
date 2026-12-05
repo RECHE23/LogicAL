@@ -1239,7 +1239,7 @@ namespace logical::logic {
      */
     template <typename Lookup>
     [[nodiscard]] constexpr std::int64_t eval_arith(const std::vector<arith_step>& e,
-                                                    Lookup&&                       constant_of)
+                                                    const Lookup&                  constant_of)
     {
       arith_values_.clear();
       for (std::size_t k {0}; k < e.size(); ++k) {

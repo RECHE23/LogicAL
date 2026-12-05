@@ -9,5 +9,6 @@
 #include "bitset.hpp"
 #include "freeze.hpp"
 #include "random.hpp"
+#include "stop.hpp"
 
 #endif // LOGICAL_CORE_CORE_HPP

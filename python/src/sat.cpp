@@ -267,7 +267,7 @@ namespace logical_binding {
                           while (true) {
                             const std::uint64_t step {left == ls::unlimited ? conflicts_per_step : std::min(left, conflicts_per_step)};
                             const std::uint64_t before {self.solver.stats().conflicts};
-                            status = without_gil(release, [&] { return self.solver.solve(assumed, step); });
+                            status    = without_gil(release, [&] { return self.solver.solve(assumed, step, &self.interrupted); });
                             if (status != ls::status::unknown) {
                               break;
                             }

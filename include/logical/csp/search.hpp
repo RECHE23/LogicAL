@@ -30,11 +30,16 @@
 #include <vector>
 
 #include "../core/random.hpp"
+#include "../core/stop.hpp"
 #include "domain.hpp"
 #include "engine.hpp"
 #include "model.hpp"
 
 namespace logical::csp {
+
+  using ::logical::stop_flag;
+  using ::logical::stop_poll_interval;
+  using ::logical::stop_requested;
 
   //! \brief The answer of a search.
   enum class status : std::uint8_t
@@ -189,8 +194,10 @@ namespace logical::csp {
       }
 
       //! \brief Searches on from where the last call stopped (from the root on the first call), until a solution,
-      //!        the end of the search, a budget, or `slice_end` nodes in all.
-      constexpr step next(std::uint64_t slice_end = unlimited)
+      //!        the end of the search, a budget, `slice_end` nodes, or the stop flag, whichever comes first.
+      //!        Polls the stop flag every 256 nodes and every 256 propagations.
+      constexpr step next(std::uint64_t slice_end          = unlimited,
+                          stop_flag     stop               = nullptr)
       {
         if (!started_) {
           started_ = true;
@@ -204,12 +211,19 @@ namespace logical::csp {
             return step::exhausted;
           }
         }
+        const std::uint64_t nodes_at_start {stats_.nodes};
+        const std::uint64_t props_at_start {engine_.propagations()};
         while (true) {
           if (stats_.nodes >= options_.max_nodes || stats_.fails >= options_.max_fails) {
             return step::limit;
           }
           if (stats_.nodes >= slice_end) {
             return step::paused;
+          }
+          if (((stats_.nodes - nodes_at_start) & 0xFFU) == 0 || ((engine_.propagations() - props_at_start) & 0xFFU) == 0) {
+            if (stop_requested(stop)) {
+              return step::paused;
+            }
           }
           if (restarts_ && since_restart_ >= options_.restart_scale * luby(stats_.restarts)) {
             restart();
@@ -431,16 +445,17 @@ namespace logical::csp {
     {}
 
     /*!
-     * \brief Searches for at most \p slice_nodes more decisions toward the answer of `solve`.
+     * \brief Searches for at most \p slice_nodes more decisions toward the answer of `solve`, with optional stop.
      * \return `satisfiable` with a solution (for an optimisation, the best so far), `optimal`, `unsatisfiable`, or
      *         `unknown`; the answer is final once `finished()`, otherwise the slice ended and `run` goes on.
      * \throws std::invalid_argument if the searcher is for an enumeration.
      */
-    constexpr status run(std::uint64_t slice_nodes = unlimited)
+    constexpr status run(std::uint64_t slice_nodes          = unlimited,
+                         stop_flag     stop                 = nullptr)
     {
       require(search_goal::solve, "logical::csp::searcher::run: the searcher is for an enumeration");
       while (!finished_) {
-        const detail::step s {search_.next(slice_end(slice_nodes))};
+        const detail::step s {search_.next(slice_end(slice_nodes), stop)};
         if (s == detail::step::solution) {
           search_.found();
           best_.values = search_.values();
@@ -463,8 +478,12 @@ namespace logical::csp {
           best_.status = incumbent_ ? status::optimal : status::unsatisfiable; // a satisfaction search stops at
                                                                                // its first solution
         }
+        else if (s == detail::step::limit) {
+          finished_    = true;
+          best_.status = incumbent_ ? status::satisfiable : status::unknown;
+        }
         else {
-          finished_    = s == detail::step::limit;
+          // s == detail::step::paused: the slice ended, search continues
           best_.status = incumbent_ ? status::satisfiable : status::unknown;
         }
         break;
@@ -480,7 +499,8 @@ namespace logical::csp {
      *         `max_solutions` solutions were listed.
      * \throws std::invalid_argument if the searcher is for a solve.
      */
-    constexpr status next_solution(std::uint64_t slice_nodes = unlimited)
+    constexpr status next_solution(std::uint64_t slice_nodes          = unlimited,
+                                   stop_flag     stop                 = nullptr)
     {
       require(search_goal::enumerate, "logical::csp::searcher::next_solution: the searcher is for a solve");
       if (finished_) {
@@ -490,7 +510,7 @@ namespace logical::csp {
         finished_ = true;
         return status::unknown;
       }
-      const detail::step s {search_.next(slice_end(slice_nodes))};
+      const detail::step s {search_.next(slice_end(slice_nodes), stop)};
       if (s == detail::step::solution) {
         search_.found();
         solution_ = search_.values();

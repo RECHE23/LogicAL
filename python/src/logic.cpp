@@ -507,12 +507,10 @@ namespace logical_binding {
     }
 
     /*!
-     * The inferences of a query's first run. A query runs under a budget that grows fourfold, from this, up to the
-     * caller's own: between two runs it looks at Ctrl-C and LogicProgram.interrupt(), and each run replays the answers
-     * already given (Prolog's search is deterministic) before producing new ones. The reruns cost at most a third of
-     * the last run again; a query done within this many inferences (a fraction of a second) runs once.
+     * The inferences per slice when no inference budget is set. The query runs slice by slice, checking for
+     * interrupts between slices. This size is chosen to allow responsive interrupts while keeping overhead low.
      */
-    constexpr std::size_t first_run_inferences {std::size_t {1} << 18U};
+    constexpr std::size_t slice_inferences {std::size_t {1} << 18U}; // 262144 inferences
 
     //! A query's search, kept between the batches of its answers.
     struct query_box
@@ -523,7 +521,6 @@ namespace logical_binding {
       ll::sld_options               options;
       std::size_t                   limit; // the caller's inference budget
       std::optional<ll::sld_engine> engine;
-      std::size_t                   given       {0};
       std::size_t                   runs        {0};
       ll::sld_status                status      {ll::sld_status::running};
       std::string                   message;
@@ -540,7 +537,7 @@ namespace logical_binding {
       // The flag does not move: a box moves only before it is shared (into its Python object).
       query_box(query_box&& other) noexcept
         : owner {std::move(other.owner)}, program {std::move(other.program)}, goal {std::move(other.goal)},
-          options {other.options}, limit {other.limit}, engine {std::move(other.engine)}, given {other.given},
+          options {other.options}, limit {other.limit}, engine {std::move(other.engine)},
           runs {other.runs}, status {other.status}, message {std::move(other.message)}, interrupted {other.interrupted}
       {}
 
@@ -549,22 +546,16 @@ namespace logical_binding {
       query_box& operator=(query_box&&)      = delete;
       ~query_box()                           = default;
 
-      //! A new run under `budget` inferences, the answers already given replayed.
-      void start(std::size_t budget)
+      //! Start the engine on the first call.
+      void start_if_needed()
       {
-        options.max_inferences = budget;
-        on_reader_stack(goal.size(), [&] {
-                          engine.emplace(*program, goal, options);
-                          return 0;
-                        });
-        ++runs;
-        without_gil(given > 0, [&] {
-                      for (std::size_t i {0}; i < given; ++i) {
-                        if (!engine->next()) {
-                          break; // cannot happen: a larger budget replays every answer a smaller one gave
-                        }
-                      }
-                    });
+        if (!engine) {
+          on_reader_stack(goal.size(), [&] {
+                            engine.emplace(*program, goal, options);
+                            return 0;
+                          });
+          ++runs;
+        }
       }
     };
 
@@ -596,7 +587,8 @@ namespace logical_binding {
                           }
                           box.interrupted.store(false, std::memory_order_release);
                           query_box q {program, std::move(snapshot), std::string {goal}, options};
-                          logic_checked([&] { q.start(std::min(q.limit, first_run_inferences)); });
+                          // Create engine eagerly to validate the goal syntax
+                          logic_checked([&] { q.start_if_needed(); });
                           return q;
                         });
     }
@@ -610,8 +602,13 @@ namespace logical_binding {
                           const std::size_t wanted {read_count(count, "count", std::size_t {1} << 24U)};
                           ref               batch {checked(PyList_New(0))};
                           std::size_t       taken {0};
+                          program_box&      program_box_ref {program_of(self.owner.get())};
+
                           while (taken < wanted && self.status == ll::sld_status::running) {
-                            std::optional<ll::sld_answer> answer {without_gil(true, [&] { return self.engine->next(); })};
+                            // Run for at most slice_inferences more inferences
+                            std::optional<ll::sld_answer> answer {without_gil(true, [&] {
+                                                                                return self.engine->next(slice_inferences, &program_box_ref.interrupted);
+                                                                              })};
                             if (answer) {
                               ref dict {checked(PyDict_New())};
                               for (const ll::sld_binding& b : answer->bindings) {
@@ -623,27 +620,28 @@ namespace logical_binding {
                               if (PyList_Append(batch.get(), dict.get()) != 0) {
                                 throw sb::error_already_set {};
                               }
-                              ++self.given;
                               ++taken;
                               continue;
                             }
+
                             const ll::sld_status ended {self.engine->status()};
-                            const std::size_t    budget {self.options.max_inferences};
-                            if (ended == ll::sld_status::inference_limit && budget < self.limit) {
+                            if (ended == ll::sld_status::paused) {
+                              // Slice limit reached, check for interrupts before continuing
                               if (PyErr_CheckSignals() != 0) {
                                 throw sb::error_already_set {};
                               }
-                              if (program_of(self.owner.get()).interrupted.load(std::memory_order_acquire)) {
+                              if (program_box_ref.interrupted.load(std::memory_order_acquire)) {
                                 self.interrupted = true;
                                 self.status      = ll::sld_status::inference_limit;
                                 break;
                               }
-                              const std::size_t next_budget {budget > self.limit / 4 ? self.limit : budget * 4};
-                              self.start(next_budget);
+                              // Continue to next slice
                               continue;
                             }
+
                             self.status  = ended;
                             self.message = self.engine->message();
+                            break;
                           }
                           return batch.release();
                         });

@@ -22,6 +22,7 @@
 #define LOGICAL_LOGIC_DATALOG_HPP
 
 #include "parser.hpp"
+#include "sld.hpp"
 #include "term.hpp"
 
 #include <algorithm>
@@ -36,7 +37,13 @@
 #include <utility>
 #include <vector>
 
+#include "../core/stop.hpp"
+
 namespace logical::logic {
+
+  using ::logical::stop_flag;
+  using ::logical::stop_poll_interval;
+  using ::logical::stop_requested;
 
   /*!
    * \brief A Datalog program and, once evaluated, its perfect model.
@@ -99,10 +106,12 @@ namespace logical::logic {
      * \brief Advances the computation of the perfect model by at most `max_rounds` rounds of semi-naive iteration
      *        (one round runs every rule of a recursive component once), resuming where the previous call stopped.
      * \param max_rounds The rounds allowed in this call; 0 only reports.
+     * \param stop       A pointer to an atomic<bool> stop flag, or nullptr if no flag.
      * \return Whether the model is complete. While it is not, queries finish it first.
      * \throws std::invalid_argument As `evaluate()`.
      */
-    constexpr bool evaluate(std::size_t max_rounds)
+    constexpr bool evaluate(std::size_t max_rounds,
+                            stop_flag   stop = nullptr)
     {
       if (evaluated_) {
         return true;
@@ -117,6 +126,11 @@ namespace logical::logic {
       while (progress_.component < progress_.order.size()) {
         if (rounds == max_rounds) {
           return false;
+        }
+        if ((rounds & 0xFFU) == 0) {
+          if (stop_requested(stop)) {
+            return false;
+          }
         }
         if (evaluate_round()) {
           ++progress_.component;

@@ -140,7 +140,8 @@ class TestProgram(unittest.TestCase):
         self.assertGreater(r.inferences, 300000)
         q = p.query("count(300000)", max_inferences=None)
         self.assertEqual(list(q), [{}])
-        self.assertGreater(q._native.state()[3], 1)  # several runs, doubling
+        self.assertEqual(q._native.state()[0], "exhausted")  # search completed
+        self.assertGreater(q._native.state()[1], 300000)  # inferences exceeded the count
         self.assertIn("exhausted", repr(p.solve_all("app([], [], X)")))
 
     def test_runs_replay_the_answers_given(self):

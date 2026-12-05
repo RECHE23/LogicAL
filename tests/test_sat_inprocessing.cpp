@@ -67,6 +67,39 @@ namespace {
   static_assert(constexpr_inprocessing_roundtrip());
 } // namespace
 
+TEST(preprocessing_empty_solver_and_multiple_bve_units)
+{
+  sat::solver_options empty_options {};
+  empty_options.preprocess = true;
+  sat::solver empty_solver          {empty_options};
+  EXPECT(empty_solver.solve() == sat::status::satisfiable);
+
+  sat::solver_options options {};
+  options.preprocess = true;
+  options.probe      = false;
+  options.subsume    = false;
+  sat::solver solver {options};
+  solver.freeze(0);
+  solver.freeze(1);
+  solver.add_clause({pos(2), pos(0)});
+  solver.add_clause({pos(2), pos(1)});
+  solver.add_clause({neg(2), pos(0)});
+  solver.add_clause({neg(2), pos(1)});
+  solver.add_clause({neg(0), pos(1)});
+  EXPECT(solver.solve() == sat::status::satisfiable);
+  EXPECT(solver.stats().eliminated_vars == 1);
+
+  sat::solver_options probe_options {};
+  probe_options.preprocess = true;
+  probe_options.subsume    = false;
+  probe_options.eliminate  = false;
+  sat::solver probed {probe_options};
+  probed.add_clause({neg(0), pos(1)});
+  probed.add_clause({pos(0), pos(1)});
+  EXPECT(probed.solve() == sat::status::satisfiable);
+  EXPECT(probed.stats().probed_units == 1);
+}
+
 TEST(differential_random_formulas_match_baseline_and_certify_answers)
 {
   // Compare full pre/inprocessing and each individual option toggle against plain CDCL on random mixed CNFs,

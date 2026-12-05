@@ -3,7 +3,7 @@
 //   {"tool":"logical","instance":...,"answer":...,"seconds":...,"peak_rss_kb":...}
 //
 // Usage:
-//   sat_runner <file.cnf> [--model-out <path>] [--luby] [--instance <name>]
+//   sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]
 #include "common.hpp"
 
 #include <logical/sat/sat.hpp>
@@ -43,7 +43,8 @@ int main(int    argc,
          char** argv)
 {
   if (argc < 2) {
-    (void)std::fprintf(stderr, "usage: sat_runner <file.cnf> [--model-out <path>] [--luby] [--instance <name>]\n");
+    (void)std::fprintf(stderr,
+                       "usage: sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]\n");
     return 2;
   }
   const std::string   cnf_path {argv[1]};
@@ -61,6 +62,10 @@ int main(int    argc,
     }
     else if (arg == "--luby") {
       options.restarts = sat::restart_policy::luby;
+    }
+    else if (arg == "--simplify") {
+      options.preprocess = true;
+      options.inprocess  = true;
     }
     else if (arg == "--no-preprocess") {
       options.preprocess = false;

@@ -160,5 +160,22 @@ fetch_pinned "souffle-bench-acd6b9ec.tar.gz" \
   "https://github.com/souffle-lang/benchmarks/archive/acd6b9ec5043109fc1e6674e759a86164634e70b.tar.gz" \
   "89c226c5cd401802b9fdc75d681b098571e8e499a5e2cb816ec0a4498b8453df"
 
+echo "==> Fetching pinned MiniZinc Challenge (2022-2025) benchmark archives"
+fetch_pinned "mznc2022_probs.tar.gz" \
+  "https://www.minizinc.org/challenge/2022/mznc2022_probs.tar.gz" \
+  "69bcca556430e9d264cc0be71eeff9bde5e10ee7f48a681642cf4712ec47b535"
+
+fetch_pinned "mznc2023_probs.tar.gz" \
+  "https://www.minizinc.org/challenge/2023/mznc2023_probs.tar.gz" \
+  "446e2bb2738debc5eedd77c4e04ea626afeacd17eec01fb510eb962a60c2be8f"
+
+fetch_pinned "mznc2024_probs.tar.gz" \
+  "https://www.minizinc.org/challenge/2024/mznc2024_probs.tar.gz" \
+  "eed81fc24d43488d013145345fe53b9db792fb9d1fbe419f6ed9512d6bdda715"
+
+fetch_pinned "mznc2025_probs.tar.gz" \
+  "https://www.minizinc.org/challenge/2025/mznc2025_probs.tar.gz" \
+  "6ee42441936b7c301c554fbb2cd9e726bba67fb9c3fed003f64b6c0d00d99945"
+
 echo "==> Unpacking and preparing manifests in ${DATA_DIR}"
 "$PYTHON" "${SCRIPT_DIR}/prepare_data.py" --archives "$ARCHIVES" --data-dir "$DATA_DIR"

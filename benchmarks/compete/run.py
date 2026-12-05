@@ -6,6 +6,7 @@ Domains covered:
   - graph:   LogicAL graph_runner vs networkx and (when installed) igraph, networkit
   - prolog:  LogicAL prolog_runner vs swipl (solution count verification + calibrated execution)
   - datalog: LogicAL datalog_runner vs souffle (when installed) and a Python semi-naive baseline
+  - csp:     LogicAL csp_runner vs Gecode, Chuffed, and OR-Tools CP-SAT (1 thread) on MiniZinc Challenge instances
 
 Writes per-domain JSONL records to <out-dir>/<domain>.jsonl and a Markdown report to <report>.
 
@@ -574,6 +575,249 @@ def run_datalog_once(
     raise ValueError(f"unknown datalog tool {tool}")
 
 
+def detect_minizinc(override: Optional[str] = None) -> Optional[str]:
+    if override:
+        return override
+    found = shutil.which("minizinc")
+    if found:
+        return found
+    local = Path.home() / ".local" / "opt" / "minizinc" / "bin" / "minizinc"
+    if local.is_file() and os.access(local, os.X_OK):
+        return str(local)
+    return None
+
+
+def detect_fzn_binary(mzn_bin: Optional[str], exe_name: str) -> Optional[str]:
+    if mzn_bin:
+        sibling = Path(mzn_bin).resolve().parent / exe_name
+        if sibling.is_file() and os.access(sibling, os.X_OK):
+            return str(sibling)
+    return shutil.which(exe_name)
+
+
+# ---------------------------------------------------------------------------
+# CSP (MiniZinc / FlatZinc) flattening & solver wrappers
+# ---------------------------------------------------------------------------
+def detect_fzn_solve_kind(fzn_path: Path) -> str:
+    """Inspects the trailing solve item of a .fzn file to determine 'minimize', 'maximize', or 'satisfy'."""
+    with fzn_path.open("rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        size = fh.tell()
+        fh.seek(max(0, size - 4096))
+        tail = fh.read().decode("utf-8", errors="ignore")
+    m = re.search(r"(?m)^\s*solve\b[^;]*\b(minimize|maximize|satisfy)\b", tail)
+    return m.group(1) if m else "satisfy"
+
+
+def flatten_for_solver(
+    mzn_bin: str,
+    solver_spec: str,
+    mzn_path: Path,
+    data_path: Optional[Path],
+    fzn_out: Path,
+    ozn_out: Path,
+    timeout_s: float = 120.0,
+) -> Tuple[bool, str]:
+    """Flattens a MiniZinc model+data once for a solver library (outside solver timing)."""
+    fzn_out.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        mzn_bin,
+        "-c",
+        "--solver",
+        solver_spec,
+        "--output-mode",
+        "dzn",
+        "--output-objective",
+        "--fzn",
+        str(fzn_out),
+        "--ozn",
+        str(ozn_out),
+        str(mzn_path),
+    ]
+    if data_path is not None:
+        cmd.append(str(data_path))
+    res = run_proc(cmd, timeout_s)
+    if res.timed_out:
+        return False, "flatten timeout"
+    if res.returncode != 0 or not fzn_out.exists() or not ozn_out.exists():
+        return False, (res.stderr or res.stdout).strip()[:240]
+    return True, "ok"
+
+
+def decode_fzn_output(
+    mzn_bin: str,
+    ozn_path: Path,
+    raw_stdout: str,
+    solve_kind: str,
+) -> Tuple[str, Optional[int]]:
+    """Decodes raw FlatZinc stdout via `minizinc --ozn-file` (outside timing)."""
+    if "=====UNSATISFIABLE=====" in raw_stdout:
+        return "UNSAT", None
+    if "----------" not in raw_stdout:
+        return "UNKNOWN", None
+    parts = raw_stdout.split("----------")
+    complete = "==========" in parts[-1]
+    is_opt = solve_kind in ("minimize", "maximize")
+    if not is_opt:
+        return "SAT", None
+    sample = parts[-2] + "\n----------\n"
+    obj: Optional[int] = None
+    try:
+        dec = subprocess.run(
+            [mzn_bin, "--ozn-file", str(ozn_path)],
+            input=sample,
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+        )
+        if dec.returncode == 0:
+            m = re.search(r"(?m)^_objective\s*=\s*(-?\d+)\s*;", dec.stdout)
+            if m:
+                obj = int(m.group(1))
+    except Exception:
+        pass
+    return ("OPTIMAL" if complete else "SAT"), obj
+
+
+def run_csp_once(
+    tool: str,
+    binary: str,
+    mzn_bin: str,
+    fzn_path: Path,
+    ozn_path: Path,
+    solve_kind: str,
+    instance_id: str,
+    timeout_s: float,
+) -> Dict[str, Any]:
+    is_opt = solve_kind in ("minimize", "maximize")
+    timeout_ms = max(1, int(timeout_s * 1000))
+
+    if tool == "logical":
+        cmd = [binary, "-t", str(timeout_ms), "--instance", instance_id]
+        if is_opt:
+            cmd.append("-a")
+        cmd.append(str(fzn_path))
+    elif tool == "gecode":
+        cmd = [binary, "-p", "1", "-t", str(timeout_ms)]
+        if is_opt:
+            cmd.append("-a")
+        cmd.append(str(fzn_path))
+    elif tool == "chuffed":
+        cmd = [binary, "-t", str(timeout_ms)]
+        if is_opt:
+            cmd.append("-a")
+        cmd.append(str(fzn_path))
+    elif tool == "cp-sat":
+        cmd = [binary, "--threads=1", f"--time_limit={timeout_s:g}"]
+        if is_opt:
+            cmd.append("--display_all_solutions")
+        cmd.append(str(fzn_path))
+    else:
+        raise ValueError(f"unknown csp tool {tool}")
+
+    # Give the solver's own time limit a 5 s safety buffer before SIGKILL so incumbents flush cleanly.
+    res = run_proc(cmd, timeout_s + 5.0)
+
+    rss_kb = res.peak_rss_kb
+    extra: Dict[str, Any] = {"solve_kind": solve_kind}
+    logical_err: Optional[str] = None
+    if tool == "logical" and res.stderr.strip():
+        try:
+            j = json.loads(res.stderr.strip().splitlines()[-1])
+            rss_kb = int(j.get("peak_rss_kb", rss_kb))
+            for k in ("seconds", "solve_seconds", "vars", "constraints", "nodes", "fails", "propagations"):
+                if k in j:
+                    extra[k] = j[k]
+            if str(j.get("answer", "")).startswith("ERROR:"):
+                logical_err = str(j["answer"])
+        except Exception:
+            pass
+
+    if logical_err is not None:
+        return {
+            "status": "error",
+            "answer": logical_err,
+            "objective": None,
+            "seconds": res.wall_seconds,
+            "peak_rss_kb": rss_kb,
+            "extra": extra,
+        }
+
+    if not res.timed_out and res.returncode != 0 and "----------" not in res.stdout and "UNSATISFIABLE" not in res.stdout:
+        return {
+            "status": "error",
+            "answer": f"ERROR(rc={res.returncode})",
+            "objective": None,
+            "seconds": res.wall_seconds,
+            "peak_rss_kb": rss_kb,
+            "detail": (res.stderr or res.stdout).strip()[:300],
+            "extra": extra,
+        }
+
+    fzn_st, obj = decode_fzn_output(mzn_bin, ozn_path, res.stdout, solve_kind)
+    if fzn_st == "UNSAT":
+        return {
+            "status": "ok",
+            "answer": "UNSAT",
+            "objective": None,
+            "seconds": res.wall_seconds,
+            "peak_rss_kb": rss_kb,
+            "verified": True,
+            "extra": extra,
+        }
+    if is_opt:
+        if fzn_st == "OPTIMAL" and obj is not None:
+            return {
+                "status": "ok",
+                "answer": f"OPTIMAL({obj})",
+                "objective": obj,
+                "seconds": res.wall_seconds,
+                "peak_rss_kb": rss_kb,
+                "verified": True,
+                "extra": extra,
+            }
+        if fzn_st == "SAT" and obj is not None:
+            return {
+                "status": "timeout",
+                "answer": f"SAT({obj})",
+                "objective": obj,
+                "seconds": timeout_s,
+                "peak_rss_kb": rss_kb,
+                "verified": True,
+                "extra": extra,
+            }
+        return {
+            "status": "timeout",
+            "answer": "TIMEOUT",
+            "objective": None,
+            "seconds": timeout_s,
+            "peak_rss_kb": rss_kb,
+            "verified": False,
+            "extra": extra,
+        }
+
+    # Satisfaction instance
+    if fzn_st == "SAT":
+        return {
+            "status": "ok",
+            "answer": "SAT",
+            "objective": None,
+            "seconds": res.wall_seconds,
+            "peak_rss_kb": rss_kb,
+            "verified": True,
+            "extra": extra,
+        }
+    return {
+        "status": "timeout",
+        "answer": "TIMEOUT",
+        "objective": None,
+        "seconds": timeout_s,
+        "peak_rss_kb": rss_kb,
+        "verified": False,
+        "extra": extra,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Repetition aggregation & cross-tool agreement
 # ---------------------------------------------------------------------------
@@ -593,7 +837,7 @@ def aggregate_runs(tool: str, domain: str, instance_id: str, runs: List[Dict[str
     ok_runs = [r for r in runs if r["status"] == "ok"]
     if not ok_runs:
         last = runs[-1]
-        return {
+        rec_fail: Dict[str, Any] = {
             "domain": domain,
             "tool": tool,
             "instance": instance_id,
@@ -602,9 +846,14 @@ def aggregate_runs(tool: str, domain: str, instance_id: str, runs: List[Dict[str
             "seconds": round(float(last["seconds"]), 9),
             "peak_rss_kb": int(last["peak_rss_kb"]),
             "runs_seconds": [round(float(r["seconds"]), 9) for r in runs],
-            "verified": False,
+            "verified": bool(last.get("verified", False)),
             "detail": last.get("detail", ""),
         }
+        if "objective" in last:
+            rec_fail["objective"] = last["objective"]
+        if "extra" in last:
+            rec_fail["extra"] = last["extra"]
+        return rec_fail
     times = [float(r["seconds"]) for r in ok_runs]
     answers = {str(r["answer"]) for r in ok_runs}
     all_verified = all(bool(r.get("verified", True)) for r in ok_runs)
@@ -624,6 +873,8 @@ def aggregate_runs(tool: str, domain: str, instance_id: str, runs: List[Dict[str
     if not all_verified:
         bad = [r.get("verify_msg", "verification failed") for r in ok_runs if not r.get("verified", True)]
         rec["detail"] = "; ".join(bad)
+    if "objective" in first_ok:
+        rec["objective"] = first_ok["objective"]
     if "extra" in first_ok:
         rec["extra"] = first_ok["extra"]
     return rec
@@ -668,6 +919,35 @@ def check_agreement(domain: str, by_tool: Dict[str, Dict[str, Any]]) -> Tuple[bo
         if len(hashes) > 1:
             detail = ", ".join(f"{t}={r['answer']}" for t, r in by_tool.items() if r["status"] == "ok" and ",hash=" in r["answer"])
             return False, f"HASH_MISMATCH({detail})"
+        return True, "ok"
+
+    if domain == "csp":
+        solve_kind = "satisfy"
+        for r in by_tool.values():
+            sk = r.get("extra", {}).get("solve_kind")
+            if sk:
+                solve_kind = sk
+                break
+        unsats = [t for t, r in by_tool.items() if r["answer"] == "UNSAT"]
+        sats = [t for t, r in by_tool.items() if r["answer"] == "SAT" or r["answer"].startswith(("SAT(", "OPTIMAL("))]
+        if unsats and sats:
+            detail = ", ".join(f"{t}={r['answer']}" for t, r in by_tool.items() if t in unsats or t in sats)
+            return False, f"DISAGREE({detail})"
+        opts = {
+            t: int(r["objective"])
+            for t, r in by_tool.items()
+            if r["status"] == "ok" and r["answer"].startswith("OPTIMAL(") and r.get("objective") is not None
+        }
+        if len(set(opts.values())) > 1:
+            detail = ", ".join(f"{t}={by_tool[t]['answer']}" for t in opts)
+            return False, f"DISAGREE({detail})"
+        if opts:
+            opt_val = next(iter(opts.values()))
+            for t, r in by_tool.items():
+                if r["answer"].startswith("SAT(") and r.get("objective") is not None:
+                    inc = int(r["objective"])
+                    if (solve_kind == "minimize" and inc < opt_val) or (solve_kind == "maximize" and inc > opt_val):
+                        return False, f"INCUMBENT_BETTER_THAN_OPT({t}={inc} vs opt={opt_val})"
         return True, "ok"
 
     answers = {r["answer"] for r in ok_recs}
@@ -858,6 +1138,93 @@ def run_datalog_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path
     return res
 
 
+def run_csp_domain(args: argparse.Namespace, build_dir: Path, data_dir: Path, mzn_bin: Optional[str]) -> DomainResult:
+    manifest = json.loads((data_dir / "csp" / "manifest.json").read_text(encoding="utf-8"))
+    logical_bin = str(build_dir / "csp_runner")
+    logical_msc = str(REPO_ROOT / "share" / "minizinc" / "solvers" / "logical.msc")
+
+    if not mzn_bin:
+        return DomainResult(
+            domain="csp",
+            tools=["logical"],
+            skipped_tools={"minizinc": "minizinc binary not found (required for flattening)"},
+            failures=["[csp] minizinc binary not found on PATH or ~/.local/opt/minizinc/bin/minizinc"],
+        )
+
+    tools: List[Tuple[str, str, str]] = [("logical", logical_bin, logical_msc)]
+    skipped: Dict[str, str] = {}
+    for tname, exe_name, solver_spec in (
+        ("gecode", "fzn-gecode", "gecode"),
+        ("chuffed", "fzn-chuffed", "chuffed"),
+        ("cp-sat", "fzn-cp-sat", "cp-sat"),
+    ):
+        found = detect_fzn_binary(mzn_bin, exe_name)
+        if found:
+            tools.append((tname, found, solver_spec))
+        else:
+            skipped[tname] = f"{exe_name} not found"
+
+    fzn_cache = args.out_dir / "csp-fzn"
+    res = DomainResult(domain="csp", tools=[t for t, _, _ in tools], skipped_tools=skipped)
+
+    for item in manifest:
+        inst_id = str(item["id"])
+        mzn_path = data_dir / item["mzn_path"]
+        data_path = (data_dir / item["data_path"]) if item.get("data_path") else None
+        safe_id = inst_id.replace("/", "__")
+
+        # 1. Flatten once per solver library (excluded from solver timings for every tool alike).
+        flattened: Dict[str, Tuple[Optional[Path], Optional[Path], str, str]] = {}
+        for tname, _, solver_spec in tools:
+            fzn_out = fzn_cache / tname / f"{safe_id}.fzn"
+            ozn_out = fzn_cache / tname / f"{safe_id}.ozn"
+            ok_f, msg_f = flatten_for_solver(mzn_bin, solver_spec, mzn_path, data_path, fzn_out, ozn_out)
+            if ok_f:
+                sk = detect_fzn_solve_kind(fzn_out)
+                flattened[tname] = (fzn_out, ozn_out, sk, "ok")
+            else:
+                flattened[tname] = (None, None, "satisfy", msg_f)
+
+        # 2. Time each FlatZinc solver directly on its pre-flattened .fzn file.
+        by_tool: Dict[str, Dict[str, Any]] = {}
+        for tname, tbin, _ in tools:
+            fzn_out, ozn_out, sk, fmsg = flattened[tname]
+            if fzn_out is None or ozn_out is None:
+                agg = {
+                    "domain": "csp",
+                    "tool": tname,
+                    "instance": inst_id,
+                    "status": "error",
+                    "answer": "ERROR(flatten)",
+                    "objective": None,
+                    "seconds": 0.0,
+                    "peak_rss_kb": -1,
+                    "runs_seconds": [],
+                    "verified": False,
+                    "detail": fmsg,
+                    "extra": {"solve_kind": sk},
+                }
+            else:
+                runs = run_repeated(
+                    lambda tn=tname, tb=tbin, fp=fzn_out, op=ozn_out, k=sk: run_csp_once(
+                        tn, tb, mzn_bin, fp, op, k, inst_id, args.timeout
+                    ),
+                    args.repeats,
+                )
+                agg = aggregate_runs(tname, "csp", inst_id, runs)
+            by_tool[tname] = agg
+            res.records.append(agg)
+            if agg["status"] in ("timeout", "error"):
+                res.failures.append(f"[csp] {inst_id} / {tname}: {agg['answer']} {agg.get('detail', '')}".strip())
+
+        ok, msg = check_agreement("csp", by_tool)
+        if not ok:
+            res.disagreements.append(f"[csp] {inst_id}: {msg}")
+        res.rows.append({"instance": inst_id, "by_tool": by_tool, "agree": ok, "check": msg})
+        print(f"  [csp] {inst_id:34s} " + "  ".join(f"{t}={fmt_cell(by_tool[t])}" for t, _, _ in tools) + f"  [{msg}]", flush=True)
+    return res
+
+
 # ---------------------------------------------------------------------------
 # Formatting & Markdown report generation
 # ---------------------------------------------------------------------------
@@ -872,6 +1239,9 @@ def fmt_time(sec: float) -> str:
 def fmt_cell(rec: Dict[str, Any]) -> str:
     st = rec["status"]
     if st == "timeout":
+        ans = str(rec.get("answer", ""))
+        if ans.startswith("SAT(") and ans.endswith(")"):
+            return f"T/O ({ans[4:-1]})"
         return "TIMEOUT"
     if st == "unsupported":
         return "—"
@@ -941,9 +1311,17 @@ def write_report(
         "graph": "Graphs (SNAP)",
         "prolog": "Prolog (van Roy / SWI bench)",
         "datalog": "Datalog (SNAP + Soufflé)",
+        "csp": "Constraints (MiniZinc Challenge 2022–2025)",
     }
     for dr in results:
         lines.append(f"## {titles.get(dr.domain, dr.domain)}\n")
+        if dr.domain == "csp":
+            lines.append(
+                "Flattening (`minizinc -c`) is excluded for every solver alike: each model is flattened once per "
+                "solver library, then each FlatZinc executable is timed on its `.fzn`. `gecode` (`-p 1`) and `cp-sat` "
+                "(`--threads=1`) run single-threaded. `T/O (<obj>)` records the best incumbent objective found before "
+                "the timeout.\n"
+            )
         if dr.skipped_tools:
             lines.append("**Skipped competitors:** " + "; ".join(f"`{k}` ({v})" for k, v in dr.skipped_tools.items()) + "\n")
         comps = [t for t in dr.tools if t != "logical"]
@@ -955,6 +1333,12 @@ def write_report(
             bt = row["by_tool"]
             lrec = bt["logical"]
             ans = lrec["answer"]
+            if dr.domain == "csp":
+                # Prefer a proven answer from any solver for the reference Answer column.
+                for t in dr.tools:
+                    if bt[t]["status"] == "ok":
+                        ans = bt[t]["answer"]
+                        break
             if len(ans) > 28:
                 ans = ans.split(",", 1)[0]
             cells = [f"`{row['instance']}`", f"`{ans}`"]
@@ -995,7 +1379,7 @@ def write_report(
 # ---------------------------------------------------------------------------
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--domains", default="all", help="Comma-separated subset of sat,graph,prolog,datalog or 'all'")
+    ap.add_argument("--domains", default="all", help="Comma-separated subset of sat,graph,prolog,datalog,csp or 'all'")
     ap.add_argument("--timeout", type=float, default=60.0, help="Per-instance timeout in seconds (default: 60)")
     ap.add_argument("--repeats", type=int, default=None, help="Repetitions per instance, median taken (default: 3, or 1 with --smoke)")
     ap.add_argument("--build-dir", type=Path, default=REPO_ROOT / "build" / "compete" / "compete", help="Directory containing *_runner executables")
@@ -1003,6 +1387,7 @@ def main() -> int:
     ap.add_argument("--out-dir", type=Path, default=SCRIPT_DIR / "results", help="Output directory for *.jsonl")
     ap.add_argument("--report", type=Path, default=SCRIPT_DIR / "report.md", help="Output Markdown report path")
     ap.add_argument("--python", default=None, help="Python executable for graph/datalog competitors (auto-detects /opt/oracles/bin/python)")
+    ap.add_argument("--minizinc", default=None, help="Path to minizinc binary for the csp domain")
     ap.add_argument("--smoke", action="store_true", help="Generate and run tiny offline smoke inputs (default repeats=1)")
     args = ap.parse_args()
 
@@ -1010,9 +1395,11 @@ def main() -> int:
         args.repeats = 1 if args.smoke else 3
 
     oracle_python = detect_oracle_python(args.python)
-    domains = ["sat", "graph", "prolog", "datalog"] if args.domains == "all" else [d.strip() for d in args.domains.split(",") if d.strip()]
+    mzn_bin = detect_minizinc(args.minizinc)
+    all_domains = ["sat", "graph", "prolog", "datalog", "csp"]
+    domains = all_domains if args.domains == "all" else [d.strip() for d in args.domains.split(",") if d.strip()]
     for d in domains:
-        if d not in ("sat", "graph", "prolog", "datalog"):
+        if d not in all_domains:
             ap.error(f"unknown domain {d!r}")
 
     # Verify required LogicAL runners exist before launching.
@@ -1021,6 +1408,7 @@ def main() -> int:
         "graph": "graph_runner",
         "prolog": "prolog_runner",
         "datalog": "datalog_runner",
+        "csp": "csp_runner",
     }
     for d in domains:
         rb = args.build_dir / runner_map[d]
@@ -1053,6 +1441,19 @@ def main() -> int:
             ver = probe_python_module(oracle_python, mod)
             if ver:
                 tool_versions[mod] = f"{ver} ({oracle_python})"
+        if mzn_bin:
+            ver = probe_binary_version(mzn_bin, ("--version",))
+            if ver:
+                tool_versions["minizinc"] = ver
+            for label, exe, flag in (
+                ("gecode", "fzn-gecode", ("--help",)),
+                ("chuffed", "fzn-chuffed", ("--help",)),
+                ("cp-sat", "fzn-cp-sat", ("--version",)),
+            ):
+                bpath = detect_fzn_binary(mzn_bin, exe)
+                if bpath:
+                    note = " (1 thread)" if label in ("gecode", "cp-sat") else ""
+                    tool_versions[label] = f"{bpath}{note}"
 
         env = system_info(oracle_python)
         args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -1066,8 +1467,10 @@ def main() -> int:
                 dr = run_graph_domain(args, args.build_dir, data_dir, oracle_python)
             elif d == "prolog":
                 dr = run_prolog_domain(args, args.build_dir, data_dir)
-            else:
+            elif d == "datalog":
                 dr = run_datalog_domain(args, args.build_dir, data_dir, oracle_python)
+            else:
+                dr = run_csp_domain(args, args.build_dir, data_dir, mzn_bin)
             results.append(dr)
 
             jsonl_path = args.out_dir / f"{d}.jsonl"

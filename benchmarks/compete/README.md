@@ -35,7 +35,7 @@ sudo /opt/oracles/bin/pip install igraph networkit || true
 Then, from the repository root (`LogicAL/`):
 
 ```sh
-# Full campaign: fetch pinned checksummed datasets + build native runners + run all 4 domains
+# Full campaign: fetch pinned checksummed datasets + build native runners + run all 5 domains
 make compete JOBS=3
 
 # Or step by step:
@@ -48,6 +48,7 @@ make compete-run COMPETE_ARGS="--domains sat --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains graph --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains prolog --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains datalog --timeout 60 --repeats 3"
+make compete-run COMPETE_ARGS="--domains csp --timeout 60 --repeats 3"
 
 # Offline smoke test on tiny synthetic inputs (zero network required):
 python3 benchmarks/compete/run.py --smoke --build-dir build/compete/compete \
@@ -58,7 +59,7 @@ Building `make compete-build` sets `-DLOGICAL_BUILD_TESTS=OFF -DLOGICAL_BUILD_CO
 C++20 compiler and CMake** — no sibling `sciforge` checkout is needed on the test box.
 
 Outputs (gitignored under `benchmarks/compete/data/` and `benchmarks/compete/results/`):
-- `benchmarks/compete/results/{sat,graph,prolog,datalog}.jsonl`: per-(tool, instance) JSONL records with median time,
+- `benchmarks/compete/results/{sat,graph,prolog,datalog,csp}.jsonl`: per-(tool, instance) JSONL records with median time,
   all repetition timings, peak RSS (KiB), verified answer, and status.
 - `benchmarks/compete/report.md`: Markdown tables per domain showing each tool's median time, `LogicAL / best` ratio,
   LogicAL peak RSS, answer verification status, and any timeouts or failures.
@@ -67,8 +68,9 @@ Outputs (gitignored under `benchmarks/compete/data/` and `benchmarks/compete/res
 
 ## Native C++ runners
 
-Built into `build/compete/compete/` by `make compete-build`. Every runner prints exactly one JSON line on standard
-output with the schema `{"tool","instance","answer","seconds","peak_rss_kb",...}`:
+Built into `build/compete/compete/` by `make compete-build`. Every runner prints one JSON line (on standard output for
+`sat`/`graph`/`prolog`/`datalog`, and on standard error for `csp_runner` so stdout remains pure FlatZinc output for
+MiniZinc's `solns2out`) with the schema `{"tool","instance","answer","seconds","peak_rss_kb",...}`:
 
 | Binary | Usage | What `seconds` measures |
 | --- | --- | --- |
@@ -76,6 +78,7 @@ output with the schema `{"tool","instance","answer","seconds","peak_rss_kb",...}
 | `graph_runner` | `graph_runner file.txt <algo> [--source u] [--sink v]` | Algorithm call on pre-built CSR graph (also emits `load_seconds`) |
 | `prolog_runner` | `prolog_runner file.pl <goal> [--first] [--occurs-check 0\|1]` | SLD query solve time (also emits `consult_seconds`, `inferences`) |
 | `datalog_runner` | `datalog_runner file.dl [relation arity] [--hash]` | File read + parse + fixpoint evaluation + query (also emits `parse_seconds`, `eval_seconds`) |
+| `csp_runner` | `csp_runner [-a] [-t ms] [-f] file.fzn` | File read + FlatZinc parse + CSP solve; standard FlatZinc on stdout, JSON on stderr |
 
 ---
 
@@ -201,25 +204,39 @@ Soufflé benchmarks requiring arithmetic in rule heads/bodies (`cprog1`–`cprog
 `cellular_automata`, `tak`, `sequences`), aggregation, or components are outside LogicAL's pure stratified Datalog
 subset and are excluded.
 
+### 5. Constraints (CSP) — 25 MiniZinc Challenge (2022–2025) instances across 19 families
+
+Competitors: Gecode (`fzn-gecode -p 1`), Chuffed (`fzn-chuffed`), and OR-Tools CP-SAT (`fzn-cp-sat --threads=1`),
+bundled with MiniZinc 2.11 (`~/.local/opt/minizinc/bin/minizinc` or on `PATH`). Flattening (`minizinc -c`) is excluded
+for every solver alike: each model is flattened once per solver library (`share/minizinc/logical/`, `gecode`, `chuffed`,
+`cp-sat`) with `--output-mode dzn --output-objective`, and each FlatZinc executable is timed directly on its `.fzn`.
+Optimisation solvers run with intermediate solution output so both time to proof of optimality and the best objective
+found before timeout (`T/O (<obj>)`) are recorded; cross-solver agreement verifies `UNSAT` vs `SAT`, exact equality of
+proven optimal objectives, and that no timeout incumbent beats a proven optimum.
+
+Pinned upstream archives: official MiniZinc Challenge 2022, 2023, 2024 and 2025 problem archives (`mznc2022_probs.tar.gz`
+through `mznc2025_probs.tar.gz`, SHA-256 verified in [`fetch.sh`](fetch.sh)). The 25 instances span 19 distinct families
+(`rotating-workforce-scheduling`, `chessboard`, `kidney-exchange`, `mrcpsp`, `pennies-opt`, `roster`,
+`speck-optimisation`, `sudoku_fixed`, `table-layout`, `compression`, `neighbours`, `peacable_queens`, `portal`,
+`word-equations`, `atsp`, `fbd1`, `hitori`, `is`, `mondoku`), selected from the 58/79 families compatible with LogicAL's
+FlatZinc front-end and bitset domain limits (`max_domain_width = 2^24`, `value_limit = 2^30`) that Gecode solves well
+under 60 s.
+
+End-to-end MiniZinc integration works via `share/minizinc/solvers/logical.msc` and `share/minizinc/logical/`:
+
+```sh
+MZN_SOLVER_PATH="$PWD/share/minizinc/solvers" minizinc --solver logical model.mzn data.dzn
+```
+
 ---
 
-## Known limitations and MiniZinc / CSP deferral
+## Known limitations
 
-- **MiniZinc / FlatZinc (CSP) is deferred.** LogicAL's `logical::csp` layer (`include/logical/csp/model.hpp`,
-  `engine.hpp`, `search.hpp`) provides integer and Boolean finite-domain variables, linear `<=`/`==`/`!=` and
-  reified/half-reified linear constraints, `all_different` (value, bounds, and Régin domain consistency), `element`,
-  `table`, Boolean `clause`, `min`/`max`/`abs`/`times`, and branch-and-bound optimisation — **but currently has no
-  FlatZinc (`.fzn`) front-end**. Consequently, `minizinc 2.11` (Gecode, Chuffed, OR-Tools CP-SAT) cannot yet be
-  benchmarked head-to-head on standard MiniZinc Challenge `.mzn`/`.dzn` problems without hand-translating every model
-  into C++. Adding a MiniZinc/FlatZinc head-to-head track would require:
-  1. A FlatZinc 1.6 parser (header-only in `include/logical/csp/flatzinc.hpp` or inside a runner) handling `var`/`array`
-     declarations, parameter arrays, `predicate` ignores, `constraint` items, and `solve satisfy | minimize | maximize`.
-  2. Lowering FlatZinc builtins (`int_lin_le`/`eq`/`ne` + `_reif`/`_imp`, `int_eq`/`ne`/`le`/`lt`, `bool_clause`,
-     `array_int_element`, `int_times`, `int_abs`, `int_min`/`max`, and `fzn_all_different_int` / `fzn_table_int`) onto
-     `logical::csp::model`, plus a small `mznlib/` declaring LogicAL's supported global constraints so `minizinc -c`
-     decomposes unsupported globals (such as `cumulative` or `circuit`) into primitives LogicAL supports.
-  3. A `csp_runner file.fzn` executable emitting standard MiniZinc output lines (`var = val;`, `----------`,
-     `==========`, `=====UNSATISFIABLE=====`) and a `.msc` solver configuration file for `minizinc --solver logical`.
+- **CSP search and domain limits:** LogicAL's `logical::csp` engine is a pure `constexpr` finite-domain CP solver with
+  `dom/wdeg` + Luby restarts and Régin/compact-table/bounds propagation, but without lazy clause generation (Chuffed),
+  SAT clause learning or LP relaxations (CP-SAT). Search annotations in FlatZinc (`int_search`, `seq_search`, …) are
+  parsed and ignored; floating-point variables, unbounded integer variables, and domains wider than `max_domain_width`
+  (`2^24`) or outside `[-2^30, 2^30]` are outside LogicAL's scope.
 - **SAT inprocessing:** LogicAL's `constexpr` CDCL solver implements watched literals, 1-UIP conflict analysis,
   recursive clause minimisation, EVSIDS with phase saving, LBD database reduction, and Glucose/Luby restarts, but has no
   inprocessing (bounded variable elimination, vivification, subsumption, XOR Gaussian elimination). On large industrial

@@ -14,6 +14,39 @@ answer checked against the others (`benchmarks/py_bench_compare.py`). They infor
 Reproduce with `PYTHONPATH=python .venv/bin/python benchmarks/py_bench_compare.py` (`--quick` for smaller instances,
 `--only sat|graph|csp|logic` for one family).
 
+## Native head-to-head (standard instances)
+
+LogicAL's C++ against the reference native tools of each field, on standard instance sets, every answer checked
+(SAT models verified, Prolog solution counts, graph results, Datalog relation hashes): `make compete` in
+`benchmarks/compete/` (see its README). The full tables are in `benchmarks/compete/reports/`.
+
+- **Date:** 2026-12-05. **Machine:** Intel i7-9700T, 4 cores of an LXC container, 8 GB, Linux 7.0; GCC 15 `-O2`.
+- **Method:** median of 3 runs, 60 s timeout. SAT and Datalog: wall clock of each process (parse, solve, output) for
+  every tool. Graphs: the algorithm alone, the graph already loaded, for every tool. Prolog: the query alone, the
+  program already consulted, for both. Soufflé is measured twice: interpreted, and compiled to C++ ahead of time
+  (compilation not timed).
+
+| Domain | Instances | Competitors | LogicAL / best (geomean) | Disagreements |
+| --- | ---: | --- | ---: | ---: |
+| SAT: SATLIB uf250, flat200, logistics, bmc, pigeonhole, parity, sgen | 55 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 1.33x | 0 |
+| Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | igraph 1.0, networkit 11.3, networkx 3.7 | 0.32x | 0 |
+| Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 3.29x | 0 |
+| Datalog: transitive closure, same generation on SNAP; Soufflé examples | 10 | Soufflé 2.5 (interpreted and compiled) | 0.71x | 0 |
+
+Below 1 LogicAL is faster than the best competitor. What the numbers say:
+
+- **SAT:** on par with the reference solvers on small and medium instances, ahead on sgen UNSAT (0.2x) and the
+  logistics/bmc families (0.5–0.85x); behind as instances get hard: hole10 takes 34 s against Kissat's 6 s, and
+  random 3-SAT varies widely from one instance to the next for every solver. The gap is the inprocessing (variable
+  elimination, vivification, subsumption) that Kissat and CaDiCaL run and LogicAL does not yet.
+- **Graphs:** 2–8x faster than igraph and networkit on traversal, components, bridges and spanning trees; level with
+  them on Dijkstra and max-flow (0.6–0.9x), except max-flow on ca-GrQc where igraph's push-relabel wins (2.2x).
+- **Prolog:** 2–6x slower than SWI-Prolog, a WAM compiler with first-argument indexing; LogicAL interprets clauses
+  over a term store. The widest gaps (nreverse 5.9x, meta_qsort 5.1x) are list-heavy deterministic code.
+- **Datalog:** faster than compiled Soufflé on 8 of 10 programs (0.39–0.92x), level on one (1.0x), behind on one
+  (family, 1.1x), and 1.4–3.5x faster than interpreted Soufflé.
+- **Constraints (MiniZinc Challenge):** not yet compared: LogicAL has no FlatZinc front-end.
+
 ## Satisfiability
 
 Each time counts loading the clauses into a new solver and solving; random 3-SAT at the threshold ratio 4.26.

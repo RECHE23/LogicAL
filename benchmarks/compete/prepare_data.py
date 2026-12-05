@@ -86,7 +86,11 @@ def prepare_sat(archives: Path, data_dir: Path) -> None:
                     src = tf.extractfile(member)
                     assert src is not None
                     dst = fam_dir / base
-                    dst.write_bytes(src.read())
+                    # SATLIB files end with a non-DIMACS "%" line then "0"; strict parsers (kissat, cadical,
+                    # minisat) reject it, so the file is cut at that line for every tool alike.
+                    data = src.read()
+                    cut = data.find(b"\n%")
+                    dst.write_bytes(data[: cut + 1] if cut >= 0 else data)
                     extracted[base] = dst
         for base in wanted:
             if base not in extracted:

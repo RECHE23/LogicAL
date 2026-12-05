@@ -1,6 +1,7 @@
 // Stratified Datalog in logical::logic: semi-naive fixpoints (transitive closure, mutual recursion), negation on
-// lower strata, comparisons, safety and stratification errors, sorted query answers, and a transitive closure
-// computed by the compiler.
+// lower strata, comparisons, arithmetic (`is` and expressions in the numeric comparisons), stratified aggregates,
+// safety and stratification errors, sorted query answers, and programs computed by the compiler.
+#include <atomic>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -57,6 +58,38 @@ namespace {
                                  return out;
                                } > ()};
   static_assert(reach_counts[0] == 5 && reach_counts[1] == 0 && reach_counts[2] == 4);
+
+  // Arithmetic, by the compiler: `is` binding new constants, expressions in the numeric comparisons, and the
+  // arithmetic functors (min, // over the value of a nested one).
+  constexpr bool arithmetic_model()
+  {
+    datalog d {R"(
+      n(1). n(2). n(3).
+      p(X, Y) :- n(X), Y is X * X - 1.
+      q(X) :- n(X), X + 1 >= 3, X * 2 =\= 4.
+      r(X, Z) :- n(X), Z is min(X + 10, abs(-5)) // 2.
+    )"};
+    return d.query("p(3, Y)").front().front() == "8" && d.query("q(X)").size() == 1
+           && d.query("r(1, Z)").front().front() == "2";
+  }
+  static_assert(arithmetic_model());
+
+  // Each aggregate, by the compiler: count with grouping (an empty group counts 0), sum, max and min.
+  constexpr bool aggregate_model()
+  {
+    datalog d {R"(
+      node(a). node(b). node(c).
+      edge(a, 1). edge(a, 2). edge(b, 3).
+      c(X, N) :- node(X), aggregate_all(count, edge(X, _), N).
+      s(S) :- aggregate_all(sum(Y), edge(_, Y), S).
+      mx(M) :- aggregate_all(max(Y), edge(_, Y), M).
+      mn(M) :- aggregate_all(min(Y), edge(_, Y), M).
+    )"};
+    return d.query("c(a, N)").front().front() == "2" && d.query("c(c, N)").front().front() == "0"
+           && d.query("s(S)").front().front() == "6" && d.query("mx(M)").front().front() == "3"
+           && d.query("mn(M)").front().front() == "1";
+  }
+  static_assert(aggregate_model());
 } // namespace
 
 TEST(logic_datalog_transitive_closure)
@@ -368,4 +401,242 @@ TEST(logic_datalog_negation_on_wide_relations)
   EXPECT_EQ(large.query("big(X, Y, Z)").size(), 4060U);
   EXPECT_EQ(large.query("w(X)").size(), 30U);
   EXPECT_EQ(large.query("s(X)").size(), 2U);
+}
+
+TEST(logic_datalog_arithmetic)
+{
+  // Every operator, `is` binding fresh constants to the head, and its result read by later literals.
+  datalog d {R"(
+    n(1). n(2). n(3).
+    add(X, Z) :- n(X), Z is X + 10.
+    sub(X, Z) :- n(X), Z is X - 10.
+    mul(X, Z) :- n(X), Z is X * 10.
+    dv(X, Z) :- n(X), Z is X // 2.
+    md(X, Z) :- n(X), Z is X mod 2.
+    mn(X, Z) :- n(X), Z is min(X, 2).
+    mx(X, Z) :- n(X), Z is max(X, 2).
+    ab(X, Z) :- n(X), Z is abs(X - 2).
+    ng(X, Z) :- n(X), Z is -X.
+    pl(X, Z) :- n(X), Z is +X.
+    nest(X, Z) :- n(X), Z is (X + 1) * (X - 1).
+    through(X, Z) :- n(X), Y is X + 1, n(Y), Z is Y + 1.
+  )"};
+  EXPECT_EQ(flat(d.facts("add", 2)), std::string {"1 11 | 2 12 | 3 13"});
+  EXPECT_EQ(flat(d.facts("sub", 2)), std::string {"1 -9 | 2 -8 | 3 -7"});
+  EXPECT_EQ(flat(d.facts("mul", 2)), std::string {"1 10 | 2 20 | 3 30"});
+  EXPECT_EQ(flat(d.facts("dv", 2)), std::string {"1 0 | 2 1 | 3 1"});
+  EXPECT_EQ(flat(d.facts("md", 2)), std::string {"1 1 | 2 0 | 3 1"});
+  EXPECT_EQ(flat(d.facts("mn", 2)), std::string {"1 1 | 2 2 | 3 2"});
+  EXPECT_EQ(flat(d.facts("mx", 2)), std::string {"1 2 | 2 2 | 3 3"});
+  EXPECT_EQ(flat(d.facts("ab", 2)), std::string {"1 1 | 2 0 | 3 1"});
+  EXPECT_EQ(flat(d.facts("ng", 2)), std::string {"1 -1 | 2 -2 | 3 -3"});
+  EXPECT_EQ(flat(d.facts("pl", 2)), std::string {"1 1 | 2 2 | 3 3"});
+  EXPECT_EQ(flat(d.facts("nest", 2)), std::string {"1 0 | 2 3 | 3 8"});
+  // A variable bound only by `is` binds the head and later literals; `is` waits for its variables like a comparison.
+  EXPECT_EQ(flat(d.facts("through", 2)), std::string {"1 3 | 2 4"});
+  datalog delayed {"n(1). n(2). p(X, Y) :- Y is X * 3, n(X)."};
+  EXPECT_EQ(flat(delayed.facts("p", 2)), std::string {"1 3 | 2 6"});
+  // `is` testing a bound left side, and a constant one; both ways.
+  datalog testing {"n(2). p(X) :- n(X), X is 6 // 3. q :- 2 is 1 + 1. r :- 3 is 1 + 1. s :- n(X), 1 is X."};
+  EXPECT_EQ(flat(testing.facts("p", 1)), std::string {"2"});
+  EXPECT_EQ(testing.query("q").size(), 1U);
+  EXPECT(testing.query("r").empty());
+  EXPECT(testing.query("s").empty());
+  // Truncating division and floored modulus on every sign combination, and a divisor of -1.
+  datalog signs {R"(
+    a(X) :- X is -5 // 3.   b(X) :- X is 5 // -3.   c(X) :- X is -6 // -3.
+    d(X) :- X is -5 mod 3.  e(X) :- X is 5 mod -3.  f(X) :- X is -5 mod -3.  g(X) :- X is 6 mod 3.
+    h(X) :- X is 7 // -1.   i(X) :- X is -6 mod -1.
+  )"};
+  EXPECT_EQ(flat(signs.query("a(A), b(B), c(C), d(D), e(E), f(F), g(G), h(H), i(I)")),
+            std::string {"-1 -1 2 1 -1 -2 0 -7 0"});
+}
+
+TEST(logic_datalog_arithmetic_comparisons)
+{
+  // Expressions on both sides of the numeric comparisons, in rules and in queries.
+  datalog d {R"(
+    v(1). v(2). v(5).
+    p(X, Y) :- v(X), v(Y), X + 1 < Y.
+    q(X, Y) :- v(X), v(Y), X * 2 =:= Y + 1.
+    q2(X, Y) :- v(X), v(Y), X + Y =:= 4.
+    r(X) :- v(X), X - 1 > 0, X =\= 5.
+    s(X) :- v(X), abs(X - 3) =< 1.
+    t(X, Y) :- v(X), v(Y), min(X, Y) >= X, max(X, 3) > 2.
+  )"};
+  EXPECT_EQ(flat(d.facts("p", 2)), std::string {"1 5 | 2 5"});
+  EXPECT_EQ(flat(d.facts("q", 2)), std::string {"1 1"});
+  EXPECT_EQ(flat(d.facts("q2", 2)), std::string {"2 2"});
+  EXPECT_EQ(flat(d.facts("r", 1)), std::string {"2"});
+  EXPECT_EQ(flat(d.facts("s", 1)), std::string {"2"});
+  EXPECT_EQ(flat(d.facts("t", 2)), std::string {"1 1 | 1 2 | 1 5 | 2 2 | 2 5 | 5 5"});
+  EXPECT_EQ(flat(d.query("v(X), X + 2 < 4")), std::string {"1"});
+  EXPECT_EQ(flat(d.query("v(X), v(Y), X // 2 =:= Y")), std::string {"2 1 | 5 2"});
+  EXPECT(d.query("v(X), X * X =:= 2").empty());
+  // An atom reached through an expression is as much an error as one compared directly.
+  datalog atoms {"v(a). w(X) :- v(X), X + 1 > 0."};
+  EXPECT_THROWS(atoms.evaluate(), std::invalid_argument);
+}
+
+TEST(logic_datalog_arithmetic_errors)
+{
+  // Overflow of the 64-bit integers, in every operation that can overflow.
+  for (const std::string_view bad : {
+         "p(X) :- X is 9223372036854775807 + 1.", "p(X) :- X is -9223372036854775807 - 2.",
+         "p(X) :- X is 4611686018427387904 * 4.", "p(X) :- X is -9223372036854775808 // -1.",
+         "p(X) :- X is abs(-9223372036854775808).", "p(X) :- Y is -9223372036854775807 - 1, X is -Y.",
+         "p(X) :- X is 1 // 0.", "p(X) :- X is 1 mod 0."}) {
+    EXPECT_THROWS(datalog {bad}.evaluate(), std::invalid_argument);
+  }
+  // -1 times the most negative integer does not overflow the modulus; a zero is exact.
+  datalog exact {"p(X) :- X is -9223372036854775808 mod -1. q(X) :- X is -9223372036854775808 // 1."};
+  EXPECT_EQ(flat(exact.query("p(X), q(Y)")), std::string {"0 -9223372036854775808"});
+  // An atom as an operand of `is` at evaluation time.
+  datalog atom {"v(a). p(X) :- v(Y), X is Y + 1."};
+  EXPECT_THROWS(atom.evaluate(), std::invalid_argument);
+  // `is` failing a bound left side is not an error: the clause simply has no answer.
+  datalog mismatch {"p(X) :- X is 1, X is 2."};
+  EXPECT(mismatch.query("p(X)").empty());
+  // Expressions outside the arithmetic functors, and unsafe `is`.
+  for (const std::string_view bad : {"p(X) :- X is a.", "p(X) :- X is f(1).", "p(X) :- X is min(1).",
+                                     "p(X) :- X is f(1, 2, 3).", "p(X) :- v(X), X is Y + 1. v(1)."}) {
+    EXPECT_THROWS(datalog {bad}.evaluate(), std::invalid_argument);
+  }
+}
+
+TEST(logic_datalog_aggregates)
+{
+  // Grouping by the variables bound before the aggregate; count is set-based, sum folds, max/min track.
+  datalog d {R"(
+    node(a). node(b). node(c).
+    edge(a, 1). edge(a, 2). edge(b, 3).
+    degree(X, N) :- node(X), aggregate_all(count, edge(X, _), N).
+    total(S) :- aggregate_all(sum(Y), edge(_, Y), S).
+    peak(X, M) :- node(X), aggregate_all(max(Y), edge(X, Y), M).
+    low(X, M) :- node(X), aggregate_all(min(Y), edge(X, Y), M).
+    busy(X) :- node(X), aggregate_all(count, edge(X, _), N), N > 1.
+  )"};
+  EXPECT_EQ(flat(d.facts("degree", 2)), std::string {"a 2 | b 1 | c 0"});
+  EXPECT_EQ(flat(d.facts("total", 1)), std::string {"6"});
+  EXPECT_EQ(flat(d.facts("peak", 2)), std::string {"a 2 | b 3"});
+  EXPECT_EQ(flat(d.facts("low", 2)), std::string {"a 1 | b 3"});
+  EXPECT_EQ(flat(d.facts("busy", 1)), std::string {"a"});
+  EXPECT_EQ(d.strata(), 2U);
+  // Set semantics: e(a, b) and e(a, c) are two solutions of e(a, _), not two proofs of one.
+  datalog distinct {"e(a, b). e(a, c). q(N) :- aggregate_all(count, e(a, _), N)."};
+  EXPECT_EQ(flat(distinct.facts("q", 1)), std::string {"2"});
+  // An aggregate with no input variable aggregates everything once; the goal may hold comparisons and `is`.
+  datalog goal {R"(
+    e(a, 1). e(a, 2). e(b, 5). e(b, 9).
+    big(N) :- aggregate_all(count, (e(_, Y), Y > 2), N).
+    twice(S) :- aggregate_all(sum(Z), (e(_, Y), Z is Y * 2), S).
+    pair(S) :- aggregate_all(sum(X + Y), (e(A, X), e(A, Y)), S).
+    base(10).
+    input(S) :- base(B), aggregate_all(sum(B + Y), e(_, Y), S).
+  )"};
+  EXPECT_EQ(flat(goal.facts("big", 1)), std::string {"2"});
+  EXPECT_EQ(flat(goal.facts("twice", 1)), std::string {"34"});
+  EXPECT_EQ(flat(goal.facts("pair", 1)), std::string {"68"});
+  EXPECT_EQ(flat(goal.facts("input", 1)), std::string {"57"});
+  // The result tested against an earlier binding, or a constant.
+  datalog bound {"e(a, 1). e(a, 2). e(b, 5). p :- N is 3, aggregate_all(count, e(_, _), N). q :- aggregate_all(count, e(_, _), 3). r :- aggregate_all(count, e(_, _), 2)."};
+  EXPECT_EQ(bound.query("p").size(), 1U);
+  EXPECT_EQ(bound.query("q").size(), 1U);
+  EXPECT(bound.query("r").empty());
+  // An aggregate in a query; `true` is one solution, so its count is 1.
+  datalog q {"e(a, 1). e(a, 2). e(b, 5)."};
+  EXPECT_EQ(flat(q.query("aggregate_all(sum(_Y), e(a, _Y), S), S > 2")), std::string {"3"});
+  EXPECT_EQ(flat(q.query("aggregate_all(count, e(_, _), N)")), std::string {"3"});
+  EXPECT_EQ(flat(q.query("aggregate_all(count, true, N)")), std::string {"1"});
+  // Variables of the goal bound later are local: the count is over every edge, whatever the node.
+  datalog early {"node(a). node(b). edge(a, 1). edge(b, 2). degree(X, N) :- aggregate_all(count, edge(_, Y), N), node(X)."};
+  EXPECT_EQ(flat(early.facts("degree", 2)), std::string {"a 2 | b 2"});
+}
+
+TEST(logic_datalog_aggregate_empty_groups)
+{
+  // count and sum over an empty group give 0; max and min fail (no tuple).
+  datalog d {R"(
+    node(a). node(b).
+    edge(a, 5).
+    c(X, N) :- node(X), aggregate_all(count, edge(X, _), N).
+    s(X, S) :- node(X), aggregate_all(sum(Y), edge(X, Y), S).
+    mx(X, M) :- node(X), aggregate_all(max(Y), edge(X, Y), M).
+    mn(X, M) :- node(X), aggregate_all(min(Y), edge(X, Y), M).
+  )"};
+  EXPECT_EQ(flat(d.facts("c", 2)), std::string {"a 1 | b 0"});
+  EXPECT_EQ(flat(d.facts("s", 2)), std::string {"a 5 | b 0"});
+  EXPECT_EQ(flat(d.facts("mx", 2)), std::string {"a 5"});
+  EXPECT_EQ(flat(d.facts("mn", 2)), std::string {"a 5"});
+  // Min and max track across several rows, in either direction.
+  datalog track {"v(3). v(1). v(4). v(2). down(M) :- aggregate_all(min(X), v(X), M). up(M) :- aggregate_all(max(X), v(X), M)."};
+  EXPECT_EQ(flat(track.facts("down", 1)), std::string {"1"});
+  EXPECT_EQ(flat(track.facts("up", 1)), std::string {"4"});
+  // An aggregate over a recursive relation (its stratum completes first): the cheapest paths.
+  datalog best {R"(
+    edge(a, b, 2). edge(b, c, 3). edge(a, c, 10).
+    cheat(X, Z, W) :- edge(X, Z, W).
+    cheat(X, Z, W) :- edge(X, Y, W1), cheat(Y, Z, W2), W is W1 + W2.
+    best(X, Z, M) :- cheat(X, Z, _), aggregate_all(min(W), cheat(X, Z, W), M).
+  )"};
+  EXPECT_EQ(flat(best.facts("best", 3)), std::string {"a b 2 | a c 5 | b c 3"});
+  EXPECT_EQ(best.strata(), 2U);
+}
+
+TEST(logic_datalog_aggregate_errors)
+{
+  // An unknown aggregate, a goal that is not positive, a nested aggregate, an unbound expression variable.
+  for (const std::string_view bad : {
+         "p(X, N) :- q(X), aggregate_all(bag(Y), r(X, Y), N). q(1). r(1, 2).",
+         "p(N) :- aggregate_all(foo, q(_), N). q(1).",
+         "p(N) :- aggregate_all(sum(X, X), q(_), N). q(1).",
+         "p(N) :- aggregate_all(V, q(_), N). q(1).",
+         "p(X, N) :- q(X), aggregate_all(count, (r(X, Y), \\+ s(Y)), N). q(1). r(1, 2). s(2).",
+         "p(N) :- aggregate_all(count, aggregate_all(count, q(_), X), N). q(1).",
+         "p(S) :- aggregate_all(sum(W), q(X), S). q(1).",
+         "p(N) :- aggregate_all(count, (q(X), X > Y), N). q(1).",
+         "p(S) :- aggregate_all(sum(X), q(X), S). q(9223372036854775807). q(1)."}) {
+    EXPECT_THROWS(datalog {bad}.evaluate(), std::invalid_argument);
+  }
+  // sum, max and min on an atom; count tolerates them.
+  for (const std::string_view bad : {"p(S) :- aggregate_all(sum(X), q(X), S). q(a).",
+                                     "p(M) :- aggregate_all(max(X), q(X), M). q(a).",
+                                     "p(M) :- aggregate_all(min(X), q(X), M). q(a)."}) {
+    EXPECT_THROWS(datalog {bad}.evaluate(), std::invalid_argument);
+  }
+  datalog atoms {"q(a). p(N) :- aggregate_all(count, q(X), N)."};
+  EXPECT_EQ(flat(atoms.facts("p", 1)), std::string {"1"});
+  // Not stratifiable: an aggregate over the head's own stratum, directly or through another relation.
+  datalog self {"p(X, N) :- q(X), aggregate_all(count, p(X, _), N). q(1)."};
+  EXPECT_THROWS(self.evaluate(), std::invalid_argument);
+  datalog indirect {R"(
+    p(X, N) :- q(X), aggregate_all(count, r(X, _), N).
+    r(X, Y) :- s(X, Y), p(X, _).
+    s(1, 2). q(1).
+  )"};
+  EXPECT_THROWS(indirect.evaluate(), std::invalid_argument);
+}
+
+TEST(logic_datalog_arithmetic_rounds)
+{
+  // Arithmetic creating fresh constants in a recursive rule: the bounded evaluation still advances a round at a
+  // time, resumes, and the stop flag still interrupts it.
+  datalog d {"n(0). n(Y) :- n(X), X < 4000, Y is X + 1."};
+  EXPECT(!d.evaluate(3));
+  EXPECT(!d.evaluated());
+  std::size_t calls {0};
+  while (!d.evaluate(997)) {
+    ++calls;
+  }
+  EXPECT(calls >= 3 && calls <= 6);
+  EXPECT(d.evaluated());
+  EXPECT_EQ(d.fact_count(), 4001U);
+  EXPECT_EQ(flat(d.query("n(X), X > 3998")), std::string {"3999 | 4000"});
+  std::atomic<bool> flag {true};
+  datalog         halted {"n(0). n(Y) :- n(X), X < 50, Y is X + 1."};
+  EXPECT(!halted.evaluate(1000000, &flag));
+  EXPECT(!halted.evaluated());
+  flag = false;
+  EXPECT(halted.evaluate(100));
+  EXPECT_EQ(halted.query("n(50)").size(), 1U);
 }

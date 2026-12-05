@@ -12,11 +12,26 @@
  *        reaches an old tuple. Evaluation can be run a bounded number of rounds at a time and resumed.
  *
  *        Syntax is Prolog's (see `parser.hpp`): `edge(a, b).`, `path(X, Y) :- edge(X, Z), path(Z, Y).`,
- *        `?- path(a, X).`. A body is a conjunction of positive literals, negated ones (`\+ p(X)` or `not(p(X))`)
- *        and comparisons (`=`, `\=`, `==`, `\==`, and on integers `<`, `=<`, `>`, `>=`, `=:=`, `=\=`). Rules must be
- *        safe: every variable of the head, of a negated literal and of a comparison must be bound by a positive
- *        literal (or by `=` from a bound term). Function symbols are refused. A relation with no fact and no rule is
- *        empty.
+ *        `?- path(a, X).`. A body is a conjunction of positive literals, negated ones (`\+ p(X)` or `not(p(X))`),
+ *        comparisons (`=`, `\=`, `==`, `\==`, and on integers `<`, `=<`, `>`, `>=`, `=:=`, `=\=`), arithmetic
+ *        (`X is Expr`) and aggregates (`aggregate_all(count, Goal, N)`, `aggregate_all(sum(E), Goal, S)`,
+ *        `aggregate_all(max(E), Goal, M)` and `min(E)`, SWI-Prolog's aggregate_all/3). The numeric comparisons and
+ *        `is` read expressions of integers, bound variables and `+ - * // mod min max abs` (unary `-` and `+` too),
+ *        evaluated on 64-bit integers: an overflow, a division or modulus by zero, or an atom met by arithmetic is
+ *        an `std::invalid_argument`. `is` binds its left side to the value (or holds when that side is already
+ *        bound to it); the variables of an expression must be bound by earlier body literals, and a variable bound
+ *        by `is` counts as bound for what follows, the head included. An aggregate's goal is a conjunction of
+ *        positive literals, comparisons and `is` over relations of strata strictly below the head's (as for
+ *        negation, a cycle through it is not stratifiable); its variables already bound by earlier literals are
+ *        inputs, which groups the aggregation, the others are local (existential), and the result becomes bound.
+ *        The aggregate counts or folds the goal's *distinct* solutions (relations are sets: with `e(a, b).` and
+ *        `e(a, c).`, `aggregate_all(count, e(a, _), N)` gives N = 2, where SWI-Prolog counts duplicate proofs);
+ *        `count` and `sum` over an empty group give 0, `max` and `min` fail, and `sum`/`max`/`min` on an atom
+ *        raise `std::invalid_argument`. Rules must be safe: every variable of the head, of a negated literal and of
+ *        a comparison must be bound by a positive literal, an `is` or an aggregate (or by `=` from a bound term).
+ *        Function symbols are refused. A relation with no fact and no rule is empty. When arithmetic or an
+ *        aggregate keeps creating constants in a recursive rule the model never finishes growing: bounding the
+ *        rounds (`evaluate(max_rounds, stop)`) is then the user's tool, as in Soufflé.
  */
 #ifndef LOGICAL_LOGIC_DATALOG_HPP
 #define LOGICAL_LOGIC_DATALOG_HPP
@@ -73,7 +88,9 @@ namespace logical::logic {
      * \brief Adds the facts, rules and queries of `source`.
      * \throws parse_error On a syntax error.
      * \throws std::invalid_argument On a function symbol, a non-ground fact, an unsafe rule, a body construct other
-     *         than a conjunction of literals and comparisons, a head that is a built-in, or a directive.
+     *         than a conjunction of literals, comparisons, `is` and aggregates, an arithmetic expression outside
+     *         the arithmetic functors, an aggregate outside `aggregate_all(count|sum(E)|min(E)|max(E), Goal, R)`,
+     *         an aggregate goal holding a negated or aggregate literal, a head that is a built-in, or a directive.
      */
     constexpr void consult(std::string_view source)
     {
@@ -94,7 +111,8 @@ namespace logical::logic {
     /*!
      * \brief Computes the perfect model (a no-op when it is up to date).
      * \throws std::invalid_argument When the program is not stratifiable (a relation depends negatively on itself
-     *         through a cycle), or a comparison `<`, `=<`, `>`, `>=`, `=:=`, `=\=` meets an atom.
+     *         through a cycle, or aggregates over its own stratum), a comparison `<`, `=<`, `>`, `>=`, `=:=`,
+     *         `=\=` meets an atom, or arithmetic overflows, divides or takes a modulus by zero, or meets an atom.
      */
     constexpr void evaluate()
     {
@@ -239,6 +257,13 @@ namespace logical::logic {
             else if (l.kind == literal_kind::negative) {
               here = std::max(here, level[l.relation] + 1);
             }
+            else if (l.kind == literal_kind::aggregate) {
+              for (const literal& g : l.goal) {
+                if (g.kind == literal_kind::positive) {
+                  here = std::max(here, level[g.relation] + 1);
+                }
+              }
+            }
           }
         }
         for (const std::uint32_t r : component) {
@@ -251,14 +276,24 @@ namespace logical::logic {
 
   private:
 
-    enum class literal_kind : std::uint8_t { positive, negative, compare };
+    enum class literal_kind : std::uint8_t { positive, negative, compare, arithmetic, aggregate };
     enum class compare_op : std::uint8_t { unify, same, differ, less, less_equal, greater, greater_equal, num_equal,
                                            num_differ };
+    enum class aggregate_op : std::uint8_t { count, sum, min, max };
 
     struct argument
     {
       bool          variable {false};
       std::uint32_t id       {0}; //!< A variable index of the rule, or a constant id.
+    };
+    //! \brief One step of a compiled arithmetic expression: push an operand, or apply `op` to the top `operands`
+    //!        values of the evaluation stack (postfix order).
+    struct arith_step
+    {
+      bool          push     {true};
+      std::uint8_t  operands {2};
+      detail::arith op       {detail::arith::add};
+      argument      arg;
     };
     struct literal
     {
@@ -266,7 +301,13 @@ namespace logical::logic {
       std::uint32_t              relation {no_id};
       compare_op                 op       {compare_op::unify};
       std::vector<argument>      args;
-      std::vector<std::uint32_t> key; //!< A positive literal's columns bound when it is reached, in order.
+      std::vector<std::uint32_t> key;   //!< A positive literal's columns bound when it is reached, in order.
+      aggregate_op               agg {aggregate_op::count};
+      std::vector<arith_step>    expr;  //!< `is`: the right side; a numeric comparison: its left side; an
+                                        //!< aggregate: the expression folded (empty for `count`).
+      std::vector<arith_step>    expr2; //!< A numeric comparison's right side.
+      std::vector<literal>       goal;  //!< An aggregate's goal, planned against the variables bound before it.
+      std::vector<std::uint32_t> expr_vars; //!< An aggregate: the variable indices of `expr`, first-use order.
     };
     struct rule
     {
@@ -527,22 +568,27 @@ namespace logical::logic {
 
     // ---- constants and relations ----
 
+    //! \brief The id of the integer constant `v`, interning it on first sight (arithmetic creates constants).
+    constexpr std::uint32_t integer_constant(std::int64_t v)
+    {
+      std::string key {"i"};
+      detail::append_integer(key, v);
+      const symbol_id id {constant_keys_.intern(key)};
+      if (id == constants_.size()) {
+        constants_.push_back({.integer = true, .value = v, .name = {}});
+      }
+      return id;
+    }
+
     constexpr std::uint32_t constant_id(const term_store& s,
                                         term_id           t)
     {
-      std::string key;
-      constant    c;
       if (s.is_integer(t)) {
-        c.integer = true;
-        c.value   = s.value(t);
-        key       = "i";
-        detail::append_integer(key, c.value);
+        return integer_constant(s.value(t));
       }
-      else {
-        c.name = std::string {s.name(t)};
-        key    = "a" + c.name;
-      }
-      const symbol_id id {constant_keys_.intern(key)};
+      constant c;
+      c.name = std::string {s.name(t)};
+      const symbol_id id {constant_keys_.intern("a" + c.name)};
       if (id == constants_.size()) {
         constants_.push_back(std::move(c));
       }
@@ -610,8 +656,16 @@ namespace logical::logic {
       constexpr std::pair<std::string_view, std::size_t> reserved[] {
         {",", 2},   {";", 2},  {"->", 2}, {"=", 2},    {"\\=", 2},  {"==", 2},   {"\\==", 2},  {"is", 2},
         {"<", 2},   {">", 2},  {"=<", 2}, {">=", 2},   {"=:=", 2},  {"=\\=", 2}, {":-", 2},    {"\\+", 1},
-        {"not", 1}, {"call", 1}, {":-", 1}, {"?-", 1}, {"true", 0}, {"fail", 0}, {"false", 0}, {"!", 0}};
+        {"not", 1}, {"call", 1}, {":-", 1}, {"?-", 1}, {"true", 0}, {"fail", 0}, {"false", 0}, {"!", 0},
+        {"aggregate_all", 3}};
       return std::ranges::any_of(reserved, [&](const auto& r) { return r.first == n && r.second == arity; });
+    }
+
+    //! \brief Whether `op` is one of the numeric comparisons, whose sides are arithmetic expressions.
+    [[nodiscard]] static constexpr bool numeric(compare_op op) noexcept
+    {
+      return op == compare_op::less || op == compare_op::less_equal || op == compare_op::greater
+             || op == compare_op::greater_equal || op == compare_op::num_equal || op == compare_op::num_differ;
     }
 
     constexpr literal atom_literal(const term_store& s,
@@ -647,6 +701,130 @@ namespace logical::logic {
       return {.variable = false, .id = constant_id(s, a)};
     }
 
+    //! \brief The arithmetic operator the functor `name`/`arity` means, or `arith::none` (unary `-` and `+` come
+    //!        back as one-operand `subtract` and `add`, the latter the identity).
+    [[nodiscard]] static constexpr detail::arith expr_functor(std::string_view name,
+                                                              std::size_t      arity)
+    {
+      if (arity == 2) {
+        if (name == "+") {
+          return detail::arith::add;
+        }
+        if (name == "-") {
+          return detail::arith::subtract;
+        }
+        if (name == "*") {
+          return detail::arith::multiply;
+        }
+        if (name == "//") {
+          return detail::arith::int_divide;
+        }
+        if (name == "mod") {
+          return detail::arith::mod;
+        }
+        if (name == "min") {
+          return detail::arith::min;
+        }
+        return name == "max" ? detail::arith::max : detail::arith::none;
+      }
+      if (arity == 1) {
+        if (name == "abs") {
+          return detail::arith::abs;
+        }
+        if (name == "-") {
+          return detail::arith::subtract;
+        }
+        return name == "+" ? detail::arith::add : detail::arith::none;
+      }
+      return detail::arith::none;
+    }
+
+    /*!
+     * \brief The arithmetic expression `t` compiled to postfix steps over the rule's variables and constants.
+     * \throws std::invalid_argument When `t` is not built of integers, variables and the arithmetic functors.
+     */
+    constexpr std::vector<arith_step> compile_expr(const term_store& s,
+                                                   term_id           t,
+                                                   variable_map&     vars)
+    {
+      std::vector<arith_step>                out;
+      std::vector<std::pair<term_id, bool>>  pending {{t, false}};
+      while (!pending.empty()) {
+        const auto [x, emit_op] {pending.back()};
+        pending.pop_back();
+        if (emit_op) {
+          out.push_back({.push     = false,
+                         .operands = static_cast<std::uint8_t>(s.arity(x)),
+                         .op       = expr_functor(s.name(x), s.arity(x)),
+                         .arg      = {}});
+          continue;
+        }
+        if (s.is_variable(x)) {
+          out.push_back({.arg = {.variable = true, .id = vars.index(x)}});
+          continue;
+        }
+        if (s.is_integer(x)) {
+          out.push_back({.arg = {.variable = false, .id = constant_id(s, x)}});
+          continue;
+        }
+        if (s.is_compound(x) && expr_functor(s.name(x), s.arity(x)) != detail::arith::none) {
+          pending.emplace_back(x, true);
+          const std::span<const term_id> args {s.args(x)};
+          for (std::size_t k {args.size()}; k > 0; --k) {
+            pending.emplace_back(args[k - 1], false);
+          }
+          continue;
+        }
+        refuse("not an arithmetic expression: " + s.to_string(x));
+      }
+      return out;
+    }
+
+    /*!
+     * \brief The literal of `aggregate_all(Agg, Goal, Result)`: the aggregate read, its goal compiled (its plan
+     *        waits until the rule is planned, when the goal's input variables are known).
+     * \throws std::invalid_argument On an unknown aggregate, or a goal that is not a conjunction of positive
+     *         literals, comparisons and `is`.
+     */
+    constexpr literal aggregate_literal(const term_store& s,
+                                        term_id           g,
+                                        variable_map&     vars)
+    {
+      literal l;
+      l.kind = literal_kind::aggregate;
+      const term_id spec {s.arg(g, 0)};
+      if (s.is_atom(spec) && s.name(spec) == "count") {
+        l.agg = aggregate_op::count;
+      }
+      else if (s.is_compound(spec) && s.arity(spec) == 1) {
+        const std::string_view n {s.name(spec)};
+        if (n == "sum") {
+          l.agg = aggregate_op::sum;
+        }
+        else if (n == "min") {
+          l.agg = aggregate_op::min;
+        }
+        else if (n == "max") {
+          l.agg = aggregate_op::max;
+        }
+        else {
+          refuse("unsupported aggregate " + s.to_string(spec));
+        }
+        l.expr = compile_expr(s, s.arg(spec, 0), vars);
+      }
+      else {
+        refuse("unsupported aggregate " + s.to_string(spec));
+      }
+      body_literals(s, s.arg(g, 1), vars, l.goal);
+      for (const literal& inner : l.goal) {
+        if (inner.kind == literal_kind::negative || inner.kind == literal_kind::aggregate) {
+          refuse("an aggregate's goal must be a conjunction of positive literals, comparisons and `is`");
+        }
+      }
+      l.args.push_back(term_argument(s, s.arg(g, 2), vars));
+      return l;
+    }
+
     constexpr void body_literals(const term_store&     s,
                                  term_id               body,
                                  variable_map&         vars,
@@ -668,6 +846,18 @@ namespace logical::logic {
           out.push_back(atom_literal(s, s.arg(g, 0), vars, literal_kind::negative));
           continue;
         }
+        if (s.is_compound(g) && s.arity(g) == 3 && s.name(g) == "aggregate_all") {
+          out.push_back(aggregate_literal(s, g, vars));
+          continue;
+        }
+        if (s.is_compound(g) && s.arity(g) == 2 && s.name(g) == "is") {
+          literal l;
+          l.kind = literal_kind::arithmetic;
+          l.args = {term_argument(s, s.arg(g, 0), vars)};
+          l.expr = compile_expr(s, s.arg(g, 1), vars);
+          out.push_back(std::move(l));
+          continue;
+        }
         if (s.is_compound(g) && s.arity(g) == 2) {
           constexpr std::pair<std::string_view, compare_op> ops[] {
             {"=", compare_op::unify},          {"==", compare_op::same},        {"\\=", compare_op::differ},
@@ -680,7 +870,13 @@ namespace logical::logic {
               literal l;
               l.kind = literal_kind::compare;
               l.op   = op;
-              l.args = {term_argument(s, s.arg(g, 0), vars), term_argument(s, s.arg(g, 1), vars)};
+              if (numeric(op)) {
+                l.expr  = compile_expr(s, s.arg(g, 0), vars);
+                l.expr2 = compile_expr(s, s.arg(g, 1), vars);
+              }
+              else {
+                l.args = {term_argument(s, s.arg(g, 0), vars), term_argument(s, s.arg(g, 1), vars)};
+              }
               out.push_back(std::move(l));
               matched = true;
             }
@@ -693,13 +889,42 @@ namespace logical::logic {
       }
     }
 
-    //! \brief Orders a body for evaluation: literals in the order written, each test delayed until its variables
-    //!        are bound; throws when one never is or when a head variable is not bound.
-    static constexpr std::vector<literal> plan(std::vector<literal> body,
-                                               const literal&       head,
-                                               std::size_t          variables)
+    //! \brief Whether every variable an arithmetic expression reads is bound (a constant or a bound variable).
+    [[nodiscard]] static constexpr bool expr_bound(const std::vector<arith_step>& e,
+                                                   const std::vector<bool>&       bound)
     {
-      std::vector<bool>    bound(variables, false);
+      return std::ranges::all_of(e, [&](const arith_step& s) {
+                                   return !s.push || !s.arg.variable || bound[s.arg.id];
+                                 });
+    }
+
+    //! \brief Plans an aggregate's goal against the variables bound where the aggregate stands (its inputs), and
+    //!        lists the variables its folded expression reads.
+    static constexpr void plan_aggregate(literal&                 l,
+                                         const std::vector<bool>& bound_before)
+    {
+      std::vector<bool> bound {bound_before};
+      l.goal = order(std::move(l.goal), bound, true);
+      if (!expr_bound(l.expr, bound)) {
+        refuse("unsafe aggregate: a variable of the aggregate's expression is not bound by its goal or before it");
+      }
+      for (const arith_step& s : l.expr) {
+        if (s.push && s.arg.variable && !contains(l.expr_vars, s.arg.id)) {
+          l.expr_vars.push_back(s.arg.id);
+        }
+      }
+    }
+
+    /*!
+     * \brief Orders a conjunction for evaluation against `bound` (updated with the variables each literal binds):
+     *        literals in the order written, each test delayed until its variables are bound, an aggregate's goal
+     *        planned against the variables bound where it stands; throws when a test's variable never is bound.
+     *        `goal` selects the error of an aggregate's goal, which holds no negated or aggregate literal.
+     */
+    static constexpr std::vector<literal> order(std::vector<literal> body,
+                                                std::vector<bool>&   bound,
+                                                bool                 goal)
+    {
       std::vector<literal> out;
       std::vector<literal> waiting;
       auto                 is_bound = [&](const argument& a) { return !a.variable || bound[a.id]; };
@@ -708,11 +933,21 @@ namespace logical::logic {
                                         while (progress) {
                                           progress = false;
                                           for (std::size_t k {0}; k < waiting.size(); ++k) {
-                                            literal&   l     {waiting[k]};
-                                            const bool all   {std::ranges::all_of(l.args, is_bound)};
-                                            const bool binds {l.kind == literal_kind::compare && l.op == compare_op::unify
-                                                              && (is_bound(l.args[0]) || is_bound(l.args[1]))};
-                                            if (all || binds) {
+                                            literal& l {waiting[k]};
+                                            bool     ready {false};
+                                            if (l.kind == literal_kind::arithmetic) {
+                                              ready = expr_bound(l.expr, bound);
+                                            }
+                                            else if (l.kind == literal_kind::compare && numeric(l.op)) {
+                                              ready = expr_bound(l.expr, bound) && expr_bound(l.expr2, bound);
+                                            }
+                                            else {
+                                              const bool all   {std::ranges::all_of(l.args, is_bound)};
+                                              const bool binds {l.kind == literal_kind::compare && l.op == compare_op::unify
+                                                                && (is_bound(l.args[0]) || is_bound(l.args[1]))};
+                                              ready = all || binds;
+                                            }
+                                            if (ready) {
                                               for (const argument& a : l.args) {
                                                 if (a.variable) {
                                                   bound[a.id] = true;
@@ -740,14 +975,35 @@ namespace logical::logic {
           }
           out.push_back(std::move(l));
         }
+        else if (l.kind == literal_kind::aggregate) {
+          // An aggregate is always ready: its unbound goal variables are local, and it binds its result alone.
+          plan_aggregate(l, bound);
+          if (l.args[0].variable) {
+            bound[l.args[0].id] = true;
+          }
+          out.push_back(std::move(l));
+        }
         else {
           waiting.push_back(std::move(l));
         }
         flush();
       }
       if (!waiting.empty()) {
-        refuse("unsafe clause: a variable of a negated literal or a comparison is not bound by a positive literal");
+        refuse(goal ? "unsafe aggregate goal: a variable of a comparison or `is` is not bound"
+                    : "unsafe clause: a variable of a negated literal, a comparison or `is` is not bound by a "
+                      "positive literal");
       }
+      return out;
+    }
+
+    //! \brief Orders a body for evaluation (see `order`); throws when a head variable is not bound.
+    static constexpr std::vector<literal> plan(std::vector<literal> body,
+                                               const literal&       head,
+                                               std::size_t          variables)
+    {
+      std::vector<bool>    bound(variables, false);
+      std::vector<literal> out {order(std::move(body), bound, false)};
+      auto                 is_bound = [&](const argument& a) { return !a.variable || bound[a.id]; };
       if (!std::ranges::all_of(head.args, is_bound)) {
         refuse("unsafe clause: a head variable is not bound by the body");
       }
@@ -808,8 +1064,15 @@ namespace logical::logic {
       std::vector<std::vector<std::uint32_t>> successors(n);
       for (const rule& r : rules_) {
         for (const literal& l : r.body) {
-          if (l.kind != literal_kind::compare) {
+          if (l.kind == literal_kind::positive || l.kind == literal_kind::negative) {
             successors[l.relation].push_back(r.head.relation);
+          }
+          else if (l.kind == literal_kind::aggregate) {
+            for (const literal& g : l.goal) {
+              if (g.kind == literal_kind::positive) {
+                successors[g.relation].push_back(r.head.relation);
+              }
+            }
           }
         }
       }
@@ -876,6 +1139,14 @@ namespace logical::logic {
             refuse("the program is not stratifiable: " + relations_[r.head.relation].first
                    + " depends negatively on itself through " + relations_[l.relation].first);
           }
+          if (l.kind == literal_kind::aggregate) {
+            for (const literal& g : l.goal) {
+              if (g.kind == literal_kind::positive && component_of[g.relation] == component_of[r.head.relation]) {
+                refuse("the program is not stratifiable: " + relations_[r.head.relation].first
+                       + " aggregates over " + relations_[g.relation].first + " of its own stratum");
+              }
+            }
+          }
         }
       }
       return components;
@@ -914,6 +1185,109 @@ namespace logical::logic {
       progress_  = {};
     }
 
+    /*!
+     * \brief The value of the compiled arithmetic expression `e`, whose variables `constant_of` maps to constant
+     *        ids (postfix evaluation on a scratch stack; no allocation once it has grown).
+     * \throws std::invalid_argument On an atom operand, an overflow, or a division or modulus by zero.
+     */
+    template <typename Lookup>
+    [[nodiscard]] constexpr std::int64_t eval_arith(const std::vector<arith_step>& e,
+                                                    Lookup&&                     constant_of)
+    {
+      arith_values_.clear();
+      for (const arith_step& s : e) {
+        if (s.push) {
+          const constant& c {constants_[constant_of(s.arg)]};
+          if (!c.integer) {
+            refuse("arithmetic on an atom");
+          }
+          arith_values_.push_back(c.value);
+          continue;
+        }
+        const std::int64_t b {arith_values_.back()};
+        if (s.operands == 1) {
+          if (s.op == detail::arith::abs) {
+            if (b == std::numeric_limits<std::int64_t>::min()) {
+              refuse("integer overflow");
+            }
+            arith_values_.back() = b < 0 ? -b : b;
+          }
+          else if (s.op == detail::arith::subtract) {
+            const std::optional<std::int64_t> r {detail::checked(detail::arith::subtract, 0, b)};
+            if (!r) {
+              refuse("integer overflow");
+            }
+            arith_values_.back() = *r;
+          }
+          continue; // a one-operand `+` is the identity
+        }
+        arith_values_.pop_back();
+        const std::int64_t a   {arith_values_.back()};
+        std::int64_t&      out {arith_values_.back()};
+        switch (s.op) {
+          case detail::arith::add:
+          case detail::arith::subtract:
+          case detail::arith::multiply: {
+              const std::optional<std::int64_t> r {detail::checked(s.op, a, b)};
+              if (!r) {
+                refuse("integer overflow");
+              }
+              out = *r;
+              break;
+            }
+          case detail::arith::int_divide:
+          case detail::arith::mod: {
+              if (b == 0) {
+                refuse("zero divisor");
+              }
+              if (b == -1) {
+                if (s.op == detail::arith::int_divide) {
+                  if (a == std::numeric_limits<std::int64_t>::min()) {
+                    refuse("integer overflow");
+                  }
+                  out = -a;
+                }
+                else {
+                  out = 0;
+                }
+                break;
+              }
+              if (s.op == detail::arith::int_divide) {
+                out = a / b;
+              }
+              else {
+                const std::int64_t r {a % b};
+                out = r != 0 && ((r < 0) != (b < 0)) ? r + b : r;
+              }
+              break;
+            }
+          case detail::arith::min:
+            out = a < b ? a : b;
+            break;
+          default: // max
+            out = a < b ? b : a;
+            break;
+        }
+      }
+      return arith_values_.back();
+    }
+
+    //! \brief The value of one side of a numeric comparison: read directly when it is a single term (the common
+    //!        case), evaluated otherwise.
+    [[nodiscard]] constexpr std::int64_t operand(const std::vector<arith_step>&   e,
+                                                 const std::vector<std::uint32_t>& binding)
+    {
+      if (e.size() == 1) {
+        const argument& a {e.front().arg};
+        const constant& c {constants_[a.variable ? binding[a.id] : a.id]};
+        if (!c.integer) {
+          refuse("arithmetic comparison of an atom");
+        }
+        return c.value;
+      }
+      return eval_arith(e, [&](const argument& a) { return a.variable ? binding[a.id] : a.id; });
+    }
+
     //! \brief Whether the test `l` holds under `binding` (binding a variable for `=`).
     [[nodiscard]] constexpr bool test(const literal&              l,
                                       std::vector<std::uint32_t>& binding)
@@ -925,6 +1299,24 @@ namespace logical::logic {
           scratch_.push_back(value(a));
         }
         return !model_[l.relation].contains(scratch_);
+      }
+      if (numeric(l.op)) {
+        const std::int64_t x {operand(l.expr, binding)};
+        const std::int64_t y {operand(l.expr2, binding)};
+        switch (l.op) {
+          case compare_op::less:
+            return x < y;
+          case compare_op::less_equal:
+            return x <= y;
+          case compare_op::greater:
+            return x > y;
+          case compare_op::greater_equal:
+            return x >= y;
+          case compare_op::num_equal:
+            return x == y;
+          default: // num_differ
+            return x != y;
+        }
       }
       const std::uint32_t x {value(l.args[0])};
       const std::uint32_t y {value(l.args[1])};
@@ -941,41 +1333,111 @@ namespace logical::logic {
           return x == y;
         case compare_op::same:
           return x == y;
-        case compare_op::differ:
+        default: // differ
           return x != y;
-        default:
-          break;
-      }
-      const constant& cx {constants_[x]};
-      const constant& cy {constants_[y]};
-      if (!cx.integer || !cy.integer) {
-        refuse("arithmetic comparison of an atom");
-      }
-      switch (l.op) {
-        case compare_op::less:
-          return cx.value < cy.value;
-        case compare_op::less_equal:
-          return cx.value <= cy.value;
-        case compare_op::greater:
-          return cx.value > cy.value;
-        case compare_op::greater_equal:
-          return cx.value >= cy.value;
-        case compare_op::num_equal:
-          return cx.value == cy.value;
-        default: // num_differ
-          return cx.value != cy.value;
       }
     }
 
     //! \brief Builds the indexes the positive literals of `body` are looked up by, before a join runs: a join
-    //!        never creates one, which would move the indexes an outer level is walking.
+    //!        never creates one, which would move the indexes an outer level is walking. An aggregate's goal is
+    //!        prepared too (its literals are read by the join like any other's).
     constexpr void prepare(const std::vector<literal>& body)
     {
       for (const literal& l : body) {
         if (l.kind == literal_kind::positive && !l.key.empty()) {
           (void)model_[l.relation].index_on(l.key);
         }
+        else if (l.kind == literal_kind::aggregate) {
+          prepare(l.goal);
+        }
       }
+    }
+
+    //! \brief Binds the value `v` of an `is` or aggregate literal to its result argument `a` (or tests `a` against
+    //!        it when bound), then joins the rest of the body.
+    constexpr void bind_value(std::uint32_t                    v,
+                              const argument&                  a,
+                              const std::vector<literal>&      body,
+                              std::size_t                      level,
+                              std::vector<std::uint32_t>&      binding,
+                              const std::vector<range>&        ranges,
+                              sink&                            out)
+    {
+      if (!a.variable) {
+        if (a.id == v) {
+          join(body, level + 1, binding, ranges, out);
+        }
+        return;
+      }
+      if (binding[a.id] == no_id) {
+        binding[a.id] = v;
+        join(body, level + 1, binding, ranges, out);
+        binding[a.id] = no_id;
+        return;
+      }
+      if (binding[a.id] == v) {
+        join(body, level + 1, binding, ranges, out);
+      }
+    }
+
+    //! \brief The aggregate literal `l`: its goal joined against the (complete) relations of its lower strata, the
+    //!        aggregate of its distinct solutions bound to the result argument. `max` and `min` over an empty
+    //!        group fail; `count` and `sum` give 0.
+    constexpr void apply_aggregate(const literal&                l,
+                                   const std::vector<literal>&   body,
+                                   std::size_t                   level,
+                                   std::vector<std::uint32_t>&   binding,
+                                   const std::vector<range>&     ranges,
+                                   sink&                         out)
+    {
+      literal inner_head; // its args: the variables the aggregate's expression reads, for the rows
+      for (const std::uint32_t v : l.expr_vars) {
+        inner_head.args.push_back({.variable = true, .id = v});
+      }
+      agg_ranges_.clear();
+      for (const literal& g : l.goal) {
+        agg_ranges_.push_back({.low = 0, .high = g.kind == literal_kind::positive ? model_[g.relation].count : 0});
+      }
+      agg_rows_.clear();
+      sink inner {.head = &inner_head, .rows = &agg_rows_, .values = {}, .produced = 0};
+      join(l.goal, 0, binding, agg_ranges_, inner);
+      std::int64_t value {0};
+      if (l.agg == aggregate_op::count) {
+        value = static_cast<std::int64_t>(inner.produced);
+      }
+      else if (inner.produced != 0 || l.agg == aggregate_op::sum) {
+        const std::size_t width {l.expr_vars.size()};
+        for (std::size_t r {0}; r < inner.produced; ++r) {
+          const std::int64_t x {eval_arith(l.expr, [&](const argument& a) {
+                                                  if (!a.variable) {
+                                                    return a.id;
+                                                  }
+                                                  for (std::size_t k {0}; k < width; ++k) {
+                                                    if (l.expr_vars[k] == a.id) {
+                                                      return agg_rows_[(r * width) + k];
+                                                    }
+                                                  }
+                                                  return binding[a.id]; // an input variable
+                                                })};
+          if (l.agg == aggregate_op::sum) {
+            const std::optional<std::int64_t> sum {detail::checked(detail::arith::add, value, x)};
+            if (!sum) {
+              refuse("integer overflow");
+            }
+            value = *sum;
+          }
+          else if (l.agg == aggregate_op::min) {
+            value = r == 0 ? x : std::min(value, x);
+          }
+          else {
+            value = r == 0 ? x : std::max(value, x);
+          }
+        }
+      }
+      else {
+        return; // max or min over an empty group: no tuple
+      }
+      bind_value(integer_constant(value), l.args[0], body, level, binding, ranges, out);
     }
 
     //! \brief Matches tuple `t` of `rel` against `l` under `binding` and, when it fits, joins the rest of the body.
@@ -1040,6 +1502,18 @@ namespace logical::logic {
         return;
       }
       const literal& l {body[level]};
+      if (l.kind == literal_kind::arithmetic) {
+        // `X is Expr`: the value of the right side, bound to (or tested against) the left.
+        bind_value(integer_constant(eval_arith(l.expr, [&](const argument& a) {
+                                                     return a.variable ? binding[a.id] : a.id;
+                                                   })),
+                   l.args[0], body, level, binding, ranges, out);
+        return;
+      }
+      if (l.kind == literal_kind::aggregate) {
+        apply_aggregate(l, body, level, binding, ranges, out);
+        return;
+      }
       if (l.kind != literal_kind::positive) {
         // Only `=` binds, and only one variable: the one unbound before the test.
         std::uint32_t unbound {no_id};
@@ -1294,6 +1768,9 @@ namespace logical::logic {
     evaluation                                       progress_;
     std::vector<std::uint32_t>                       trail_;   //!< The variables a join bound, to unbind.
     std::vector<std::uint32_t>                       scratch_; //!< A negated literal's values.
+    std::vector<std::int64_t>                        arith_values_; //!< The stack of an arithmetic evaluation.
+    std::vector<std::uint32_t>                       agg_rows_;     //!< An aggregate's rows (its expr's variables).
+    std::vector<range>                               agg_ranges_;   //!< An aggregate goal's ranges (whole relations).
     std::vector<std::uint32_t>                       rank_;    //!< Per constant: its rank in the answers' order.
     std::vector<std::uint32_t>                       by_rank_; //!< Per rank: the constant.
     std::vector<std::string>                         text_;    //!< Per constant: its text.

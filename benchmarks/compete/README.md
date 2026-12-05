@@ -46,7 +46,9 @@ make compete-run COMPETE_ARGS="--timeout 60 --repeats 3"
 # Run one domain or pass custom flags:
 make compete-run COMPETE_ARGS="--domains sat --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains sat --sat-group holdout --timeout 60 --repeats 3"
+make compete-run COMPETE_ARGS="--domains sat --sat-group competition --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains graph --timeout 60 --repeats 3"
+make compete-run COMPETE_ARGS="--domains graph --graph-group large --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains prolog --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains datalog --timeout 60 --repeats 3"
 make compete-run COMPETE_ARGS="--domains csp --timeout 60 --repeats 3"
@@ -56,8 +58,10 @@ python3 benchmarks/compete/run.py --smoke --build-dir build/compete/compete \
   --out-dir /tmp/logical-smoke/results --report /tmp/logical-smoke/report.md
 ```
 
-Building `make compete-build` sets `-DLOGICAL_BUILD_TESTS=OFF -DLOGICAL_BUILD_COMPETE=ON`, so it requires **only a
-C++20 compiler and CMake** — no sibling `sciforge` checkout is needed on the test box.
+Building `make compete-build` sets `-DLOGICAL_BUILD_TESTS=OFF -DLOGICAL_BUILD_COMPETE=ON` and `CMAKE_BUILD_TYPE=Release`
+(`-O3 -DNDEBUG`, no `-march`). It requires a C++20 compiler and CMake — no sibling `sciforge` checkout. `libboost-graph-dev`
+and `liblemon-dev` are optional: when their headers are found, `graph_boost_runner` and `graph_lemon_runner` are built
+with the same warning flags; otherwise they are left out and `run.py` skips them with a reason.
 
 Outputs (gitignored under `benchmarks/compete/data/` and `benchmarks/compete/results/`):
 - `benchmarks/compete/results/{sat,graph,prolog,datalog,csp}.jsonl`: per-(tool, instance) JSONL records with median time,
@@ -77,6 +81,8 @@ MiniZinc's `solns2out`) with the schema `{"tool","instance","answer","seconds","
 | --- | --- | --- |
 | `sat_runner` | `sat_runner file.cnf [--model-out path] [--luby]` | File read + DIMACS parse + CDCL solve (also emits `solve_seconds`) |
 | `graph_runner` | `graph_runner file.txt <algo> [--source u] [--sink v]` | Algorithm call on pre-built CSR graph (also emits `load_seconds`) |
+| `graph_boost_runner` | same arguments, tool name `boost` | Same split: BGL graph built in `load_seconds`, algorithm in `seconds`. Built only with Boost.Graph headers |
+| `graph_lemon_runner` | same arguments, tool name `lemon` | Same split. Built only with LEMON headers, as C++17 (LEMON 1.3.1 does not compile as C++20) |
 | `prolog_runner` | `prolog_runner file.pl <goal> [--first] [--occurs-check 0\|1]` | SLD query solve time (also emits `consult_seconds`, `inferences`) |
 | `datalog_runner` | `datalog_runner file.dl [relation arity] [--hash]` | File read + parse + fixpoint evaluation + query (also emits `parse_seconds`, `eval_seconds`) |
 | `csp_runner` | `csp_runner [-a] [-t ms] [-f] file.fzn` | File read + FlatZinc parse + CSP solve; standard FlatZinc on stdout, JSON on stderr |
@@ -106,7 +112,79 @@ against every clause of the original DIMACS `.cnf` file, and all solvers must ag
 `prepare_data.py` also writes `sat/manifest_holdout.json` (37 instances from distinct SATLIB families such as
 `uf200`, `uuf200`, `flat150`, `ais`, `bw_large`, `qg`, `hanoi`, `ii`, `jnh`, `ssa`, `bf`, `dubois`) for tuning
 validation outside the reported 55-instance table. Run it explicitly with `--sat-group holdout` (or `all`) when
-needed.
+needed. The `main` and `holdout` instance lists are unchanged.
+
+#### Opt-in group: `--sat-group competition` (30 instances)
+
+`fetch.sh` also pins 30 SAT Competition formulas (GBD, `https://benchmark-database.de/file/<md5>?context=cnf`) and
+`prepare_data.py` writes `sat/manifest_competition.json`. `make compete` does not run them. `--sat-group competition`
+does, and `--sat-group all` is main + holdout + competition. The set was fixed by the rule below before any LogicAL
+run on it, and nothing was added or dropped after seeing a LogicAL result.
+
+**Universe.** Sequential Main tracks of 2022, 2023 and 2024, plus the sequential Anniversary track of 2022. There is
+no anniversary track in 2023 or 2024 (the GBD `track` table has `anni_2022` and `main_2022`/`main_2023`/`main_2024`
+only; the 2023 and 2024 anniversary pages are empty). Parallel and cloud tracks are excluded.
+
+**Solver and time.** Armin Biere's kissat, not a MAB, SBVA or HyWalk portfolio. The published result files and columns:
+
+- 2022: [sc2022-detailed-results.zip](https://satcompetition.github.io/2022/downloads/sc2022-detailed-results.zip), `main-seq.csv` and `anni-seq.csv`, column `kissat-sc2022-bulky`, status `verified-result`.
+- 2023: [sc2023-detailed-results.zip](https://satcompetition.github.io/2023/downloads/sc2023-detailed-results.zip), `results_main_detailed.csv`, column `kissat-3.1.0`, status `vresult`. Family and filename come from `bench_meta.csv` in that zip.
+- 2024: [detailed_results.zip](https://satcompetition.github.io/2024/downloads/detailed_results.zip), `detailed_main.csv`, column `kissat-sc2024`, status `vresult`. Family and filename come from [meta.csv](https://satcompetition.github.io/2024/downloads/meta.csv) (whitespace-separated). The 2024 downloads page itself is still "tbd"; the zip is linked from the 2024 index.
+
+Solved runs store seconds. The unsolved sentinel is `10000` (PAR-2 of the 5000 s limit). An instance qualifies when the
+status is `sat` or `unsat` and `1.0 <= t <= 60.0`. Family is the 2022 GBD `features.family` (the 2022 CSV has no family
+column), the 2023 `bench_meta` family, and the 2024 `meta.csv` family.
+
+**Hardware.** The 2022, 2023 and 2024 track pages say the sequential tracks ran on StarExec with a 5000 s limit and up
+to 128 GB. The 2024 slides say this was the last SAT Competition on StarExec and do not state a core count. The
+cluster CPU documented for that StarExec setup is an Intel Xeon E5-2609 at 2.40 GHz, which is a 4-core CPU (Intel ARK
+64588); a paper on the same cluster states "Intel Xeon E5-2609 2.40GHz processor with 128 GByte". The 2014 StarExec
+paper described dual-socket nodes (two of those 4-core CPUs). Kissat is single-threaded. The result CSVs themselves do
+not say "4 cores".
+
+**Size, dedup, pick.** Before the diversity pick, the xz `Content-Length` must be at most 50 MiB (`52428800`). That
+dropped 7 of 1429 hash-deduped candidates (0 HEAD errors). Duplicates keep the earliest source: 2022 main, then 2022
+anniversary, then 2023 main, then 2024 main. Within each `(source, status)` the rows are sorted by `(family, filename,
+hash)`. The pick round-robins those four sources and alternates SAT then UNSAT (SAT first when the counts are equal)
+until 15 SAT and 15 UNSAT, skipping a row whose family already has 3. The result is 30 instances, 15/15, sources
+8/8/7/7, 16 families, six families at the cap of 3. Two `knights-tour` filenames contain `.sat.` but the verified
+result is UNSAT; the status is the CSV, not the filename.
+
+| Family | File | Result | Kissat (s) | Year | Track |
+| --- | --- | --- | ---: | ---: | --- |
+| `cryptography` | `combined-crypto1-wff-seed-108-wffvars-500-cryptocplx-31-overlap-2.cnf` | SAT | 52.421 | 2022 | main |
+| `2d-strip-packing` | `E00N15.cnf` | UNSAT | 2.791 | 2022 | anniversary |
+| `brent-equations` | `brent_51_0.07.cnf` | SAT | 1.412 | 2023 | main |
+| `clique-formulas` | `clique_n2_k10.sanitized.cnf` | UNSAT | 18.143 | 2024 | main |
+| `cryptography` | `mp1-21.7.cnf` | SAT | 37.032 | 2022 | main |
+| `2d-strip-packing` | `E02F17.cnf` | UNSAT | 22.221 | 2022 | anniversary |
+| `brent-equations` | `brent_51_0.17.cnf` | SAT | 17.670 | 2023 | main |
+| `equivalence-chain-principle` | `FmlaEquivChain_4_6_6.sanitized.cnf` | UNSAT | 34.827 | 2024 | main |
+| `cryptography` | `satcoin-genesis-SAT-4.cnf` | SAT | 19.842 | 2022 | main |
+| `2d-strip-packing` | `E03N17.cnf` | UNSAT | 2.756 | 2022 | anniversary |
+| `brent-equations` | `brent_51_0.28.cnf` | SAT | 32.184 | 2023 | main |
+| `hardware-miter` | `hwmcc12miters-xits-iso-6s111.sanitized.cnf` | UNSAT | 3.171 | 2024 | main |
+| `graph-isomorphism` | `cfi-rigid-r2-0072-01-or_3.cnf` | SAT | 43.428 | 2022 | main |
+| `alloy-vpn-models` | `narain-vpn-clauses-10.cnf` | UNSAT | 51.296 | 2022 | anniversary |
+| `cryptography-ascon` | `asconhashv12_opt64_H8_M2-I61h2mH5_m2_6.c.cnf` | SAT | 34.192 | 2023 | main |
+| `hardware-miter` | `hwmcc17miters-xits-iso-6s281b35.sanitized.cnf` | UNSAT | 15.119 | 2024 | main |
+| `graph-isomorphism` | `cfi-rigid-t2-0048-01-or_3.cnf` | SAT | 6.063 | 2022 | main |
+| `argumentation` | `ER_500_40_2.apx_0.cnf` | UNSAT | 45.254 | 2022 | anniversary |
+| `hgen` | `170223547.cnf` | SAT | 28.735 | 2023 | main |
+| `hardware-miter` | `hwmcc17miters-xits-iso-oski15a08b00s.sanitized.cnf` | UNSAT | 9.131 | 2024 | main |
+| `graph-isomorphism` | `cfi-rigid-t2-0048-01-or_3_shuffle_all.cnf` | SAT | 50.533 | 2022 | main |
+| `argumentation` | `WS_300_24_90_10.apx_0.cnf` | UNSAT | 49.228 | 2022 | anniversary |
+| `profitable-robust-production` | `PRP_20_40.cnf` | SAT | 35.488 | 2023 | main |
+| `knights-tour` | `x9-08014.sat.sanitized.cnf` | UNSAT | 24.514 | 2024 | main |
+| `hardware-model-checking` | `intel046_Iter124.cnf` | SAT | 33.776 | 2022 | main |
+| `argumentation` | `n320p5q2_n.apx_17.cnf` | UNSAT | 50.877 | 2022 | anniversary |
+| `profitable-robust-production` | `PRP_20_50.cnf` | SAT | 19.143 | 2023 | main |
+| `knights-tour` | `x9-08075.sat.sanitized.cnf` | UNSAT | 26.864 | 2024 | main |
+| `hardware-verification` | `velev-vliw-sat-4.0-b8.cnf` | SAT | 26.099 | 2022 | main |
+| `automata-synchronization` | `crn_11_99_u.cnf` | UNSAT | 1.619 | 2022 | anniversary |
+
+Every download is pinned by URL and SHA-256 in `fetch.sh`. `SAT` models are checked against the CNF and `UNSAT`
+requires the solvers to agree, the same as the main suite.
 
 ### 2. Graphs — 3 SNAP datasets (28 graph × algorithm tasks)
 
@@ -120,7 +198,8 @@ before timing the algorithm call (`load_seconds` is recorded separately).
 | `soc-Epinions1` | SNAP Epinions trust network | 75,879 | 508,837 | 405,740 | `bfs`, `scc`, `wcc`, `cc`, `dijkstra`, `mst`, `bridges`, `maxflow`, `bipartite_matching` |
 | `web-Stanford` | SNAP Stanford web graph | 281,903 | 2,312,497 | 1,992,636 | `bfs`, `scc`, `wcc`, `cc`, `dijkstra`, `mst`, `bridges`, `maxflow`, `bipartite_matching` |
 
-**Canonical preprocessing (shared identically by `graph_runner.cpp` and `graph_competitor.py`):**
+**Canonical preprocessing (shared by `snap_load.hpp`, used by `graph_runner`, `graph_boost_runner` and
+`graph_lemon_runner`, and duplicated in `graph_competitor.py`):**
 - Distinct raw node IDs are sorted ascending and densely remapped to `0..n-1`; self-loops and duplicate arcs are
   dropped so simple-graph libraries (`networkx`, `igraph`, `networkit`) and LogicAL solve identical graphs.
 - Deterministic positive integer weights/capacities in `[1, 100]`: `w(u, v) = ((u * 31 + v * 17) % 100) + 1`.
@@ -129,6 +208,37 @@ before timing the algorithm call (`load_seconds` is recorded separately).
   an isolated leaf component.
 - General Edmonds blossom `matching` is run only on `ca-GrQc` (O(V³) worst-case), while Hopcroft–Karp
   `bipartite_matching` (on the bipartite double cover) runs on all three graphs.
+
+#### Opt-in group: `--graph-group large`
+
+`graphs/manifest_large.json` adds three bigger SNAP graphs. `make compete` keeps the three above (`--graph-group main`).
+`--graph-group all` runs both. Algorithms match `web-Stanford` (no blossom matching). `soc-LiveJournal1.txt.gz` is not
+included: it is 259,619,239 bytes compressed, 4,847,571 nodes and 68,993,773 edges, and the uncompressed edge list plus
+a residual graph does not fit an 8 GiB machine (it also cannot load under a 4 GiB cap). That is a size decision, made
+before any timing.
+
+| Dataset | Archive | Nodes | Edges | Kind |
+| --- | --- | ---: | ---: | --- |
+| `roadNet-CA` | `roadNet-CA.txt.gz` (17,892,860 bytes) | 1,965,206 | 2,766,607 | undirected |
+| `web-Google` | `web-Google.txt.gz` (21,168,784 bytes) | 875,713 | 5,105,039 | directed |
+| `com-Youtube` | `bigdata/communities/com-youtube.ungraph.txt.gz` (10,590,328 bytes; `com-Youtube.txt.gz` is 404) | 1,134,890 | 2,987,624 | undirected |
+
+#### Boost.Graph and LEMON
+
+When the headers are present, `run.py` runs `boost` and `lemon` on the same files and the same algorithms, in that
+order after LogicAL and before the Python libraries. A missing binary is skipped with a reason, the same way a missing
+Python module is. `seconds` is the algorithm call after the library graph exists, for every tool. Answers are compared
+as exact strings.
+
+Two library limits, recorded so the timings stay interpretable:
+
+- Boost 1.90 has no Hopcroft–Karp entry point (`max_cardinality_matching.hpp` is Edmonds). LEMON's `MaxMatching` is
+  Edmonds too, and `matchingSize()` is the matched-edge count. Both `matching` and `bipartite_matching` therefore run
+  Edmonds. Bipartite matching uses the same directed double cover as LogicAL, so the cardinality is the Hopcroft–Karp
+  number; the algorithm is not Hopcroft–Karp.
+- Boost max-flow builds the residual reverse arcs with the flow graph, before the timer, and times
+  `push_relabel_max_flow` only. LEMON `Preflow` builds its residual inside the timed call, which is what LogicAL's
+  `max_flow` does. The flow value is what the agreement check compares.
 
 ### 3. Prolog — 18 classic van Roy / Warren / SWI `bench` programs
 

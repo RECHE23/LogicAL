@@ -99,7 +99,8 @@ namespace logical::compete {
 
   //! \brief Peak resident set size of the current process in KiB, or -1 if unavailable.
   //!        On Linux, prefers `/proc/self/status` `VmHWM` because `getrusage(RUSAGE_SELF).ru_maxrss` inherits the
-  //!        parent process's RSS across fork+exec when launched from a Python harness.
+  //!        parent process's RSS across fork+exec when launched from a Python harness. The prefix check is C++17
+  //!        so graph_lemon_runner (LEMON 1.3.1 does not compile as C++20) can include this header.
   inline std::int64_t peak_rss_kb() noexcept
   {
 #if defined(__linux__)
@@ -107,7 +108,7 @@ namespace logical::compete {
       std::ifstream status {"/proc/self/status"};
       std::string   line;
       while (std::getline(status, line)) {
-        if (line.starts_with("VmHWM:")) {
+        if (line.size() >= 6 && line.compare(0, 6, "VmHWM:") == 0) {
           std::size_t pos {6};
           while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t')) {
             ++pos;

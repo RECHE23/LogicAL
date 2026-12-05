@@ -208,6 +208,100 @@ def prepare_graphs(archives: Path, data_dir: Path) -> None:
     (graph_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
+# Opt-in SAT Competition 2022-2024 group. The selection rule is documented in README.md and was fixed before any
+# LogicAL run. Order is the rule's output order. kissat_seconds is the published solver time used by that rule.
+SAT_COMPETITION_XZ: List[Tuple[str, str, str, int, str, str, float]] = [
+    ("sc202x-ba8621490e4e7212fffdb55fb6bd282d.cnf.xz", "cryptography", "combined-crypto1-wff-seed-108-wffvars-500-cryptocplx-31-overlap-2.cnf", 2022, "main", "sat", 52.4213),
+    ("sc202x-6868da81c362fe7edb0c8c9c3734f3b1.cnf.xz", "2d-strip-packing", "E00N15.cnf", 2022, "anniversary", "unsat", 2.79069),
+    ("sc202x-82fe0a5b2467d6e5299c315da8b16ec5.cnf.xz", "brent-equations", "brent_51_0.07.cnf", 2023, "main", "sat", 1.41242),
+    ("sc202x-cb2e8b7fada420c5046f587ea754d052.cnf.xz", "clique-formulas", "clique_n2_k10.sanitized.cnf", 2024, "main", "unsat", 18.1429),
+    ("sc202x-cd72a64e1b857fd30b9ec831cf462bf1.cnf.xz", "cryptography", "mp1-21.7.cnf", 2022, "main", "sat", 37.0319),
+    ("sc202x-d32d87afa368dcdcc2dfef18573e39f4.cnf.xz", "2d-strip-packing", "E02F17.cnf", 2022, "anniversary", "unsat", 22.2215),
+    ("sc202x-c9f7ca549a6773bea4628e2c66f597c6.cnf.xz", "brent-equations", "brent_51_0.17.cnf", 2023, "main", "sat", 17.6697),
+    ("sc202x-9cd3acdb765c15163bc239ae3a57f880.cnf.xz", "equivalence-chain-principle", "FmlaEquivChain_4_6_6.sanitized.cnf", 2024, "main", "unsat", 34.8271),
+    ("sc202x-0616ca6b1e0ae639d12e19ed310963a9.cnf.xz", "cryptography", "satcoin-genesis-SAT-4.cnf", 2022, "main", "sat", 19.8417),
+    ("sc202x-09fb57fff97fc30b723f91d1c80965a6.cnf.xz", "2d-strip-packing", "E03N17.cnf", 2022, "anniversary", "unsat", 2.75594),
+    ("sc202x-6e9cae5108bd423666c73aaace197769.cnf.xz", "brent-equations", "brent_51_0.28.cnf", 2023, "main", "sat", 32.1843),
+    ("sc202x-f0426369f61595aee97055965ee7e6a3.cnf.xz", "hardware-miter", "hwmcc12miters-xits-iso-6s111.sanitized.cnf", 2024, "main", "unsat", 3.17066),
+    ("sc202x-fb5cf4ad3c46dd294eb8253218524ba6.cnf.xz", "graph-isomorphism", "cfi-rigid-r2-0072-01-or_3.cnf", 2022, "main", "sat", 43.4276),
+    ("sc202x-2ad7bdd61a586efb518cc1a175102598.cnf.xz", "alloy-vpn-models", "narain-vpn-clauses-10.cnf", 2022, "anniversary", "unsat", 51.2962),
+    ("sc202x-1b02025658c2a23e1fd3ce0a9c3633cb.cnf.xz", "cryptography-ascon", "asconhashv12_opt64_H8_M2-I61h2mH5_m2_6.c.cnf", 2023, "main", "sat", 34.1923),
+    ("sc202x-8d4b50ec0cf99097e9ab0835937afee5.cnf.xz", "hardware-miter", "hwmcc17miters-xits-iso-6s281b35.sanitized.cnf", 2024, "main", "unsat", 15.1189),
+    ("sc202x-2748e075d4b636ef260271a35302049b.cnf.xz", "graph-isomorphism", "cfi-rigid-t2-0048-01-or_3.cnf", 2022, "main", "sat", 6.06327),
+    ("sc202x-1c35c510ad106bfcdbc76ff49e710ce6.cnf.xz", "argumentation", "ER_500_40_2.apx_0.cnf", 2022, "anniversary", "unsat", 45.2539),
+    ("sc202x-2d0c041c0fe72dc32527bfbf34f63e61.cnf.xz", "hgen", "170223547.cnf", 2023, "main", "sat", 28.7347),
+    ("sc202x-7b48f9354d25521bd542d859c0ecdde9.cnf.xz", "hardware-miter", "hwmcc17miters-xits-iso-oski15a08b00s.sanitized.cnf", 2024, "main", "unsat", 9.13099),
+    ("sc202x-d32a1553afeebf44835370c9567b3598.cnf.xz", "graph-isomorphism", "cfi-rigid-t2-0048-01-or_3_shuffle_all.cnf", 2022, "main", "sat", 50.5327),
+    ("sc202x-e7736f693835ebec4ced74ad3c146e81.cnf.xz", "argumentation", "WS_300_24_90_10.apx_0.cnf", 2022, "anniversary", "unsat", 49.2276),
+    ("sc202x-ddd3b43476c18cf483aac233d4dc1c68.cnf.xz", "profitable-robust-production", "PRP_20_40.cnf", 2023, "main", "sat", 35.4884),
+    ("sc202x-f296fe701a562022c0de0cf565fbca7d.cnf.xz", "knights-tour", "x9-08014.sat.sanitized.cnf", 2024, "main", "unsat", 24.5139),
+    ("sc202x-e28cf003c086c99f3a3d9a90aebf8ed1.cnf.xz", "hardware-model-checking", "intel046_Iter124.cnf", 2022, "main", "sat", 33.7758),
+    ("sc202x-ddb3decfe4a53709806d60535bbb3de8.cnf.xz", "argumentation", "n320p5q2_n.apx_17.cnf", 2022, "anniversary", "unsat", 50.8766),
+    ("sc202x-d3529338d35aa27e8024932d3b5f64b5.cnf.xz", "profitable-robust-production", "PRP_20_50.cnf", 2023, "main", "sat", 19.1429),
+    ("sc202x-ad4e151d80c7012d88dd79bcfceaade5.cnf.xz", "knights-tour", "x9-08075.sat.sanitized.cnf", 2024, "main", "unsat", 26.8637),
+    ("sc202x-cfa14a7015b0f7fecd98e898f3c95896.cnf.xz", "hardware-verification", "velev-vliw-sat-4.0-b8.cnf", 2022, "main", "sat", 26.0995),
+    ("sc202x-ef330d1b144055436a2d576601191ea5.cnf.xz", "automata-synchronization", "crn_11_99_u.cnf", 2022, "anniversary", "unsat", 1.61902),
+]
+
+LARGE_GRAPH_ALGOS: List[str] = [
+    "bfs", "scc", "wcc", "cc", "dijkstra", "mst", "bridges", "maxflow", "bipartite_matching",
+]
+
+# Output name differs from the archive for com-Youtube: SNAP publishes com-youtube.ungraph.txt.gz.
+SNAP_LARGE: List[Tuple[str, str, List[str]]] = [
+    ("roadNet-CA.txt.gz", "roadNet-CA", LARGE_GRAPH_ALGOS),
+    ("web-Google.txt.gz", "web-Google", LARGE_GRAPH_ALGOS),
+    ("com-youtube.ungraph.txt.gz", "com-Youtube", LARGE_GRAPH_ALGOS),
+]
+
+
+def prepare_sat_competition(archives: Path, data_dir: Path) -> None:
+    """Unpack the opt-in competition group. Does not rewrite manifest.json or manifest_holdout.json."""
+    sat_dir = data_dir / "sat"
+    comp_dir = sat_dir / "competition"
+    comp_dir.mkdir(parents=True, exist_ok=True)
+    manifest: List[Dict[str, object]] = []
+    for archive_name, family, out_name, year, track, result, seconds in SAT_COMPETITION_XZ:
+        fam_dir = comp_dir / family
+        fam_dir.mkdir(parents=True, exist_ok=True)
+        dst = fam_dir / out_name
+        with lzma.open(archives / archive_name, "rb") as src:
+            dst.write_bytes(src.read())
+        stem = out_name[:-4] if out_name.endswith(".cnf") else out_name
+        manifest.append(
+            {
+                "id": f"{family}/{stem}",
+                "family": family,
+                "path": str(dst.relative_to(data_dir)),
+                "group": "competition",
+                "year": year,
+                "track": track,
+                "result": result,
+                "kissat_seconds": seconds,
+            }
+        )
+    (sat_dir / "manifest_competition.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def prepare_graphs_large(archives: Path, data_dir: Path) -> None:
+    """Unpack the opt-in large SNAP graphs. Does not rewrite graphs/manifest.json."""
+    graph_dir = data_dir / "graphs"
+    graph_dir.mkdir(parents=True, exist_ok=True)
+    manifest: List[Dict[str, object]] = []
+    for gz_name, name, algos in SNAP_LARGE:
+        dst = graph_dir / f"{name}.txt"
+        with gzip.open(archives / gz_name, "rb") as src:
+            dst.write_bytes(src.read())
+        manifest.append(
+            {
+                "id": name,
+                "path": str(dst.relative_to(data_dir)),
+                "algos": algos,
+            }
+        )
+    (graph_dir / "manifest_large.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
 # ---------------------------------------------------------------------------
 # Prolog (classic van Roy / SWI-Prolog bench suite, SLD-compatible subset)
 # ---------------------------------------------------------------------------
@@ -1105,6 +1199,11 @@ def main() -> int:
     ap.add_argument("--data-dir", type=Path, required=True, help="Output data directory")
     ap.add_argument("--smoke", action="store_true", help="Generate tiny offline smoke datasets instead of unpacking archives")
     ap.add_argument("--only-csp", action="store_true", help="Unpack only the CSP (MiniZinc Challenge) domain")
+    ap.add_argument(
+        "--only",
+        default=None,
+        help="Comma-separated subset: sat,holdout,competition,graphs,large,prolog,datalog,csp",
+    )
     args = ap.parse_args()
 
     if args.smoke:
@@ -1115,17 +1214,35 @@ def main() -> int:
     if not args.archives:
         ap.error("--archives is required unless --smoke is set")
 
+    if args.only_csp and args.only:
+        ap.error("pass either --only-csp or --only, not both")
+    known = {"sat", "holdout", "competition", "graphs", "large", "prolog", "datalog", "csp"}
     if args.only_csp:
-        prepare_csp(args.archives, args.data_dir)
-        print(f"prepare_data.py: prepared CSP dataset in {args.data_dir}")
-        return 0
+        only = {"csp"}
+    elif args.only:
+        only = {part.strip() for part in args.only.split(",") if part.strip()}
+        unknown = sorted(only - known)
+        if unknown:
+            ap.error("unknown --only group(s): " + ", ".join(unknown))
+    else:
+        only = set(known)
 
-    prepare_sat(args.archives, args.data_dir)
-    prepare_graphs(args.archives, args.data_dir)
-    prepare_prolog(args.archives, args.data_dir)
-    prepare_datalog(args.archives, args.data_dir)
-    prepare_csp(args.archives, args.data_dir)
-    print(f"prepare_data.py: prepared SAT, Graphs, Prolog, Datalog, and CSP datasets in {args.data_dir}")
+    # sat and holdout share one unpacker: it writes both manifests and needs both archive sets.
+    if "sat" in only or "holdout" in only:
+        prepare_sat(args.archives, args.data_dir)
+    if "competition" in only:
+        prepare_sat_competition(args.archives, args.data_dir)
+    if "graphs" in only:
+        prepare_graphs(args.archives, args.data_dir)
+    if "large" in only:
+        prepare_graphs_large(args.archives, args.data_dir)
+    if "prolog" in only:
+        prepare_prolog(args.archives, args.data_dir)
+    if "datalog" in only:
+        prepare_datalog(args.archives, args.data_dir)
+    if "csp" in only:
+        prepare_csp(args.archives, args.data_dir)
+    print(f"prepare_data.py: prepared {', '.join(sorted(only))} in {args.data_dir}")
     return 0
 
 

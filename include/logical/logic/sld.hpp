@@ -667,6 +667,11 @@ namespace logical::logic {
       term_store::mark heap;
       std::size_t      frames        {0};
     };
+    struct arithmetic_item
+    {
+      term_id       term;
+      detail::arith op;
+    };
 
     enum class outcome : std::uint8_t { ok, failed, error };
 
@@ -682,10 +687,21 @@ namespace logical::logic {
       goals_     = push_frame(goal, no_id, 0);
     }
 
-    constexpr std::uint32_t push_frame(term_id       goal,
-                                       std::uint32_t next,
-                                       std::uint32_t barrier)
+#if defined(__GNUC__) || defined(__clang__)
+    [[gnu::always_inline]]
+#endif
+    inline constexpr std::uint32_t push_frame(term_id       goal,
+                                              std::uint32_t next,
+                                              std::uint32_t barrier)
     {
+      // A completed frame can be overwritten only beyond the extent the youngest choicepoint will restore.
+      if (reusable_frame_ != no_id
+          && (choicepoints_.empty() || reusable_frame_ >= choicepoints_.back().frames)) {
+        const std::uint32_t reused {reusable_frame_};
+        reusable_frame_ = no_id;
+        frames_[reused] = {.goal = goal, .next = next, .barrier = barrier, .cut_marker = false};
+        return reused;
+      }
       frames_.push_back({goal, next, barrier, false});
       return static_cast<std::uint32_t>(frames_.size() - 1);
     }
@@ -743,7 +759,8 @@ namespace logical::logic {
         if (goals_ == no_id) {
           return true;
         }
-        const frame f {frames_[goals_]};
+        const std::uint32_t current {goals_};
+        const frame         f       {frames_[current]};
         if (f.cut_marker) {
           goals_ = f.next;
           cut(f.barrier);
@@ -765,7 +782,9 @@ namespace logical::logic {
         }
         goals_ = f.next;
         ++inferences_;
+        reusable_frame_ = current;
         const outcome o {step(f)};
+        reusable_frame_ = no_id;
         if (o == outcome::error) {
           return false;
         }
@@ -809,7 +828,8 @@ namespace logical::logic {
       if (first == no_id || c.key_kind == term_kind::variable) {
         return true;
       }
-      const term_kind k {store_.kind(first)};
+      const auto&     cell {detail::term_access::cell(store_, first)};
+      const term_kind k    {cell.kind};
       if (k == term_kind::variable) {
         return true;
       }
@@ -817,9 +837,9 @@ namespace logical::logic {
         return false;
       }
       if (k == term_kind::integer) {
-        return store_.value(first) == c.key_value;
+        return cell.value == c.key_value;
       }
-      return store_.symbol(first) == c.key_symbol && store_.arity(first) == c.key_arity;
+      return cell.symbol == c.key_symbol && cell.arity == c.key_arity;
     }
 
     [[nodiscard]] constexpr std::uint32_t next_candidate(const program::predicate& p,
@@ -845,7 +865,8 @@ namespace logical::logic {
                                    bool          have_choicepoint)
     {
       const program::predicate& p          {program_->predicates_[pred]};
-      const term_id             first      {p.arity == 0 ? no_id : binds_.deref(store_.arg(goal, 0))};
+      const auto                goal_args  {detail::term_access::args(store_, goal)};
+      const term_id             first      {p.arity == 0 ? no_id : binds_.deref(goal_args[0])};
       const std::uint32_t       barrier    {have_choicepoint ? height() - 1 : height()};
       const std::size_t         trail_mark {binds_.trail_size()};
       const term_store::mark    heap_mark  {store_.top()};
@@ -926,21 +947,23 @@ namespace logical::logic {
         if (x == y) {
           continue;
         }
-        const term_kind k {store_.kind(x)};
-        if (k != store_.kind(y) || k == term_kind::variable) {
+        const auto&     cx {detail::term_access::cell(store_, x)};
+        const auto&     cy {detail::term_access::cell(store_, y)};
+        const term_kind k  {cx.kind};
+        if (k != cy.kind || k == term_kind::variable) {
           return 0;
         }
         if (k == term_kind::integer) {
-          if (store_.value(x) != store_.value(y)) {
+          if (cx.value != cy.value) {
             return 0;
           }
           continue;
         }
-        if (store_.symbol(x) != store_.symbol(y) || store_.arity(x) != store_.arity(y)) {
+        if (cx.symbol != cy.symbol || cx.arity != cy.arity) {
           return 0;
         }
-        const auto xs {store_.args(x)};
-        const auto ys {store_.args(y)};
+        const auto xs {detail::term_access::args(store_, x)};
+        const auto ys {detail::term_access::args(store_, y)};
         for (std::size_t i {0}; i < xs.size(); ++i) {
           pending.emplace_back(xs[i], ys[i]);
         }
@@ -952,23 +975,101 @@ namespace logical::logic {
     constexpr outcome evaluate(term_id       t,
                                std::int64_t& value)
     {
-      struct item
-      {
-        term_id       t;
-        detail::arith op;
-      };
-      std::size_t               budget  {options_.max_term_work};
-      std::vector<item>         pending {{t, detail::arith::none}};
-      std::vector<std::int64_t> values;
-      while (!pending.empty()) {
-        const item it {pending.back()};
-        pending.pop_back();
+      const term_id top      {binds_.deref(t)};
+      const auto&   top_cell {detail::term_access::cell(store_, top)};
+      if (top_cell.kind == term_kind::integer) {
+        value = top_cell.value;
+        return outcome::ok;
+      }
+      if (top_cell.kind == term_kind::compound) {
+        const detail::arith op {program_->function(top_cell.symbol, top_cell.arity)};
+        if (op != detail::arith::none) {
+          const auto    args   {detail::term_access::args(store_, top)};
+          const term_id first  {binds_.deref(args[0])};
+          const auto&   a_cell {detail::term_access::cell(store_, first)};
+          if (a_cell.kind == term_kind::integer) {
+            if (args.size() == 1) {
+              const std::int64_t a {a_cell.value};
+              if (op == detail::arith::add) {
+                value = a;
+              }
+              else if (op == detail::arith::subtract || op == detail::arith::abs) {
+                if (a == std::numeric_limits<std::int64_t>::min()) {
+                  return raise("evaluation error: integer overflow");
+                }
+                value = (op == detail::arith::abs && a >= 0) ? a : -a;
+              }
+              else {
+                value = static_cast<std::int64_t>(a > 0) - static_cast<std::int64_t>(a < 0);
+              }
+              return outcome::ok;
+            }
+            const term_id second {binds_.deref(args[1])};
+            const auto&   b_cell {detail::term_access::cell(store_, second)};
+            if (b_cell.kind == term_kind::integer) {
+              const std::int64_t a {a_cell.value};
+              const std::int64_t b {b_cell.value};
+              switch (op) {
+                case detail::arith::add:
+                case detail::arith::subtract:
+                case detail::arith::multiply: {
+                    const std::optional<std::int64_t> r {detail::checked(op, a, b)};
+                    if (!r) {
+                      return raise("evaluation error: integer overflow");
+                    }
+                    value = *r;
+                    return outcome::ok;
+                  }
+                case detail::arith::int_divide:
+                case detail::arith::mod:
+                case detail::arith::rem:
+                  if (b == 0) {
+                    return raise("evaluation error: zero divisor");
+                  }
+                  if (b == -1) {
+                    if (op == detail::arith::int_divide) {
+                      if (a == std::numeric_limits<std::int64_t>::min()) {
+                        return raise("evaluation error: integer overflow");
+                      }
+                      value = -a;
+                    }
+                    else {
+                      value = 0;
+                    }
+                    return outcome::ok;
+                  }
+                  if (op == detail::arith::int_divide) {
+                    value = a / b;
+                  }
+                  else {
+                    const std::int64_t r {a % b};
+                    value = (op == detail::arith::mod && r != 0 && ((r < 0) != (b < 0))) ? r + b : r;
+                  }
+                  return outcome::ok;
+                case detail::arith::min:
+                  value = a < b ? a : b;
+                  return outcome::ok;
+                default:
+                  value = a < b ? b : a;
+                  return outcome::ok;
+              }
+            }
+          }
+        }
+      }
+      std::size_t budget {options_.max_term_work};
+      arithmetic_pending_.clear();
+      arithmetic_values_.clear();
+      arithmetic_pending_.push_back({t, detail::arith::none});
+      while (!arithmetic_pending_.empty()) {
+        const arithmetic_item it {arithmetic_pending_.back()};
+        arithmetic_pending_.pop_back();
         if (it.op != detail::arith::none) {
-          const std::size_t  n {store_.arity(it.t)};
-          const std::int64_t b {values.back()};
+          const std::size_t  n {detail::term_access::cell(store_, it.term).arity};
+          const std::int64_t b {arithmetic_values_.back()};
           if (n == 1) {
-            values.back() = 0;
-            std::int64_t& out {values.back()};
+            arithmetic_values_.back() = 0;
+            std::int64_t& out {arithmetic_values_.back()};
             switch (it.op) {
               case detail::arith::add:
                 out = b;
@@ -986,9 +1087,9 @@ namespace logical::logic {
             }
             continue;
           }
-          values.pop_back();
-          const std::int64_t a   {values.back()};
-          std::int64_t&      out {values.back()};
+          arithmetic_values_.pop_back();
+          const std::int64_t a   {arithmetic_values_.back()};
+          std::int64_t&      out {arithmetic_values_.back()};
           switch (it.op) {
             case detail::arith::add:
             case detail::arith::subtract:
@@ -1038,30 +1139,31 @@ namespace logical::logic {
         if (budget-- == 0) {
           return raise("resource error: term too large or cyclic");
         }
-        const term_id x {binds_.deref(it.t)};
-        switch (store_.kind(x)) {
+        const term_id x    {binds_.deref(it.term)};
+        const auto&   cell {detail::term_access::cell(store_, x)};
+        switch (cell.kind) {
           case term_kind::integer:
-            values.push_back(store_.value(x));
+            arithmetic_values_.push_back(cell.value);
             break;
           case term_kind::variable:
             return raise("instantiation error: unbound variable in arithmetic");
           case term_kind::atom:
             return raise("type error: evaluable expected, found " + indicator(x));
           default: { // compound
-              const detail::arith op {program_->function(store_.symbol(x), store_.arity(x))};
+              const detail::arith op {program_->function(cell.symbol, cell.arity)};
               if (op == detail::arith::none) {
                 return raise("type error: evaluable expected, found " + indicator(x));
               }
-              pending.push_back({x, op});
-              const auto xs {store_.args(x)};
+              arithmetic_pending_.push_back({x, op});
+              const auto xs {detail::term_access::args(store_, x)};
               for (std::size_t k {xs.size()}; k > 0; --k) {
-                pending.push_back({xs[k - 1], detail::arith::none});
+                arithmetic_pending_.push_back({xs[k - 1], detail::arith::none});
               }
               break;
             }
         }
       }
-      value = values.back();
+      value = arithmetic_values_.back();
       return outcome::ok;
     }
 
@@ -1115,24 +1217,26 @@ namespace logical::logic {
     //! \brief Calls the goal of frame `f`; the continuation is already in `goals_`.
     constexpr outcome step(const frame& f)
     {
-      const term_id   g {binds_.deref(f.goal)};
-      const term_kind k {store_.kind(g)};
+      const term_id   g    {binds_.deref(f.goal)};
+      const auto&     cell {detail::term_access::cell(store_, g)};
+      const term_kind k    {cell.kind};
       if (k == term_kind::variable) {
         return raise("instantiation error: unbound goal");
       }
       if (k == term_kind::integer) {
         return raise("type error: callable expected, found " + store_.to_string(g));
       }
-      if (store_.kind(f.goal) == term_kind::variable) {
+      if (detail::term_access::cell(store_, f.goal).kind == term_kind::variable) {
         // A goal reached through a variable is called as call(G) is: a cut in it is local to it (ISO 7.6.2).
         goals_ = push_frame(g, goals_, height());
         return outcome::ok;
       }
-      const std::size_t arity {store_.arity(g)};
-      auto              arg = [&](std::size_t i) { return store_.arg(g, i); };
-      switch (program_->role(store_.symbol(g), arity)) {
+      const std::size_t arity {cell.arity};
+      const auto        args  {detail::term_access::args(store_, g)};
+      auto              arg   = [&](std::size_t i) { return args[i]; };
+      switch (program_->role(cell.symbol, arity)) {
         case detail::builtin::none: {
-            const std::uint32_t p {program_->find_predicate(store_.symbol(g), arity)};
+            const std::uint32_t p {program_->find_predicate(cell.symbol, arity)};
             if (p == no_id) {
               return raise("existence error: unknown procedure " + indicator(g));
             }
@@ -1142,10 +1246,13 @@ namespace logical::logic {
           goals_ = push_frame(arg(0), push_frame(arg(1), goals_, f.barrier), f.barrier);
           return outcome::ok;
         case detail::builtin::disjunction: {
-            const term_id left {binds_.deref(arg(0))};
-            if (store_.is_compound(left) && program_->role(store_.symbol(left), store_.arity(left))
+            const term_id left      {binds_.deref(arg(0))};
+            const auto&   left_cell {detail::term_access::cell(store_, left)};
+            if (left_cell.kind == term_kind::compound
+                && program_->role(left_cell.symbol, left_cell.arity)
                 == detail::builtin::if_then) {
-              if_then_else(store_.arg(left, 0), store_.arg(left, 1), arg(1), goals_, f.barrier);
+              const auto left_args {detail::term_access::args(store_, left)};
+              if_then_else(left_args[0], left_args[1], arg(1), goals_, f.barrier);
               return outcome::ok;
             }
             push_alternative(push_frame(arg(1), goals_, f.barrier));
@@ -1188,7 +1295,7 @@ namespace logical::logic {
             if (same < 0) {
               return raise("resource error: term too large or cyclic");
             }
-            const bool want {program_->role(store_.symbol(g), arity) == detail::builtin::identical};
+            const bool want {program_->role(cell.symbol, arity) == detail::builtin::identical};
             return (same == 1) == want ? outcome::ok : outcome::failed;
           }
         case detail::builtin::is: {
@@ -1204,9 +1311,10 @@ namespace logical::logic {
         case detail::builtin::greater_equal:
         case detail::builtin::equal:
         case detail::builtin::not_equal:
-          return compare(program_->role(store_.symbol(g), arity), arg(0), arg(1));
+          return compare(program_->role(cell.symbol, arity), arg(0), arg(1));
         default:
-          return type_test(program_->role(store_.symbol(g), arity), store_.kind(binds_.deref(arg(0))));
+          const term_kind argument_kind {detail::term_access::cell(store_, binds_.deref(arg(0))).kind};
+          return type_test(program_->role(cell.symbol, arity), argument_kind);
       }
     }
 
@@ -1332,16 +1440,19 @@ namespace logical::logic {
     sld_options                                  options_;
     bindings                                     binds_;
     detail::unify_scratch                        scratch_;
+    std::vector<arithmetic_item>                 arithmetic_pending_;
+    std::vector<std::int64_t>                    arithmetic_values_;
     std::vector<frame>                           frames_;
     std::vector<choicepoint>                     choicepoints_;
     std::vector<std::pair<std::string, term_id>> query_vars_;
-    term_id                                      fail_goal_  {no_id};
-    std::uint32_t                                goals_      {no_id};
-    sld_status                                   status_     {sld_status::running};
-    std::size_t                                  pause_at_   {std::numeric_limits<std::size_t>::max()}; //!< This call's limit.
-    std::size_t                                  inferences_ {0};
-    std::size_t                                  answers_    {0};
-    bool                                         answered_   {false};
+    term_id                                      fail_goal_      {no_id};
+    std::uint32_t                                goals_          {no_id};
+    std::uint32_t                                reusable_frame_ {no_id};
+    sld_status                                   status_         {sld_status::running};
+    std::size_t                                  pause_at_       {std::numeric_limits<std::size_t>::max()}; //!< This call's limit.
+    std::size_t                                  inferences_     {0};
+    std::size_t                                  answers_        {0};
+    bool                                         answered_       {false};
     std::string                                  message_;
   };
 

@@ -35,7 +35,13 @@
 #include <utility>
 #include <vector>
 
+#include "../core/stop.hpp"
+
 namespace logical::logic {
+
+  using ::logical::stop_flag;
+  using ::logical::stop_poll_interval;
+  using ::logical::stop_requested;
 
   //! \brief How an SLD search ended (or stands).
   enum class sld_status : std::uint8_t
@@ -575,21 +581,15 @@ namespace logical::logic {
     }
 
     /*!
-     * \brief The next answer, or nothing when the search has ended (then `status()` tells why).
-     */
-    constexpr std::optional<sld_answer> next()
-    {
-      return next(std::numeric_limits<std::size_t>::max());
-    }
-
-    /*!
      * \brief The next answer, the search allowed at most `max_inferences` more inferences in this call: when they
      *        run out first, nothing is returned and `status()` is `paused`, and the next call resumes the search
      *        where it stopped (nothing is redone). The overall `sld_options::max_inferences` still applies.
      * \param max_inferences The inferences this call may make.
+     * \param stop           A pointer to an atomic<bool> stop flag, or nullptr if no flag.
      * \return The answer, or nothing when the search has ended or paused (then `status()` tells which).
      */
-    constexpr std::optional<sld_answer> next(std::size_t max_inferences)
+    constexpr std::optional<sld_answer> next(std::size_t max_inferences,
+                                             stop_flag   stop = nullptr)
     {
       if (status_ == sld_status::paused) {
         status_ = sld_status::running;
@@ -614,12 +614,18 @@ namespace logical::logic {
           return std::nullopt;
         }
       }
-      if (!run()) {
+      if (!run(stop)) {
         return std::nullopt;
       }
       answered_ = true;
       ++answers_;
       return answer();
+    }
+
+    //! \brief The next answer; alias for `next(unlimited)`.
+    constexpr std::optional<sld_answer> next()
+    {
+      return next(std::numeric_limits<std::size_t>::max());
     }
 
     //! \brief `running` while answers may remain, `paused` when a call's work ran out, then why the search ended.
@@ -730,8 +736,9 @@ namespace logical::logic {
     }
 
     //! \brief The main loop: true at an answer, false when the search ends (status set).
-    constexpr bool run()
+    constexpr bool run(stop_flag stop)
     {
+      const std::size_t inferences_at_start {inferences_};
       while (true) {
         if (goals_ == no_id) {
           return true;
@@ -749,6 +756,12 @@ namespace logical::logic {
         if (inferences_ >= pause_at_) {
           status_ = sld_status::paused; // the goal stays first, to be called when the search resumes
           return false;
+        }
+        if (((inferences_ - inferences_at_start) & 0xFFU) == 0) {
+          if (stop_requested(stop)) {
+            status_ = sld_status::paused;
+            return false;
+          }
         }
         goals_ = f.next;
         ++inferences_;

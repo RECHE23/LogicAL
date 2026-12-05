@@ -431,17 +431,6 @@ namespace logical_binding {
       }
     }
 
-    void add_stats(lc::statistics&       total,
-                   const lc::statistics& run)
-    {
-      total.nodes        += run.nodes;
-      total.fails        += run.fails;
-      total.propagations += run.propagations;
-      total.solutions    += run.solutions;
-      total.restarts     += run.restarts;
-      total.max_depth     = std::max(total.max_depth, run.max_depth);
-    }
-
     ref new_stats(const lc::statistics& s,
                   std::uint64_t         runs,
                   bool                  interrupted)
@@ -473,17 +462,15 @@ namespace logical_binding {
     }
 
     /*!
-     * The nodes of the first run of a search without a node budget. Such a search runs in runs of doubling node
-     * budgets, each from the root with the best objective found so far as a bound, so that between two runs it can
-     * look at Ctrl-C and Model.interrupt(): the reruns cost at most the last run's work again, and a search done
-     * within this many nodes runs once, exactly as logical::csp::solve.
+     * The nodes per slice when no node budget is set. The search is advanced slice by slice, checking for
+     * interrupts between slices. This size is chosen to allow responsive interrupts while minimizing overhead.
      */
-    constexpr std::uint64_t first_run_nodes {std::uint64_t {1} << 15U};
+    constexpr std::uint64_t slice_nodes {std::uint64_t {1} << 15U}; // 32768 nodes
 
     /*!
      * Solves the model: `(status, values or None, objective or None, stats)`. With a node budget, one run, as
-     * logical::csp::solve under the same options; without, runs of doubling budgets (see first_run_nodes). Between
-     * two solutions of an optimisation, and between two runs, Ctrl-C raises and Model.interrupt() stops the search,
+     * logical::csp::solve under the same options; without, runs of slices (see slice_nodes). Between
+     * two solutions of an optimisation, and between two slices, Ctrl-C raises and Model.interrupt() stops the search,
      * which answers with what it has (status unknown or satisfiable).
      */
     PyObject* csp_solve(PyObject* model,
@@ -502,68 +489,30 @@ namespace logical_binding {
                           const lc::model         m {snapshot(box)};
                           box.interrupted.store(false, std::memory_order_release);
                           const bool              release {releases_gil_searching(m)};
-                          const bool              chunked {options.max_nodes == lc::unlimited};
-                          std::uint64_t           budget {chunked ? first_run_nodes : options.max_nodes};
-                          std::vector<std::int64_t> best;
-                          bool                    incumbent {false};
-                          std::int64_t            objective {0};
-                          std::int64_t            bound {0};
-                          lc::statistics          total;
+                          const std::uint64_t     slice_size {options.max_nodes == lc::unlimited ? slice_nodes : lc::unlimited};
+                          lc::searcher            search {m, options, lc::search_goal::solve};
                           std::uint64_t           runs {0};
                           bool                    interrupted {false};
                           lc::status              answer {lc::status::unknown};
-                          bool                    finished {false};
-                          while (!finished) {
-                            options.max_nodes = budget;
-                            lc::detail::searcher search {m, options, true};
+
+                          while (!search.finished()) {
                             ++runs;
-                            if (incumbent && m.has_objective()) {
-                              search.engine().bound_objective(bound);
-                            }
-                            lc::detail::step step {lc::detail::step::limit};
-                            while (true) {
-                              step = without_gil(release, [&] { return search.next(); });
-                              if (step != lc::detail::step::solution) {
-                                break;
-                              }
-                              search.found();
-                              best      = search.values();
-                              incumbent = true;
-                              if (!m.has_objective()) {
-                                break;
-                              }
-                              objective                 = lc::detail::objective_value(m, best);
-                              const std::int64_t internal {objective - m.objective().constant};
-                              bound                     = m.maximizing() ? -internal - 1 : internal - 1;
-                              search.engine().bound_objective(bound);
-                              if (stop_requested(box)) {
-                                interrupted = true;
-                                break;
-                              }
-                            }
-                            add_stats(total, search.stats());
-                            if (step == lc::detail::step::solution && !m.has_objective()) {
-                              answer   = lc::status::satisfiable;
-                              finished = true;
-                            }
-                            else if (step == lc::detail::step::exhausted) {
-                              answer   = incumbent ? lc::status::optimal : lc::status::unsatisfiable;
-                              finished = true;
-                            }
-                            else {
-                              // A budget ran out (or the search was interrupted between two solutions).
-                              const bool fails_spent {search.stats().fails >= options.max_fails};
-                              if (interrupted || !chunked || fails_spent || budget >= (std::uint64_t {1} << 62U) || stop_requested(box)) {
-                                interrupted = interrupted || box.interrupted.load(std::memory_order_acquire);
-                                answer      = incumbent ? lc::status::satisfiable : lc::status::unknown;
-                                finished    = true;
-                              }
-                              budget *= 2;
+                            answer = without_gil(release, [&] { return search.run(slice_size, &box.interrupted); });
+                            if (stop_requested(box)) {
+                              interrupted = true;
+                              break;
                             }
                           }
-                          ref values_out {incumbent ? new_int_list(best) : new_none()};
-                          ref objective_out {incumbent && m.has_objective() ? new_int(objective) : new_none()};
-                          return new_tuple(new_status(answer), values_out, objective_out, new_stats(total, runs, interrupted)).release();
+                          if (!interrupted && !search.finished()) {
+                            // Should never happen, but be safe
+                            answer = search.best().status;
+                          }
+
+                          const lc::result& best {search.best()};
+                          const bool has_solution {best.status == lc::status::satisfiable || best.status == lc::status::optimal};
+                          ref values_out {has_solution && !best.values.empty() ? new_int_list(best.values) : new_none()};
+                          ref objective_out {has_solution && !best.values.empty() && m.has_objective() ? new_int(best.objective) : new_none()};
+                          return new_tuple(new_status(answer), values_out, objective_out, new_stats(search.stats(), runs, interrupted)).release();
                         });
     }
 
@@ -589,7 +538,7 @@ namespace logical_binding {
     {
       ref                       owner; // the CspModel whose interrupt() stops it, kept alive while this lives
       lc::model                 model;
-      lc::detail::searcher      search;
+      lc::searcher              search;
       bool                      release   {false};
       bool                      done      {false};
       bool                      exhausted {false};
@@ -598,7 +547,7 @@ namespace logical_binding {
       enumeration_box(PyObject               * from,
                       lc::model                m,
                       const lc::solve_options& options)
-        : owner {Py_NewRef(from)}, model {std::move(m)}, search {model, options, false}, release {releases_gil_searching(model)}
+        : owner {Py_NewRef(from)}, model {std::move(m)}, search {model, options, lc::search_goal::enumerate}, release {releases_gil_searching(model)}
       {}
 
       // The flag does not move: a box moves only before it is shared (into its Python object).
@@ -638,19 +587,20 @@ namespace logical_binding {
                           const exclusive   lock {self.busy, "the enumeration"};
                           const std::size_t wanted {read_count(count, "count", std::size_t {1} << 24U)};
                           ref               batch {checked(PyList_New(0))};
+                          model_box&        model_box_ref {model_of(self.owner.get())};
+
                           for (std::size_t i {0}; i < wanted && !self.done; ++i) {
-                            const lc::detail::step step {without_gil(self.release, [&] { return self.search.next(); })};
-                            if (step != lc::detail::step::solution) {
+                            const lc::status status {without_gil(self.release, [&] { return self.search.next_solution(slice_nodes, &model_box_ref.interrupted); })};
+                            if (status != lc::status::satisfiable) {
                               self.done      = true;
-                              self.exhausted = step == lc::detail::step::exhausted;
+                              self.exhausted = status == lc::status::unsatisfiable;
                               break;
                             }
-                            self.search.found();
-                            const ref solution {new_int_list(self.search.values())};
+                            const ref solution {new_int_list(self.search.solution())};
                             if (PyList_Append(batch.get(), solution.get()) != 0) {
                               throw sb::error_already_set {};
                             }
-                            if (stop_requested(model_of(self.owner.get()))) {
+                            if (stop_requested(model_box_ref)) {
                               self.done = true;
                             }
                           }

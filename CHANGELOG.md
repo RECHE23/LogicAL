@@ -7,6 +7,17 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Added
+- `logical::stop_flag` (`<logical/core/stop.hpp>`): `sat::solver::solve`, `csp::searcher::run` and `next_solution`,
+  `logic::sld_engine::next` and `logic::datalog::evaluate` take an optional `const std::atomic<bool>*` that another
+  thread may set; the search polls it every 256 units of work and returns as if its budget had run out, ready to
+  resume. `nullptr` (the default) is never read, so constant evaluation is unaffected.
+
+### Changed
+- **Python binding**: `Ctrl-C` and the other interrupts now reach a running SAT, CSP or logic search through the stop
+  flag, within milliseconds; CSP `solve()`/`solve_all()` and logic queries run on the resumable searcher and SLD
+  engine, so no work is redone between slices and later answers never replay earlier ones.
+
 ## 2026.12.0 — 2026-12-04
 
 The first release: five layers of header-only, `constexpr` C++20 (every algorithm also runs during compilation) and

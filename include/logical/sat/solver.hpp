@@ -25,11 +25,16 @@
 #include <utility>
 #include <vector>
 
+#include "../core/stop.hpp"
 #include "cnf.hpp"
 #include "literal.hpp"
 #include "proof.hpp"
 
 namespace logical::sat {
+
+  using ::logical::stop_flag;
+  using ::logical::stop_poll_interval;
+  using ::logical::stop_requested;
 
   //! \brief The answer of a `solve` call.
   enum class status : std::uint8_t
@@ -295,7 +300,7 @@ namespace logical::sat {
     }
 
     /*!
-     * \brief Decides the clauses added so far, under `assumptions`.
+     * \brief Decides the clauses added so far, under `assumptions`, with an optional stop flag.
      *
      *        On `satisfiable`, `model()` holds a model that makes every assumption true. On `unsatisfiable`, `core()`
      *        holds a subset of the assumptions that, with the clauses, is already unsatisfiable (empty when the
@@ -303,11 +308,13 @@ namespace logical::sat {
      *        conflict (at least one); what was learnt is kept for the next call.
      * \param assumptions   Literals forced true for this call only; their variables are created if needed.
      * \param max_conflicts The conflict budget of this call, or `unlimited`.
+     * \param stop          A pointer to an atomic<bool> stop flag, or nullptr if no flag.
      * \return The answer.
      * \throws std::length_error If an assumption's variable is not below `max_variables`.
      */
     constexpr status solve(std::span<const literal> assumptions,
-                           std::uint64_t            max_conflicts = unlimited)
+                           std::uint64_t            max_conflicts = unlimited,
+                           stop_flag                stop          = nullptr)
     {
       ++stats_.solves;
       model_.clear();
@@ -333,7 +340,7 @@ namespace logical::sat {
                     : stats_.conflicts + max_conflicts;
       status answer {status::unsatisfiable};
       if (ok_) {
-        answer = search();
+        answer = search(stop);
       }
       continued_ = (answer == status::unknown);
       if (answer == status::satisfiable) {
@@ -347,15 +354,17 @@ namespace logical::sat {
     }
 
     /*!
-     * \brief Decides the clauses added so far, under `assumptions`; as the `std::span` overload.
+     * \brief Decides the clauses added so far, under `assumptions`; initializer-list version.
      * \param assumptions   Literals forced true for this call only.
      * \param max_conflicts The conflict budget, or `unlimited`.
+     * \param stop          A pointer to an atomic<bool> stop flag, or nullptr if no flag.
      * \return The answer.
      */
     constexpr status solve(std::initializer_list<literal> assumptions,
-                           std::uint64_t                  max_conflicts = unlimited)
+                           std::uint64_t                  max_conflicts  = unlimited,
+                           stop_flag                      stop           = nullptr)
     {
-      return solve(std::span<const literal> {assumptions.begin(), assumptions.size()}, max_conflicts);
+      return solve(std::span<const literal> {assumptions.begin(), assumptions.size()}, max_conflicts, stop);
     }
 
     //! \brief Decides the clauses added so far, without assumptions or budget. \return The answer.
@@ -1223,12 +1232,19 @@ namespace logical::sat {
     }
 
     //! \brief Searches until an answer or the end of the conflict budget (`unknown`).
-    constexpr status search()
+    constexpr status search(stop_flag stop)
     {
+      std::uint64_t poll_at {stop_poll_interval}; // Poll stop flag every stop_poll_interval conflicts
       while (true) {
         const std::uint32_t conflict {propagate()};
         if (conflict != no_clause) {
           ++stats_.conflicts;
+          if (stats_.conflicts >= poll_at) {
+            if (stop_requested(stop)) {
+              return status::unknown;
+            }
+            poll_at = stats_.conflicts + stop_poll_interval;
+          }
           if (decision_level() == 0) {
             ok_ = false;
             log_addition({});

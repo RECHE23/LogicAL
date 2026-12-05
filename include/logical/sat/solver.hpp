@@ -63,8 +63,8 @@ namespace logical::sat {
     std::uint32_t  reduce_increment {300};                     //!< Growth of the learnt-clause cap per reduction.
     std::uint64_t  blocking_after   {10000};                   //!< Conflicts before Glucose's restart blocking engages.
     bool           record_proof     {false};                   //!< Whether to record a DRAT proof (`solver::proof()`).
-    bool           preprocess       {true};                    //!< Whether to simplify before the first solve.
-    bool           inprocess        {true};                    //!< Whether to simplify during search.
+    bool           preprocess       {false};                   //!< Whether to simplify before the first solve (off by default).
+    bool           inprocess        {false};                   //!< Whether to simplify during search (off by default).
     bool           probe            {true};                    //!< Whether to run failed-literal probing.
     bool           subsume          {true};                    //!< Whether to run subsumption and self-subsuming strengthening.
     bool           eliminate        {true};                    //!< Whether to run bounded variable elimination (BVE).
@@ -1352,7 +1352,10 @@ namespace logical::sat {
         reason_[trail_[k].var()] = no_clause;
       }
       simplified_trail_ = trail_.size();
-      const auto clean_list {[this](std::vector<std::uint32_t>& list) {
+      // Shortening clauses by their root-false literals is part of the opt-in simplification: without it the default
+      // search keeps the clause database, hence the search path, of the plain solver.
+      const bool strip {options_.preprocess || options_.inprocess};
+      const auto clean_list {[this, strip](std::vector<std::uint32_t>& list) {
                                std::size_t kept {0};
                                for (const std::uint32_t c : list) {
                                  const std::uint32_t size        {size_of(c)};
@@ -1371,7 +1374,7 @@ namespace logical::sat {
                                  if (satisfied) {
                                    remove_clause(c);
                                  }
-                                 else if (false_count > 0) {
+                                 else if (false_count > 0 && strip) {
                                    scratch_.clear();
                                    for (std::uint32_t k {0}; k < size; ++k) {
                                      const literal l {lit(c, k)};

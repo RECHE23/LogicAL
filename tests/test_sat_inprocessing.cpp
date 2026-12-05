@@ -25,6 +25,15 @@ namespace {
     return literal::negative(v);
   }
 
+  //! \brief Options with preprocessing and inprocessing switched on (both are off by default).
+  constexpr sat::solver_options simplifying_options()
+  {
+    sat::solver_options opt;
+    opt.preprocess = true;
+    opt.inprocess  = true;
+    return opt;
+  }
+
   //! \brief Options with every preprocessing and inprocessing technique disabled (baseline CDCL).
   constexpr sat::solver_options plain_options(bool record_proof = false)
   {
@@ -78,10 +87,10 @@ TEST(differential_random_formulas_match_baseline_and_certify_answers)
       }
       formula.add_clause(c);
     }
-    sat::solver       ref        {formula, plain_options()};
-    const sat::status ref_status {ref.solve()};
+    sat::solver       ref         {formula, plain_options()};
+    const sat::status ref_status  {ref.solve()};
 
-    sat::solver_options proof_opt;
+    sat::solver_options proof_opt {simplifying_options()};
     proof_opt.record_proof = true;
     sat::solver       full        {formula, proof_opt};
     const sat::status full_status {full.solve()};
@@ -97,7 +106,7 @@ TEST(differential_random_formulas_match_baseline_and_certify_answers)
     }
 
     // Also test selective option toggles across seeds.
-    sat::solver_options toggled;
+    sat::solver_options toggled {simplifying_options()};
     toggled.probe     = (seed & 1U) != 0;
     toggled.subsume   = (seed & 2U) != 0;
     toggled.eliminate = (seed & 4U) != 0;
@@ -125,7 +134,7 @@ TEST(differential_incremental_assumptions_and_clause_additions)
     logical::splitmix64 rng     {seed + 9000};
     const std::uint32_t n       {18};
     sat::cnf            formula {sat::random_k_cnf(n, 45, 3, seed + 9000)};
-    sat::solver         fast    {formula};
+    sat::solver         fast    {formula, simplifying_options()};
     sat::solver         ref     {formula, plain_options()};
     for (int step {0}; step < 12; ++step) {
       if (step % 3 == 1) {
@@ -177,7 +186,7 @@ TEST(freeze_melt_and_transitive_restoration_keep_models_and_cores_sound)
 {
   // Chain where variable 0 is eliminated, variable 1 (occurring in 0's clauses) is eliminated after it, and variable 4
   // is eliminated independently. Restoring 0 must transitively restore 1 while keeping 4 on the reconstruction stack.
-  sat::solver_options opt;
+  sat::solver_options opt {simplifying_options()};
   opt.probe        = false;
   opt.subsume      = false;
   opt.record_proof = true;
@@ -239,7 +248,7 @@ TEST(failed_literal_probing_derives_units_bridges_conflicts_and_honours_budget)
 {
   // 1. Positive and negative failed literals + non-1-step-RUP common implications with proof logging.
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.subsume      = false;
     opt.eliminate    = false;
     opt.record_proof = true;
@@ -263,7 +272,7 @@ TEST(failed_literal_probing_derives_units_bridges_conflicts_and_honours_budget)
   }
   // 2. Negative probe failure whose unit propagation immediately conflicts at level 0 (both polarities fail).
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.subsume      = false;
     opt.eliminate    = false;
     opt.record_proof = true;
@@ -288,7 +297,7 @@ TEST(failed_literal_probing_derives_units_bridges_conflicts_and_honours_budget)
   }
   // 3. Positive probe failure whose 1-UIP unit propagation conflicts at level 0.
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.subsume      = false;
     opt.eliminate    = false;
     opt.record_proof = true;
@@ -304,7 +313,7 @@ TEST(failed_literal_probing_derives_units_bridges_conflicts_and_honours_budget)
   }
   // 4. Probing budget exhaustion: a long binary chain exceeds `clauses * 8` propagations before scanning every var.
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.subsume   = false;
     opt.eliminate = false;
     constexpr std::uint32_t n {400};
@@ -333,13 +342,13 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
     }
     f.add_clause(c20);
     f.add_clause(c66);
-    sat::solver s {f};
+    sat::solver s {f, simplifying_options()};
     EXPECT(s.solve() == sat::status::satisfiable);
     EXPECT(sat::satisfies(f, s.model()));
   }
   // 2. Subsumption + SSR producing a unit that cascades into a root conflict inside propagate_occ_units, with proof.
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.probe        = false;
     opt.eliminate    = false;
     opt.record_proof = true;
@@ -359,7 +368,7 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
   // 3. BVE edge cases: contradictory resolvents + satisfied resolvent in one elimination, and root conflict via
   //    propagate_occ_units after BVE.
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.probe        = false;
     opt.subsume      = false;
     opt.record_proof = true;
@@ -376,7 +385,7 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
   }
   // 4. BVE deriving a unit whose propagate_occ_units hits a conflict on other clauses.
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.probe        = false;
     opt.subsume      = false;
     opt.record_proof = true;
@@ -392,7 +401,7 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
   }
   // 5. BVE max_resolvent_len (> 16) and dynamic > max_occ_per_side (10) on both polarities + work budget.
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.probe   = false;
     opt.subsume = false;
     sat::cnf f {40};
@@ -432,7 +441,7 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
   }
   // 6. Subsumption check_budget exhaustion (also skipping BVE when work == budget) & BVE work_budget exhaustion.
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.probe = false;
     // Dense 3-clauses over 12 vars (all clauses have small occ lists with full signature overlap):
     // 360 clauses -> occ_budget = 23040; ~40000 checks exhausts budget inside run_subsumption (skipping run_bve).
@@ -473,7 +482,7 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
   }
   // 7. Subsumption encounters an already-deleted entry in `occ` (`is_deleted(e.ref)` true after sig/size match).
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.probe     = false;
     opt.eliminate = false;
     sat::cnf f {4};
@@ -492,7 +501,7 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
   // 1. Hard UNSAT instance (> 5000 conflicts) with proof recording: exercises vivification, learnt subsumption,
   //    irredundant-clause vivification, and RUP proof verification over inprocessing.
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.record_proof     = true;
     opt.restarts         = sat::restart_policy::luby;
     opt.luby_unit        = 4;
@@ -509,7 +518,7 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
   // 2. Smaller formula with tight reduction cap + proof verification via check_rup_proof: build a formula that forces
   //    > 2000 conflicts on ~35 vars AND verify the full DRAT proof with check_rup_proof!
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.record_proof     = true;
     opt.first_reduce     = 100;
     opt.reduce_increment = 25;
@@ -526,7 +535,7 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
   //    existing learnt clauses (including learnt clauses touching eliminated vars and learnt clauses subsuming
   //    irredundant clauses!), and vivification deriving root units + root conflicts.
   {
-    sat::solver_options opt;
+    sat::solver_options opt {simplifying_options()};
     opt.preprocess       = false; // leave eliminable variables and redundant clauses for inprocessing!
     opt.record_proof     = true;
     opt.restarts         = sat::restart_policy::luby;
@@ -569,7 +578,7 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
     }
     f.add_clause(huge);
     for (int mode {0}; mode < 5; ++mode) {
-      sat::solver_options opt;
+      sat::solver_options opt {simplifying_options()};
       opt.preprocess       = false;
       opt.restarts         = sat::restart_policy::luby;
       opt.luby_unit        = 4;
@@ -602,7 +611,7 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
     // 5a: Vivification derives a non-conflicting root unit and then refutes the added gadget directly
     //     (`record_proof = false` exercises the non-proof branch in `propagate_vivified_unit`).
     {
-      sat::solver_options opt;
+      sat::solver_options opt {simplifying_options()};
       opt.preprocess = false;
       opt.subsume    = false;
       opt.eliminate  = false;
@@ -625,7 +634,7 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
     }
     // 5b: run_occ_simplification inside inprocess() refutes the added gadget directly (`vivify = false`).
     {
-      sat::solver_options opt;
+      sat::solver_options opt {simplifying_options()};
       opt.preprocess = false;
       opt.vivify     = false;
       sat::solver s {make_guarded(), opt};
@@ -641,7 +650,7 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
     // 5c: Inprocessing BVE triggered purely by `irred_changes_ >= 8` (no root units), eliminating an unfrozen
     //     variable `e2` that appears in a learnt clause so the learnt clause is dropped during compaction.
     {
-      sat::solver_options opt;
+      sat::solver_options opt {simplifying_options()};
       opt.preprocess = false;
       opt.restarts   = sat::restart_policy::luby;
       opt.luby_unit  = 4;
@@ -686,7 +695,7 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
     // 5d: Learnt clause promotes to irredundant by subsuming an irredundant superset, and a 3-literal learnt clause
     //     is shortened to size 2 by a unit derived in `run_subsumption` (`propagate_occ_units`).
     {
-      sat::solver_options opt;
+      sat::solver_options opt {simplifying_options()};
       opt.preprocess = false;
       opt.vivify     = false;
       opt.restarts   = sat::restart_policy::luby;
@@ -732,7 +741,7 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
     // 5e: Inprocessing with `subsume = false` and `eliminate = true` triggered by a new root unit (`do_sub == false`,
     //     `do_elim == true`).
     {
-      sat::solver_options opt;
+      sat::solver_options opt {simplifying_options()};
       opt.preprocess = false;
       opt.vivify     = false;
       opt.subsume    = false;
@@ -787,9 +796,9 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
       to_freeze.push_back(p0);
       to_freeze.push_back(p1);
       f.add_clause({pos(p0), pos(p1)});
-      sat::solver_options opt;
+      sat::solver_options opt {simplifying_options()};
       opt.probe = false;
-      sat::solver s {f, opt};
+      sat::solver s           {f, opt};
       for (const std::uint32_t fv : to_freeze) {
         s.freeze(fv);
       }
@@ -812,9 +821,9 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
           }
         }
       }
-      sat::solver_options opt;
+      sat::solver_options opt {simplifying_options()};
       opt.probe = false;
-      sat::solver s {f, opt};
+      sat::solver s           {f, opt};
       EXPECT(s.solve() == sat::status::satisfiable);
       EXPECT(s.stats().eliminated_vars == 0U);
       EXPECT(sat::satisfies(f, s.model()));

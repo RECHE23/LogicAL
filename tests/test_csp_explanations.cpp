@@ -57,6 +57,34 @@ namespace {
     e.finish_root(true);
     return e;
   }
+
+  // Band-3 table that accepts every value in `all_vals` when `d == 0`, and only `when_d1` when `d == 1`. Because
+  // tables sit in the last propagation band (and preserve insertion order within band 3), an earlier propagator runs
+  // and records its trail event before this table fails, so 1-UIP conflict analysis must explain that event.
+  void require_when_d1(csp::model&   m,
+                       var           d,
+                       var           v,
+                       const values& all_vals,
+                       const values& when_d1)
+  {
+    std::vector<values> tuples;
+    tuples.reserve(all_vals.size() + when_d1.size());
+    for (const std::int64_t x : all_vals) {
+      tuples.push_back({0, x});
+    }
+    for (const std::int64_t x : when_d1) {
+      tuples.push_back({1, x});
+    }
+    m.table({d, v}, tuples);
+  }
+
+  void must_explain_single(const csp::model& m,
+                           var               d,
+                           int               line)
+  {
+    engine e {rooted(m)};
+    must_explain(e, {at(d, atom_op::eq, 1)}, line);
+  }
 } // namespace
 
 TEST(csp_explanations_linear_domain)
@@ -107,7 +135,7 @@ TEST(csp_explanations_linear_domain)
     // Drop the only support of z = 2 (x = y = 1). The bound box still contains that support; the holes do not.
     must_explain(e, {at(x, atom_op::ne, 1), at(y, atom_op::ne, 1), at(z, atom_op::eq, 2)}, __LINE__);
   }
-  // Bounds reasoning (aux < 2) on a domain-consistent equality, explained from a later conflict.
+  // Bounds reasoning (aux < 2, both aux == 0 and aux == 1) on a domain-consistent equality, explained from conflicts.
   {
     csp::model m;
     const var  x {m.int_var(0, 6)};
@@ -117,6 +145,29 @@ TEST(csp_explanations_linear_domain)
     m.imply(b, y >= 5);
     engine e {rooted(m)};
     must_explain(e, {at(x, atom_op::ge, 2), at(b, atom_op::eq, 1)}, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  x {m.int_var(0, 6)};
+    const var  y {m.int_var(0, 6)};
+    m.add(2 * x + y == 6, csp::consistency::domain);
+    m.imply(d, x <= 1);
+    require_when_d1(m, d, y, {0, 1, 2, 3, 4, 5, 6}, {0, 1, 2, 3});
+    must_explain_single(m, d, __LINE__);
+  }
+  // Ternary domain filter: non-zero position (i == 1), smaller partner swapped to j, non-divisible remainder, interior
+  // hole on xm, upper-bound miss (vm > him) with no lower-bound miss.
+  {
+    csp::model m;
+    const var  d  {m.bool_var()};
+    const var  x0 {m.int_var(values {1, 2, 3, 4, 5})};
+    const var  x1 {m.int_var(values {0, 1, 2, 6})};
+    const var  x2 {m.int_var(values {5, 8, 16})};
+    m.add(2 * x0 + x1 - x2 == 0, csp::consistency::domain);
+    m.imply(d, x0 != 3);
+    require_when_d1(m, d, x1, {0, 1, 2, 6}, {2});
+    must_explain_single(m, d, __LINE__);
   }
 }
 
@@ -215,6 +266,131 @@ TEST(csp_explanations_reified)
     const auto all {csp::solve_all(m, opts)};
     EXPECT_EQ(all.solutions.size(), 3U);
   }
+  // explain_disjoint: overlapping ranges with holes on both x and y (`store_.contains(x, v)` both true and false).
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(0, 3)};
+    const var  y {m.int_var(0, 3)};
+    m.imply(d, x != 1);
+    m.imply(d, x != 3);
+    m.imply(d, y != 0);
+    m.imply(d, y != 2);
+    m.reify(b, x == y);
+    require_when_d1(m, d, b, {0, 1}, {1});
+    must_explain_single(m, d, __LINE__);
+  }
+  // explain_reified_truth (`eq_holds == false`): arity 1, arity 2 with rhs != 0 (rhs < low and rhs > high), arity 2
+  // with rhs == 0 and non-unit-diff (single unfixed variable, divisible and non-divisible), and arity 3.
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(0, 3)};
+    m.imply(d, x != 2);
+    m.reify(b, x == 2);
+    require_when_d1(m, d, b, {0, 1}, {1});
+    must_explain_single(m, d, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(0, 4)};
+    const var  y {m.int_var(0, 4)};
+    m.imply(d, x >= 3);
+    m.imply(d, y <= 1);
+    m.reify(b, x - y == 1);
+    require_when_d1(m, d, b, {0, 1}, {1});
+    must_explain_single(m, d, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(0, 4)};
+    const var  y {m.int_var(0, 4)};
+    m.imply(d, x <= 1);
+    m.imply(d, y >= 2);
+    m.reify(b, x - y == 1);
+    require_when_d1(m, d, b, {0, 1}, {1});
+    must_explain_single(m, d, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(0, 4)};
+    const var  y {m.int_var(0, 2)};
+    m.imply(d, x == 1);
+    m.reify(b, x - 2 * y == 0);
+    require_when_d1(m, d, b, {0, 1}, {1});
+    must_explain_single(m, d, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(0, 4)};
+    const var  y {m.int_var(0, 2)};
+    m.imply(d, x == 2);
+    m.imply(d, y != 1);
+    m.reify(b, x - 2 * y == 0);
+    require_when_d1(m, d, b, {0, 1}, {1});
+    must_explain_single(m, d, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(0, 2)};
+    const var  y {m.int_var(0, 2)};
+    const var  z {m.int_var(0, 2)};
+    m.imply(d, x == 0);
+    m.imply(d, y == 0);
+    m.reify(b, x + y - z == 3);
+    require_when_d1(m, d, b, {0, 1}, {1});
+    must_explain_single(m, d, __LINE__);
+  }
+  // Negated `not_equal` (b = 0 forces equality): both propagation explanation and direct conflict explanation.
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(0, 5)};
+    const var  y {m.int_var(0, 5)};
+    m.imply(d, b == 0);
+    m.imply(d, x >= 3);
+    m.reify(b, x + y != 5);
+    require_when_d1(m, d, y, {0, 1, 2, 3, 4, 5}, {3, 4, 5});
+    must_explain_single(m, d, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(0, 5)};
+    const var  y {m.int_var(0, 5)};
+    m.imply(d, b == 0);
+    m.imply(d, x >= 4);
+    m.imply(d, y >= 4);
+    m.reify(b, x + y != 5);
+    must_explain_single(m, d, __LINE__);
+  }
+  // Reified equality with arity 2, rhs == 0, and non-unit-diff coefficients (x + y == 0).
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(-3, 3)};
+    const var  y {m.int_var(-3, 3)};
+    m.imply(d, b == 1);
+    m.imply(d, x >= 2);
+    m.reify(b, x + y == 0);
+    require_when_d1(m, d, y, {-3, -2, -1, 0, 1, 2, 3}, {0, 1, 2, 3});
+    must_explain_single(m, d, __LINE__);
+  }
 }
 
 TEST(csp_explanations_all_different_bounds)
@@ -243,6 +419,58 @@ TEST(csp_explanations_all_different_bounds)
     engine e {rooted(m)};
     must_explain(e, {at(x, atom_op::ge, 1), at(x, atom_op::le, 2), at(y, atom_op::ge, 1), at(y, atom_op::le, 2),
                      at(b, atom_op::eq, 1)}, __LINE__);
+  }
+  // Direct Hall conflict with variables outside the Hall interval on both sides (`low_bounds_[j] < a` and
+  // `high_bounds_[i] > b`).
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  w {m.int_var(0, 1)};
+    const var  x {m.int_var(0, 3)};
+    const var  y {m.int_var(0, 3)};
+    const var  z {m.int_var(0, 3)};
+    const var  u {m.int_var(2, 5)};
+    m.imply(d, x >= 2);
+    m.imply(d, y >= 2);
+    m.imply(d, z >= 2);
+    m.all_different({w, x, y, z, u}, csp::consistency::bounds);
+    must_explain_single(m, d, __LINE__);
+  }
+  // Propagated lower-bound raise (`e_atom.op == ge`) explained lazily via a band-3 table conflict, with candidate
+  // starts skipped (`a > lo`) and non-Hall intervals rejected (`inside < b - a + 1`) before the Hall interval [1, 2].
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  u {m.int_var(3, 5)};
+    const var  v {m.int_var(0, 6)};
+    const var  w {m.int_var(1, 6)};
+    const var  x {m.int_var(1, 5)};
+    const var  y {m.int_var(1, 5)};
+    const var  z {m.int_var(1, 5)};
+    m.imply(d, x <= 2);
+    m.imply(d, y <= 2);
+    m.all_different({u, v, w, x, y, z}, csp::consistency::bounds);
+    require_when_d1(m, d, z, {1, 2, 3, 4, 5}, {1, 2});
+    must_explain_single(m, d, __LINE__);
+  }
+  // Propagated upper-bound lower (`e_atom.op == le`) explained lazily via a band-3 table conflict, with candidate
+  // ends skipped (`b < hi`) and non-Hall intervals rejected before the Hall interval [2, 3].
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  u {m.int_var(0, 1)};
+    const var  v {m.int_var(0, 6)};
+    const var  w {m.int_var(2, 6)};
+    const var  x {m.int_var(0, 4)};
+    const var  y {m.int_var(0, 4)};
+    const var  z {m.int_var(0, 3)};
+    m.imply(d, x >= 2);
+    m.imply(d, x <= 3);
+    m.imply(d, y >= 2);
+    m.imply(d, y <= 3);
+    m.all_different({u, v, w, x, y, z}, csp::consistency::bounds);
+    require_when_d1(m, d, z, {0, 1, 2, 3}, {2, 3});
+    must_explain_single(m, d, __LINE__);
   }
 }
 
@@ -388,7 +616,7 @@ TEST(csp_explanations_element_table_extrema)
       must_explain(e, {at(c, atom_op::ge, 4), at(y, atom_op::le, 2), at(b, atom_op::eq, 1)}, __LINE__);
     }
   }
-  // abs: both signs of a value lost from the absolute value.
+  // abs: both signs of a value lost from the absolute value, plus a Boolean operand so `canon_atom` sees `ne(-1)`.
   {
     csp::model m;
     const var  x {m.int_var(-3, 3)};
@@ -408,6 +636,111 @@ TEST(csp_explanations_element_table_extrema)
     m.imply(b, x == 2);
     engine e {rooted(m)};
     must_explain(e, {at(y, atom_op::ne, 2), at(b, atom_op::eq, 1)}, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  b {m.bool_var()};
+    const var  y {m.bool_var()};
+    m.imply(d, b == 0);
+    m.abs(y, b);
+    require_when_d1(m, d, y, {0, 1}, {1});
+    must_explain_single(m, d, __LINE__);
+  }
+  // element aux == 3 (unsupported value removed from result, explained lazily before band-3 conflict).
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  i {m.int_var(0, 2)};
+    const var  r {m.int_var(5, 7)};
+    m.imply(d, i != 0);
+    m.element(i, values {5, 6, 7}, r);
+    require_when_d1(m, d, r, {5, 6, 7}, {5});
+    must_explain_single(m, d, __LINE__);
+  }
+  // var_element: aux == 1 propagating into the selected element (`e_atom.var != y`), and aux == 3/4/5 with an interior
+  // hole on the index variable.
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  i {m.int_var(0, 1)};
+    const var  a {m.int_var(0, 5)};
+    const var  c {m.int_var(0, 5)};
+    const var  y {m.int_var(0, 5)};
+    m.imply(d, i == 0);
+    m.imply(d, y <= 2);
+    m.element_var(i, {a, c}, y);
+    require_when_d1(m, d, a, {0, 1, 2, 3, 4, 5}, {5});
+    must_explain_single(m, d, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d  {m.bool_var()};
+    const var  i  {m.int_var(0, 2)};
+    const var  a  {m.int_var(0, 5)};
+    const var  c  {m.int_var(0, 5)};
+    const var  e2 {m.int_var(0, 5)};
+    const var  y  {m.int_var(0, 5)};
+    m.imply(d, i != 1);
+    m.imply(d, a >= 3);
+    m.imply(d, e2 >= 3);
+    m.element_var(i, {a, c, e2}, y);
+    require_when_d1(m, d, y, {0, 1, 2, 3, 4, 5}, {0, 1});
+    must_explain_single(m, d, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d  {m.bool_var()};
+    const var  i  {m.int_var(0, 2)};
+    const var  a  {m.int_var(0, 5)};
+    const var  c  {m.int_var(0, 5)};
+    const var  e2 {m.int_var(0, 5)};
+    const var  y  {m.int_var(0, 5)};
+    m.imply(d, i != 1);
+    m.imply(d, a <= 2);
+    m.imply(d, e2 <= 2);
+    m.element_var(i, {a, c, e2}, y);
+    require_when_d1(m, d, y, {0, 1, 2, 3, 4, 5}, {5});
+    must_explain_single(m, d, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d  {m.bool_var()};
+    const var  i  {m.int_var(0, 2)};
+    const var  a  {m.int_var(values {0, 2})};
+    const var  c  {m.int_var(values {0, 2})};
+    const var  e2 {m.int_var(0, 2)};
+    const var  y  {m.int_var(0, 2)};
+    m.imply(d, i != 2);
+    m.element_var(i, {a, c, e2}, y);
+    require_when_d1(m, d, y, {0, 1, 2}, {1});
+    must_explain_single(m, d, __LINE__);
+  }
+  // Table propagation explanation (`is_conflict == false`): column 0 kills nothing (`!kills_any`), column 1 is
+  // `skip_col`, column 2 has a missing dense slot (`dense_rows[1] == no_prop`) and an interior hole (`v == 2`).
+  {
+    csp::model          m;
+    const var           d      {m.bool_var()};
+    const var           u      {m.int_var(0, 1)};
+    const var           x      {m.int_var(0, 2)};
+    const var           y      {m.int_var(values {0, 2, 3, 4})};
+    std::vector<values> tuples {{0, 0, 0}, {1, 0, 0}, {0, 1, 2}, {1, 1, 2}, {0, 2, 3}, {1, 2, 3}, {0, 2, 4}, {1, 2, 4}};
+    m.imply(d, y != 2);
+    m.table({u, x, y}, tuples);
+    require_when_d1(m, d, x, {0, 1, 2}, {1});
+    must_explain_single(m, d, __LINE__);
+  }
+  // minimum aux == 1 witnessed by the second argument so the witness loop continues past i == 1.
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  y {m.int_var(0, 5)};
+    const var  a {m.int_var(0, 5)};
+    const var  c {m.int_var(0, 5)};
+    m.imply(d, c <= 1);
+    m.minimum(y, {a, c});
+    require_when_d1(m, d, y, {0, 1, 2, 3, 4, 5}, {4, 5});
+    must_explain_single(m, d, __LINE__);
   }
 }
 
@@ -457,5 +790,31 @@ TEST(csp_explanations_times_and_split)
     EXPECT(csp::solve(m).status == csp::status::satisfiable);
     engine e {rooted(m)};
     must_explain(e, {at(x, atom_op::le, 1)}, __LINE__);
+  }
+  // times_bool sub == 1 propagating into the integer factor (`e_atom.var != z`), and sub == 3 (disjoint z and x fixing
+  // b = 0, explained lazily before the band-3 table conflict).
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  z {m.int_var(0, 5)};
+    const var  x {m.int_var(0, 5)};
+    const var  b {m.bool_var()};
+    m.imply(d, b == 1);
+    m.imply(d, z <= 2);
+    m.times(z, x, b);
+    require_when_d1(m, d, x, {0, 1, 2, 3, 4, 5}, {4, 5});
+    must_explain_single(m, d, __LINE__);
+  }
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  z {m.int_var(-5, 5)};
+    const var  x {m.int_var(-5, 5)};
+    const var  b {m.bool_var()};
+    m.imply(d, x >= 2);
+    m.imply(d, z <= 0);
+    m.times(z, x, b);
+    require_when_d1(m, d, b, {0, 1}, {1});
+    must_explain_single(m, d, __LINE__);
   }
 }

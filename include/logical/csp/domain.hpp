@@ -411,18 +411,6 @@ namespace logical::csp {
         return trail_.size();
       }
 
-      //! \brief The initial lower bound (bit 0 value) of `x`.
-      [[nodiscard]] constexpr std::int64_t offset(std::uint32_t x) const noexcept
-      {
-        return doms_[x].offset;
-      }
-
-      //! \brief The first word index in `words_` for `x`.
-      [[nodiscard]] constexpr std::size_t word_begin(std::uint32_t x) const noexcept
-      {
-        return doms_[x].begin;
-      }
-
       //! \brief Trail entry `i` (`i < mark()`).
       [[nodiscard]] constexpr const trail_entry& trail_at(std::size_t i) const noexcept
       {

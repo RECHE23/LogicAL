@@ -1053,8 +1053,9 @@ namespace logical::csp::detail {
       prev_atoms_.resize(write);
     }
 
-    // Collects every value in `[lo, hi)` that was removed from `x` at decision level > 0 (fast bitset scan over `x`'s
-    // active trail entries; skips root holes in O(1)).
+    // Collects every interior value in `[lo, hi)` removed from `x` at decision level > 0. Every caller passes
+    // `[lo, hi)` within `[store_.min(x), store_.max(x) + 1)`: since the current bounds survived every active event on
+    // `x`'s trail, only `ne` events can have removed a value in `[lo, hi)`.
     constexpr void collect_removed_in_range(std::uint32_t      x,
                                             std::int64_t       lo,
                                             std::int64_t       hi,
@@ -1063,42 +1064,11 @@ namespace logical::csp::detail {
       if (lo >= hi) {
         return;
       }
-      const std::int64_t eff_lo {std::max(lo, root_min_[x])};
-      const std::int64_t eff_hi {std::min(hi, root_max_[x] + 1)};
-      if (eff_lo >= eff_hi) {
-        return;
-      }
-      const std::int64_t off  {store_.offset(x)};
-      const std::size_t  w0   {store_.word_begin(x)};
-      std::uint32_t      idx  {var_event_head_[x]};
+      std::uint32_t idx {var_event_head_[x]};
       while (idx != no_prop) {
         const trail_event& ev {prop_trail_[idx]};
-        if (ev.op == atom_op::ne) {
-          if (ev.val >= eff_lo && ev.val < eff_hi) {
-            out.push_back(atom {.var = x, .op = atom_op::ne, .val = ev.val});
-          }
-          idx = ev.prev_var_event;
-          continue;
-        }
-        for (std::size_t ti {ev.store_before}; ti < ev.store_after; ++ti) {
-          const trail_entry& te        {store_.trail_at(ti)};
-          const std::int64_t word_base {off + static_cast<std::int64_t>((te.index - w0) * domain_store::word_bits)};
-          const std::int64_t w_lo      {std::max(eff_lo, word_base)};
-          const std::int64_t w_hi      {std::min(eff_hi, word_base + static_cast<std::int64_t>(domain_store::word_bits))};
-          if (w_lo >= w_hi) {
-            continue;
-          }
-          const auto          low_bit  {static_cast<std::size_t>(w_lo - word_base)};
-          const auto          span     {static_cast<std::size_t>(w_hi - w_lo)};
-          const std::uint64_t mask     {(span == 64U ? ~std::uint64_t {0} : ((std::uint64_t {1} << span) - 1U)) << low_bit};
-          std::uint64_t       bits     {te.word & mask};
-          while (bits != 0U) {
-            const std::int64_t v {word_base + static_cast<std::int64_t>(std::countr_zero(bits))};
-            if (!store_.contains(x, v)) {
-              out.push_back(atom {.var = x, .op = atom_op::ne, .val = v});
-            }
-            bits &= bits - 1U;
-          }
+        if (ev.op == atom_op::ne && ev.val >= lo && ev.val < hi) {
+          out.push_back(atom {.var = x, .op = atom_op::ne, .val = ev.val});
         }
         idx = ev.prev_var_event;
       }
@@ -1606,11 +1576,10 @@ namespace logical::csp::detail {
         explain_disjoint(var_at(p, 0), var_at(p, 1), out);
         return;
       }
-      std::int64_t low        {0};
-      std::int64_t high       {0};
-      std::int64_t fixed_sum  {0};
-      std::size_t  free_count {0};
-      std::size_t  last       {0};
+      std::int64_t low       {0};
+      std::int64_t high      {0};
+      std::int64_t fixed_sum {0};
+      std::size_t  last      {0};
       for (std::size_t i {0}; i < n; ++i) {
         const std::uint32_t x {var_at(p, i)};
         const std::int64_t  a {data_at(p, i)};
@@ -1620,7 +1589,6 @@ namespace logical::csp::detail {
           fixed_sum += a * store_.min(x);
         }
         else {
-          ++free_count;
           last = i;
         }
       }
@@ -1631,17 +1599,16 @@ namespace logical::csp::detail {
         explain_linear_le_conflict(p, -1, -p.rhs, out);
       }
       else {
+        // `linear_truth` only reports `equal == fails` within `[low, high]` when exactly one variable is unfixed.
         for (std::size_t i {0}; i < n; ++i) {
-          if (store_.fixed(var_at(p, i))) {
+          if (i != last) {
             out.push_back(atom {.var = var_at(p, i), .op = atom_op::eq, .val = store_.min(var_at(p, i))});
           }
         }
-        if (free_count == 1U) {
-          const std::int64_t rest {p.rhs - fixed_sum};
-          const std::int64_t a    {data_at(p, last)};
-          if (rest % a == 0) {
-            out.push_back(atom {.var = var_at(p, last), .op = atom_op::ne, .val = rest / a});
-          }
+        const std::int64_t rest {p.rhs - fixed_sum};
+        const std::int64_t a    {data_at(p, last)};
+        if (rest % a == 0) {
+          out.push_back(atom {.var = var_at(p, last), .op = atom_op::ne, .val = rest / a});
         }
       }
     }

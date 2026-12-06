@@ -82,11 +82,6 @@ namespace logical::logic {
     {
       std::vector<std::pair<term_id, term_id>> pairs; //!< Pairs of terms still to unify.
       std::vector<term_id>                     walk;  //!< Terms still to visit by the occurs check.
-      //! \brief When set, the cells from `once_base` on are a clause block whose head is unified with an older goal:
-      //!        its variables with `(*once)[k]` set occur once in the head and need no occurs check, and the others
-      //!        need none while no older variable has been bound into the block.
-      const std::vector<bool>* once      {nullptr};
-      term_id                  once_base {0}; //!< The first cell `once` describes.
     };
 
     /*!
@@ -136,9 +131,6 @@ namespace logical::logic {
       auto& pairs {scratch.pairs};
       pairs.clear();
       pairs.emplace_back(a, b);
-      // Whether a variable older than the clause block now leads into it: until then, no goal-side term can hold a
-      // variable of the block, and binding one to such a term needs no occurs check.
-      bool exposed {false};
       while (!pairs.empty()) {
         const term_id x {binds.deref(pairs.back().first)};
         const term_id y {binds.deref(pairs.back().second)};
@@ -161,12 +153,7 @@ namespace logical::logic {
             var = y;
             val = x;
           }
-          const bool in_block  {scratch.once != nullptr && var >= scratch.once_base};
-          const bool exempt    {in_block
-                                && ((*scratch.once)[var - scratch.once_base] || (!exposed && val < scratch.once_base))};
-          const bool structure {term_access::cell(store, val).kind == term_kind::compound};
-          exposed = exposed || (scratch.once != nullptr && !in_block && val >= scratch.once_base && structure);
-          if (occurs_check && !exempt && structure) {
+          if (occurs_check && term_access::cell(store, val).kind == term_kind::compound) {
             const unify_outcome o {occurs(store, binds, var, val, scratch.walk, budget)};
             if (o == unify_outcome::too_large) {
               return o;

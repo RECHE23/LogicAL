@@ -25,12 +25,14 @@ namespace {
     return literal::negative(v);
   }
 
-  //! \brief Options with preprocessing and inprocessing switched on (both are off by default).
+  //! \brief Options with preprocessing and inprocessing switched on (both are off by default), in the legacy
+  //!        single-mode search these tests' conflict-count schedules were crafted against.
   constexpr sat::solver_options simplifying_options()
   {
     sat::solver_options opt;
     opt.preprocess = true;
     opt.inprocess  = true;
+    opt.modes      = false;
     return opt;
   }
 

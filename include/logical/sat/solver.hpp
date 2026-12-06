@@ -5,10 +5,14 @@
  *
  *        Its one key idea: every structure a modern CDCL solver needs — two watched literals per clause, a clause
  *        arena, an activity heap, the trail — is built on `std::vector` alone, so the same solver decides a formula in
- *        a `static_assert` and in a program. The search is the classical one: unit propagation with dedicated binary
- *        watch lists and blocking literals, 1-UIP conflict analysis with recursive clause minimisation, EVSIDS
- *        branching with phase saving, Glucose-style (LBD moving-average) or Luby restarts, and periodic reduction of
- *        the learnt clauses by literal block distance with glue-clause aging. Assumptions, incremental clause
+ *        a `static_assert` and in a program. The search follows the modern solvers: unit propagation with dedicated
+ *        binary watch lists and blocking literals, 1-UIP conflict analysis with recursive clause minimisation, EVSIDS
+ *        branching with phase saving, and an alternation of a focused mode (Glucose-style LBD moving-average restarts
+ *        with blocking) and a stable mode (reluctant-doubling restarts, best-phase and target-phase records with
+ *        periodic rephasing, and bounded vivification of the low-LBD learnt clauses at each entry); Luby restarts keep
+ *        a single mode. The learnt clauses are reduced in three tiers: the glue core (LBD ≤ 2, kept, demoted to tier 2
+ *        once idle), tier 2 (kept while used in conflict analysis) and the local tier, reduced by activity; a flat
+ *        LBD-and-activity reduction remains available (`solver_options::tiers`). Assumptions, incremental clause
  *        addition, a conflict budget, the failed-assumption core and a DRAT proof make it a building block for the
  *        layers above.
  */
@@ -63,12 +67,18 @@ namespace logical::sat {
     std::uint32_t  reduce_increment {300};                     //!< Growth of the learnt-clause cap per reduction.
     std::uint64_t  blocking_after   {10000};                   //!< Conflicts before Glucose's restart blocking engages.
     bool           record_proof     {false};                   //!< Whether to record a DRAT proof (`solver::proof()`).
+    bool           modes            {true};                    //!< Whether to alternate focused and stable modes
+                                                               //!< (Glucose restarts only).
+    bool           tiers            {true};                    //!< Whether to reduce the learnt clauses by tiers
+                                                               //!< (core / tier-2 / local) rather than one LBD sort.
     bool           preprocess       {false};                   //!< Whether to simplify before the first solve (off by default).
     bool           inprocess        {false};                   //!< Whether to simplify during search (off by default).
     bool           probe            {true};                    //!< Whether to run failed-literal probing.
     bool           subsume          {true};                    //!< Whether to run subsumption and self-subsuming strengthening.
     bool           eliminate        {true};                    //!< Whether to run bounded variable elimination (BVE).
-    bool           vivify           {true};                    //!< Whether to vivify clauses during inprocessing.
+    bool           vivify           {true};                    //!< Whether to vivify clauses: low-LBD learnt clauses at
+                                                               //!< stable-mode entries, and learnt and irredundant
+                                                               //!< clauses during inprocessing.
   };
 
   //! \brief Counters of a solver's work since its construction.
@@ -80,6 +90,8 @@ namespace logical::sat {
     std::uint64_t conflicts            {0}; //!< Conflicts met.
     std::uint64_t restarts             {0}; //!< Restarts.
     std::uint64_t blocked_restarts     {0}; //!< Restarts postponed by Glucose's blocking (a deep trail).
+    std::uint64_t mode_switches        {0}; //!< Focused/stable mode switches.
+    std::uint64_t rephases             {0}; //!< Rephasings to the best or target phases in stable mode.
     std::uint64_t reductions           {0}; //!< Reductions of the learnt-clause database.
     std::uint64_t learnt_literals      {0}; //!< Literals in learnt clauses, after minimisation.
     std::uint64_t minimised_literals   {0}; //!< Literals removed from learnt clauses by minimisation.
@@ -395,10 +407,20 @@ namespace logical::sat {
         solve_conflicts_         = 0;
         conflicts_since_restart_ = 0;
         luby_index_              = 0;
-        const std::size_t cap    {queries_ == 1
-                                  ? std::size_t {options_.first_reduce}
-                                  : std::min<std::size_t>(options_.first_reduce, std::max<std::size_t>(clauses_.size() / 2U, 256U))};
-        max_learnts_             = cap;
+        // A fresh query also restarts the mode machinery: focused mode, the first interval, the stable mode's
+        // reluctant restart interval and the rephase schedule.
+        stable_mode_          = false;
+        mode_conflicts_start_ = stats_.conflicts;
+        mode_interval_        = mode_interval_init;
+        stable_period_        = stable_period_init;
+        rephase_interval_     = rephase_interval_init;
+        next_rephase_         = stats_.conflicts + rephase_interval_init;
+        rephase_best_next_    = true;
+        best_trail_           = 0;
+        const std::size_t cap {queries_ == 1
+                               ? std::size_t {options_.first_reduce}
+                               : std::min<std::size_t>(options_.first_reduce, std::max<std::size_t>(clauses_.size() / 2U, 256U))};
+        max_learnts_          = cap;
       }
       budget_end_ = (max_conflicts == unlimited || unlimited - stats_.conflicts <= max_conflicts)
                     ? unlimited
@@ -513,6 +535,22 @@ namespace logical::sat {
     static constexpr std::uint32_t lbd_shift        {5U};
     static constexpr std::uint8_t  user_frozen_bit  {1U};
     static constexpr std::uint8_t  auto_frozen_bit  {2U};
+
+    // Mode alternation (Kissat/CaDiCaL-style focused and stable modes): the conflicts of the first mode segment
+    // (doubled at each switch), the stable mode's reluctant-doubling restart interval (doubled at each stable
+    // restart) and the rephase interval (doubled at each rephase), each with its cap.
+    static constexpr std::uint64_t mode_interval_init    {1024};
+    static constexpr std::uint64_t mode_interval_max     {std::uint64_t {1} << 20U};
+    static constexpr std::uint64_t stable_period_init    {512};
+    static constexpr std::uint64_t stable_period_max     {std::uint64_t {1} << 17U};
+    static constexpr std::uint64_t rephase_interval_init {512};
+    static constexpr std::uint64_t rephase_interval_max  {std::uint64_t {1} << 17U};
+    //! \brief Learnt clauses with LBD above this form the local tier, reduced by activity; at or below it they form
+    //!        tier 2, kept while used.
+    static constexpr std::uint32_t tier2_max_lbd {6};
+    //! \brief Learnt clauses vivified at stable-mode entries: LBD and size bounds.
+    static constexpr std::uint32_t learn_vivify_max_lbd  {12};
+    static constexpr std::uint32_t learn_vivify_max_size {64};
 
     //! \brief One eliminated clause on the reconstruction stack, with the eliminated literal that witnesses it.
     struct extend_entry
@@ -731,6 +769,8 @@ namespace logical::sat {
         reason_.push_back(no_clause);
         activity_.push_back(0.0);
         phase_.push_back(false);
+        best_phase_.push_back(false);
+        target_phase_.push_back(false);
         seen_.push_back(0);
         frozen_.push_back(0);
         eliminated_.push_back(0);
@@ -2561,6 +2601,50 @@ namespace logical::sat {
       return true;
     }
 
+    //! \brief Bounded vivification of the low-LBD learnt clauses at a stable-mode entry, at level 0: the light
+    //!        always-on counterpart of the inprocessing vivification (which also covers irredundant clauses).
+    constexpr bool vivify_learnt_clauses(std::uint64_t prop_budget)
+    {
+      if (trail_.size() > last_vivify_trail_) {
+        for (const std::uint32_t c : learnts_) {
+          arena_[c + 1] &= ~vivified_flag;
+        }
+        last_vivify_trail_ = trail_.size();
+      }
+      std::vector<std::uint32_t> candidates;
+      for (const std::uint32_t c : learnts_) {
+        if ((arena_[c + 1] & vivified_flag) == 0 && lbd_of(c) <= learn_vivify_max_lbd
+            && size_of(c) <= learn_vivify_max_size) {
+          candidates.push_back(c);
+        }
+      }
+      std::ranges::sort(candidates, [this](std::uint32_t a, std::uint32_t b) {
+                          if (lbd_of(a) != lbd_of(b)) {
+                            return lbd_of(a) < lbd_of(b);
+                          }
+                          if (size_of(a) != size_of(b)) {
+                            return size_of(a) < size_of(b);
+                          }
+                          return a < b;
+                        });
+      std::uint64_t props {0};
+      if (!vivify_batch(candidates, props, prop_budget)) {
+        return false;
+      }
+      std::size_t kept {0};
+      for (const std::uint32_t c : learnts_) {
+        if (!is_deleted(c)) {
+          learnts_[kept] = c;
+          ++kept;
+        }
+      }
+      learnts_.resize(kept);
+      sweep_all_watches();
+      simplify();
+      collect_garbage_if_needed();
+      return true;
+    }
+
     //! \brief Periodic bounded inprocessing at level 0: vivification, learnt-clause subsumption/strengthening, and
     //!        an additional BVE round when new units or irredundant clause shortenings appeared.
     constexpr bool inprocess()
@@ -2596,9 +2680,12 @@ namespace logical::sat {
       return true;
     }
 
-    //! \brief Trims the learnt clauses down to `max_learnts_ / 2`: highest LBD first, then least active. Binary
-    //!        clauses and current reasons stay; non-binary glue clauses (`LBD <= 2`) survive one reduction after each
-    //!        conflict use and are demoted to `LBD = 3` once idle, so assumption-specific glue clauses do not pile up.
+    //! \brief Trims the learnt clauses down to `max_learnts_ / 2`. Binary clauses and current reasons always stay;
+    //!        non-binary glue clauses (`LBD <= 2`) survive one reduction after each conflict use and are demoted to
+    //!        `LBD = 3` once idle, so assumption-specific glue clauses do not pile up. With `options().tiers`, the
+    //!        rest is managed in two tiers (Kissat-style): tier 2 (`LBD <= tier2_max_lbd`) is kept while used in
+    //!        conflict analysis since the last reduction, and the local tier above it is reduced by activity, worst
+    //!        first; otherwise the whole database is sorted by LBD, then activity, and the worst clauses go.
     constexpr void reduce_learnts()
     {
       ++stats_.reductions;
@@ -2614,16 +2701,65 @@ namespace logical::sat {
           }
         }
       }
-      std::ranges::sort(learnts_, [this](std::uint32_t a, std::uint32_t b) {
-                          if (lbd_of(a) != lbd_of(b)) {
-                            return lbd_of(a) > lbd_of(b);
-                          }
-                          return activity_of(a) < activity_of(b);
-                        });
+      if (!options_.tiers) {
+        std::ranges::sort(learnts_, [this](std::uint32_t a, std::uint32_t b) {
+                            if (lbd_of(a) != lbd_of(b)) {
+                              return lbd_of(a) > lbd_of(b);
+                            }
+                            return activity_of(a) < activity_of(b);
+                          });
+        std::size_t removed {0};
+        std::size_t kept    {0};
+        for (const std::uint32_t c : learnts_) {
+          if (removed < target && lbd_of(c) > 2 && !locked(c)) {
+            remove_clause(c);
+            ++removed;
+          }
+          else {
+            learnts_[kept] = c;
+            ++kept;
+          }
+        }
+        learnts_.resize(kept);
+        sweep_long_watches();
+        collect_garbage_if_needed();
+        return;
+      }
+      local_scratch_.clear();
       std::size_t removed {0};
       std::size_t kept    {0};
       for (const std::uint32_t c : learnts_) {
-        if (removed < target && lbd_of(c) > 2 && !locked(c)) {
+        const std::uint32_t lbd {lbd_of(c)};
+        if (lbd <= 2 || locked(c)) {
+          learnts_[kept] = c;
+          ++kept;
+          continue;
+        }
+        if (lbd <= tier2_max_lbd) {
+          if ((arena_[c + 1] & used_flag) != 0) {
+            arena_[c + 1] &= ~used_flag;
+            learnts_[kept] = c;
+            ++kept;
+          }
+          else {
+            remove_clause(c);
+            ++removed;
+          }
+          continue;
+        }
+        local_scratch_.push_back(c);
+      }
+      std::ranges::sort(local_scratch_, [this](std::uint32_t a, std::uint32_t b) {
+                          if (activity_of(a) != activity_of(b)) {
+                            return activity_of(a) < activity_of(b);
+                          }
+                          if (lbd_of(a) != lbd_of(b)) {
+                            return lbd_of(a) > lbd_of(b);
+                          }
+                          return a < b;
+                        });
+      for (const std::uint32_t c : local_scratch_) {
+        if (removed < target) {
           remove_clause(c);
           ++removed;
         }
@@ -2659,12 +2795,69 @@ namespace logical::sat {
       const double depth {static_cast<double>(trail_.size())};
       trail_average_ += std::max(warm, 1.0 / 5000.0) * (depth - trail_average_);
       // Glucose's restart blocking: an unusually deep trail suggests a model is near, so hold off restarting.
-      if (options_.restarts == restart_policy::glucose && solve_conflicts_ > options_.blocking_after
+      // Blocking belongs to the focused mode; stable mode keeps its own reluctant schedule.
+      if (!stable_mode_ && options_.restarts == restart_policy::glucose && solve_conflicts_ > options_.blocking_after
           && conflicts_since_restart_ >= 50
           && depth > 1.4 * trail_average_) {
         conflicts_since_restart_ = 0;
         ++stats_.blocked_restarts;
       }
+    }
+
+    //! \brief Whether mode alternation is in force: the option, and Glucose restarts (Luby keeps one mode).
+    [[nodiscard]] constexpr bool modes_active() const noexcept
+    {
+      return options_.modes && options_.restarts == restart_policy::glucose;
+    }
+
+    //! \brief Toggles between focused and stable mode and doubles the current mode segment (capped), scheduling the
+    //!        rephases of a stable segment. Restarts and phase bookkeeping are left to the caller.
+    constexpr void switch_mode()
+    {
+      stable_mode_ = !stable_mode_;
+      ++stats_.mode_switches;
+      mode_conflicts_start_ = stats_.conflicts;
+      if (mode_interval_ < mode_interval_max) {
+        mode_interval_ *= 2;
+      }
+      if (stable_mode_) {
+        rephase_interval_  = rephase_interval_init;
+        next_rephase_      = stats_.conflicts + rephase_interval_init;
+        rephase_best_next_ = true;
+      }
+    }
+
+    //! \brief Copies the current trail's assigned values into `phases` (a "best" or "target" phase record).
+    constexpr void save_phases(std::vector<bool>& phases) const
+    {
+      for (const literal l : trail_) {
+        phases[l.var()] = !l.sign();
+      }
+    }
+
+    //! \brief Records the current trail as the target phases and, when it is the longest of the query, as the best
+    //!        phases. Called at restart boundaries, where the trail is at a local maximum, so the copy cost is paid
+    //!        once per restart instead of once per conflict.
+    constexpr void record_phases()
+    {
+      save_phases(target_phase_);
+      if (trail_.size() > best_trail_) {
+        save_phases(best_phase_);
+        best_trail_ = trail_.size();
+      }
+    }
+
+    //! \brief Resets the saved phases to the best or the target record (alternating), and doubles the rephase
+    //!        interval (capped). The caller restarts right after so the new phases steer the search.
+    constexpr void rephase()
+    {
+      ++stats_.rephases;
+      phase_             = rephase_best_next_ ? best_phase_ : target_phase_;
+      rephase_best_next_ = !rephase_best_next_;
+      if (rephase_interval_ < rephase_interval_max) {
+        rephase_interval_ *= 2;
+      }
+      next_rephase_ = stats_.conflicts + rephase_interval_;
     }
 
     //! \brief The next branching literal, or none when every variable is assigned.
@@ -2724,17 +2917,65 @@ namespace logical::sat {
           }
           continue;
         }
-        if (decision_level() > assumptions_.size() && restart_due()) {
-          ++stats_.restarts;
-          ++luby_index_;
-          conflicts_since_restart_ = 0;
-          cancel_until(static_cast<std::uint32_t>(assumptions_.size())); // keep the assumptions propagated
-          if (options_.inprocess && stats_.conflicts >= next_inprocess_) {
-            if (!inprocess()) {
-              return status::unsatisfiable;
+        if (decision_level() > assumptions_.size()) {
+          // Mode alternation: at the end of a mode segment, switch mode and restart. Entering stable mode also runs
+          // the bounded vivification of low-LBD learnt clauses, at level 0 like the inprocessing passes.
+          if (modes_active() && stats_.conflicts - mode_conflicts_start_ >= mode_interval_) {
+            if (stable_mode_) {
+              record_phases();
+            }
+            switch_mode();
+            ++stats_.restarts;
+            conflicts_since_restart_ = 0;
+            cancel_until(static_cast<std::uint32_t>(assumptions_.size())); // keep the assumptions propagated
+            if (stable_mode_ && options_.vivify) {
+              cancel_until(0);
+              const std::uint64_t budget {
+                std::clamp<std::uint64_t>((stats_.propagations - last_learn_vivify_props_) / 6U, 4000U, 400000U)};
+              last_learn_vivify_props_ = stats_.propagations;
+              if (!vivify_learnt_clauses(budget)) {
+                return status::unsatisfiable;
+              }
+            }
+            continue;
+          }
+          if (stable_mode_) {
+            // Stable mode: the Glucose trigger stays reactive, the reluctant-doubling interval is a backstop that
+            // forces a restart (and doubles) when the trigger stays silent, and rephases reset the saved phases to
+            // the best or target trail on a doubling schedule.
+            const bool reluctant {conflicts_since_restart_ >= stable_period_};
+            if (reluctant || restart_due()) {
+              record_phases();
+              ++stats_.restarts;
+              ++luby_index_;
+              conflicts_since_restart_ = 0;
+              if (reluctant && stable_period_ < stable_period_max) {
+                stable_period_ *= 2;
+              }
+              cancel_until(static_cast<std::uint32_t>(assumptions_.size()));
+              continue;
+            }
+            if (stats_.conflicts >= next_rephase_) {
+              record_phases();
+              rephase();
+              ++stats_.restarts;
+              conflicts_since_restart_ = 0;
+              cancel_until(static_cast<std::uint32_t>(assumptions_.size()));
+              continue;
             }
           }
-          continue;
+          else if (restart_due()) {
+            ++stats_.restarts;
+            ++luby_index_;
+            conflicts_since_restart_ = 0;
+            cancel_until(static_cast<std::uint32_t>(assumptions_.size())); // keep the assumptions propagated
+            if (options_.inprocess && stats_.conflicts >= next_inprocess_) {
+              if (!inprocess()) {
+                return status::unsatisfiable;
+              }
+            }
+            continue;
+          }
         }
         if (decision_level() == 0) {
           simplify();
@@ -2810,6 +3051,18 @@ namespace logical::sat {
     std::uint64_t                         solve_conflicts_         {0};
     std::uint64_t                         conflicts_since_restart_ {0};
     std::uint64_t                         luby_index_              {0};
+    bool                                  stable_mode_             {false};
+    bool                                  rephase_best_next_       {true};
+    std::uint64_t                         mode_conflicts_start_    {0};
+    std::uint64_t                         mode_interval_           {mode_interval_init};
+    std::uint64_t                         stable_period_           {stable_period_init};
+    std::uint64_t                         rephase_interval_        {rephase_interval_init};
+    std::uint64_t                         next_rephase_            {rephase_interval_init};
+    std::vector<bool>                     best_phase_;
+    std::size_t                           best_trail_              {0};
+    std::vector<bool>                     target_phase_;
+    std::uint64_t                         last_learn_vivify_props_ {0};
+    std::vector<std::uint32_t>            local_scratch_;
     std::size_t                           max_learnts_             {2000};
     std::uint64_t                         budget_end_              {unlimited};
     std::size_t                           simplified_trail_        {0};

@@ -57,6 +57,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   forest and labels across augmentations and contracts blossoms with union-find, where it restarted the search after
   each augmentation; same results. 29x faster on ca-GrQc, several thousand times on the large SNAP graphs, and ahead
   of LEMON and Boost on all six.
+- **Minimum spanning tree and Dijkstra** (`logical::graph`): Kruskal sorts the edges with a stable radix sort on
+  their integer weights, and Dijkstra uses a radix heap; same results. On the SNAP graphs MST is 3.7–8.4x faster than
+  LEMON, the faster of Boost and LEMON, and Dijkstra 1.3–2.2x.
 - **SLD resolution** (`logical::logic`): clauses and queries are compiled to a WAM-style bytecode run by an
   iterative, `constexpr`-capable machine (tagged-word heap, argument indexing, last-call optimisation, environment
   trimming, shallow backtracking), instead of renaming whole clause terms at each call; same API and answers. On the

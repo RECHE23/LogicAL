@@ -33,8 +33,8 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 | --- | ---: | --- | ---: | ---: |
 | SAT: SATLIB uf250, flat200, logistics, bmc, pigeonhole, parity, sgen | 55 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 1.33x | 0 |
 | SAT Competition 2022–2024 (opt-in group), 120 s timeout, 1 run | 30 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 13 solved (Kissat 22, CaDiCaL 20, MiniSat 11) | 0 |
-| Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | Boost.Graph 1.90, LEMON 1.3.1, igraph 1.0, networkit 11.3, networkx 3.7 | 0.76x | 0 |
-| Graphs: SNAP roadNet-CA, web-Google, com-Youtube (opt-in group); 9 algorithms | 27 | the same | 0.56x | 0 |
+| Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | Boost.Graph 1.90, LEMON 1.3.1, igraph 1.0, networkit 11.3, networkx 3.7 | 0.47x | 0 |
+| Graphs: SNAP roadNet-CA, web-Google, com-Youtube (opt-in group); 9 algorithms | 27 | the same | 0.43x | 0 |
 | Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 0.52x | 0 |
 | Prolog: 6 held-out programs of the same suite (chat_parser, browse, boyer, nand, fib, perfect) | 6 | SWI-Prolog 9.2.9 | 0.70x | 0 |
 | Datalog: transitive closure, same generation on SNAP; Soufflé examples | 10 | Soufflé 2.5 (interpreted and compiled) | 0.71x | 0 |
@@ -51,7 +51,9 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
   but behind Kissat (22, 2561 s) and CaDiCaL (20, 2842 s); it wins on graph isomorphism, knights tour, strip
   packing and velev, and times out on hardware miters, Brent equations and production planning.
 - **Graphs:** against the native C++ libraries too, LogicAL is faster on traversal, components, bridges and
-  spanning trees (wcc 0.6x Boost, BFS 0.5x); close on Dijkstra and MST (0.9–1.5x the best of Boost and LEMON). Max-flow (FIFO push-relabel since
+  spanning trees (wcc 0.6x Boost, BFS 0.5x). Since 2026-12-06 (radix-sorted Kruskal, radix-heap Dijkstra), MST
+  takes 0.12–0.27x the best of Boost and LEMON and Dijkstra 0.45–0.78x, on all six graphs (roadNet-CA: 107 ms and
+  155 ms, against LEMON's 490 ms and 346 ms). Max-flow (FIFO push-relabel since
   2026-12-06) is the fastest of the six tools on all six graphs, 0.82x LEMON on ca-GrQc and 0.6x on roadNet-CA (135 ms;
   22.6 s with the former Dinic). Edmonds matching (union-find blossoms
   since 2026-12-06) is faster than LEMON and Boost on every graph, from 0.5x LEMON on ca-GrQc to 0.15x on web-Google;

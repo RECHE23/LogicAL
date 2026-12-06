@@ -481,10 +481,10 @@ TEST(focused_stable_modes_switch_rephase_and_keep_answers)
   EXPECT(no_vivify_solver.solve() == sat::status::unsatisfiable);
   EXPECT(no_vivify_solver.stats().mode_switches >= 1U);
   for (std::uint64_t seed {0}; seed < 6; ++seed) {
-    const sat::cnf formula {sat::random_k_cnf(120, 500, 3, seed)};
-    sat::solver    with_modes {formula};
-    sat::solver    without {formula, off};
-    const sat::status answer {with_modes.solve()};
+    const sat::cnf    formula    {sat::random_k_cnf(120, 500, 3, seed)};
+    sat::solver       with_modes {formula};
+    sat::solver       without    {formula, off};
+    const sat::status answer     {with_modes.solve()};
     EXPECT(answer == without.solve());
     if (answer == sat::status::satisfiable) {
       EXPECT(sat::satisfies(formula, with_modes.model()));
@@ -522,7 +522,7 @@ TEST(stable_mode_vivification_can_close_a_query)
   gadget.add_clause({literal::positive(u), literal::positive(t), literal::negative(w)});
   sat::solver_options options;
   options.mode_interval = 8;
-  sat::solver              solver {gadget, options};
+  sat::solver                solver      {gadget, options};
   const std::vector<literal> assumptions {literal::negative(u), literal::negative(t)};
   EXPECT(solver.solve(assumptions) == sat::status::unsatisfiable);
   EXPECT(solver.stats().conflicts <= 2U);
@@ -551,7 +551,7 @@ TEST(stable_mode_vivification_skips_wide_low_lbd_clauses)
   // (each ¬bi forces seven a{i,j}, and the two wide clauses then force w both ways; the first UIP keeps b11 and
   // the seventy ¬a{i,j} of the ten earlier levels). It survives until the first stable-mode entry of the resuming
   // solve on PHP(8, 7), where the pass considers and skips it.
-  sat::cnf gadget;
+  sat::cnf   gadget;
   const auto a_var {[](std::uint32_t i, std::uint32_t j) { return 11U + (7U * i) + j; }};
   for (std::uint32_t i {0}; i < 11; ++i) {
     for (std::uint32_t j {0}; j < 7; ++j) {
@@ -571,7 +571,7 @@ TEST(stable_mode_vivification_skips_wide_low_lbd_clauses)
   sat::solver_options options;
   options.mode_interval = 8;
   sat::solver              solver {gadget, options};
-  std::vector<literal> assumptions;
+  std::vector<literal>     assumptions;
   for (std::uint32_t i {0}; i < 11; ++i) {
     assumptions.push_back(literal::negative(i));
   }

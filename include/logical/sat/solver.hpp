@@ -551,7 +551,7 @@ namespace logical::sat {
     static constexpr std::uint64_t rephase_interval_max  {std::uint64_t {1} << 17U};
     //! \brief Learnt clauses with LBD above this form the local tier, reduced by activity; at or below it they form
     //!        tier 2, kept while used.
-    static constexpr std::uint32_t tier2_max_lbd {6};
+    static constexpr std::uint32_t tier2_max_lbd         {6};
     //! \brief Learnt clauses vivified at stable-mode entries: LBD and size bounds.
     static constexpr std::uint32_t learn_vivify_max_lbd  {12};
     static constexpr std::uint32_t learn_vivify_max_size {64};

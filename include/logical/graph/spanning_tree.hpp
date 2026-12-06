@@ -112,11 +112,12 @@ namespace logical::graph {
         }
       }
       const auto place = [&](std::size_t slot, std::size_t edge_index) {
-                           const edge& e {edges[edge_index]};
-                           ordered[slot]                                                           = weighted_endpoint {.weight = e.weight,
-                                                                                           .source = e.source,
-                                                                                           .target = e.target,
-                                                                                           .index  = index(edge_index)};
+                           const edge&        e   {edges[edge_index]};
+                           weighted_endpoint& out {ordered[slot]};
+                           out.weight = e.weight;
+                           out.source = e.source;
+                           out.target = e.target;
+                           out.index  = index(edge_index);
                          };
       const std::uint64_t range {max_key - min_key};
       if (range <= mask) {

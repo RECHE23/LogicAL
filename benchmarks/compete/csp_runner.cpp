@@ -7,7 +7,7 @@
 // Options:
 //   -a, --all-solutions          Enumerate all solutions (satisfaction) or print improving solutions (optimisation)
 //   -t <ms>, --time-limit <ms>   Time limit in milliseconds (0 = unlimited)
-//   -f, --free-search            Accepted and ignored (LogicAL ignores FlatZinc search annotations)
+//   -f, --free-search            Ignore FlatZinc search annotations and use free conflict-driven search
 //   --instance <name>            Override instance name in stderr JSON
 //   --heuristic <name>           Variable selection: first_fail | dom_wdeg | input_order (default: dom_wdeg)
 //   --no-restarts                Disable Luby restarts
@@ -74,6 +74,7 @@ int main(int    argc,
   std::string        fzn_path;
   std::string        instance;
   bool               all_solutions {false};
+  bool               free_search   {false};
   std::uint64_t      time_limit_ms {0};
   csp::solve_options options       {};
   options.variables     = csp::variable_selection::dom_wdeg;
@@ -87,7 +88,7 @@ int main(int    argc,
         all_solutions = true;
       }
       else if (arg == "-f" || arg == "--free-search") {
-        // Ignored: LogicAL always uses its own search heuristics.
+        free_search = true;
       }
       else if ((arg == "-t" || arg == "--time-limit" || arg == "-time") && i + 1 < argc) {
         time_limit_ms = compete::parse_u64(argv[++i]);
@@ -141,6 +142,24 @@ int main(int    argc,
     const auto             deadline     {t_start + std::chrono::milliseconds(time_limit_ms)};
     const std::string      text         {compete::read_file_text(fzn_path)};
     const csp::fzn_problem problem      {csp::parse_flatzinc(text)};
+    if (!free_search && !problem.search_groups.empty()) {
+      csp::branch_group primary;
+      primary.variables = options.variables;
+      primary.values    = options.values;
+      for (const csp::branch_group& sg : problem.search_groups) {
+        primary.vars.insert(primary.vars.end(), sg.vars.begin(), sg.vars.end());
+      }
+      if (!primary.vars.empty()) {
+        options.branch_groups.push_back(std::move(primary));
+      }
+    }
+    if (!problem.decision_vars.empty()) {
+      options.branch_groups.push_back(csp::branch_group {
+        .vars      = problem.decision_vars,
+        .variables = options.variables,
+        .values    = options.values,
+      });
+    }
     const auto             t_solve_0    {std::chrono::steady_clock::now()};
 
     constexpr std::uint64_t slice_nodes {1024};

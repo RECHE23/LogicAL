@@ -315,12 +315,17 @@ namespace logical::csp {
 
     /*!
      * \brief Posts the linear constraint \p c (`x + y <= 3`, `2 * x == y`, `x != y + 1`, …).
+     * \param c     The linear constraint.
+     * \param level `bounds` (default) or `domain` (exact domain filtering for small linear equalities).
      * \throws std::out_of_range if a variable is not of this model, or a coefficient, the constant or the sum of the
      *         terms' magnitudes exceeds `linear_limit`.
      */
-    constexpr void add(const linear_constraint& c)
+    constexpr void add(const linear_constraint& c,
+                       consistency              level = consistency::bounds)
     {
-      constraints_.push_back(make_linear(c));
+      constraint out {make_linear(c)};
+      out.level = level;
+      constraints_.push_back(std::move(out));
     }
 
     /*!

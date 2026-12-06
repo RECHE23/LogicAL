@@ -53,10 +53,12 @@ namespace logical::csp {
   //! \brief Which free variable the search branches on.
   enum class variable_selection : std::uint8_t
   {
-    input_order, //!< The first free variable, in creation order.
-    first_fail,  //!< The free variable with the fewest values (the first on a tie).
-    dom_wdeg,    //!< The free variable with the least domain size over the weights of its constraints, a weight
-                 //!< growing by one each time its constraint fails.
+    input_order,     //!< The first free variable, in creation order (or group order).
+    first_fail,      //!< The free variable with the fewest values (the first on a tie).
+    dom_wdeg,        //!< The free variable with the least domain size over conflict activity / weighted degree.
+    smallest,        //!< The free variable with the least lower bound (the first on a tie).
+    largest,         //!< The free variable with the greatest upper bound (the first on a tie).
+    anti_first_fail, //!< The free variable with the most values (the first on a tie).
   };
 
   //! \brief Which branching the search makes on the chosen variable.
@@ -66,6 +68,15 @@ namespace logical::csp {
     max,    //!< `x = max(x)`, then `x != max(x)`.
     split,  //!< `x <= m`, then `x > m`, `m` the middle of the bounds (rounded down).
     random, //!< `x = v`, then `x != v`, `v` drawn uniformly from the domain.
+    median, //!< `x = m`, then `x != m`, `m` the median value in the domain.
+  };
+
+  //! \brief One ordered group of variables to branch on with its own variable and value heuristics.
+  struct branch_group
+  {
+    std::vector<var>   vars;                                       //!< The variables in this group.
+    variable_selection variables {variable_selection::first_fail}; //!< How to pick the next free variable.
+    value_selection    values    {value_selection::min};           //!< How to branch on it.
   };
 
   //! \brief No limit.
@@ -74,14 +85,15 @@ namespace logical::csp {
   //! \brief How to search, and how long.
   struct solve_options
   {
-    variable_selection variables     {variable_selection::first_fail}; //!< The variable heuristic.
-    value_selection    values        {value_selection::min};           //!< The value heuristic.
-    std::uint64_t      seed          {0};                              //!< The seed of `value_selection::random`.
-    bool               restarts      {false};                          //!< Luby restarts (ignored when enumerating every solution).
-    std::uint64_t      restart_scale {100};                            //!< Failures per unit of the Luby sequence.
-    std::uint64_t      max_nodes     {unlimited};                      //!< The budget of decisions.
-    std::uint64_t      max_fails     {unlimited};                      //!< The budget of failures.
-    std::uint64_t      max_solutions {unlimited};                      //!< The number of solutions `solve_all` stops at.
+    variable_selection        variables     {variable_selection::first_fail}; //!< The variable heuristic.
+    value_selection           values        {value_selection::min};           //!< The value heuristic.
+    std::uint64_t             seed          {0};                              //!< The seed of `value_selection::random`.
+    bool                      restarts      {false};                          //!< Luby restarts (ignored when enumerating every solution).
+    std::uint64_t             restart_scale {100};                            //!< Failures per unit of the Luby sequence.
+    std::uint64_t             max_nodes     {unlimited};                      //!< The budget of decisions.
+    std::uint64_t             max_fails     {unlimited};                      //!< The budget of failures.
+    std::uint64_t             max_solutions {unlimited};                      //!< The number of solutions `solve_all` stops at.
+    std::vector<branch_group> branch_groups {};                               //!< Ordered branching groups tried before remaining free variables.
   };
 
   //! \brief What a search did.
@@ -145,12 +157,22 @@ namespace logical::csp {
     //! \brief A decision: `x = value`, or `x <= value` when `split`.
     struct decision
     {
-      std::uint32_t var        {0};     //!< The variable.
-      bool          split      {false}; //!< `x <= value` rather than `x = value`.
-      std::int64_t  value      {0};     //!< The value.
-      std::size_t   mark       {0};     //!< The domain-store trail position before the decision.
-      std::size_t   prop_mark  {0};     //!< The propagation-trail position before the decision.
-      std::size_t   active_end {0};     //!< Active unfixed variable count before the decision.
+      std::uint32_t var          {0};     //!< The variable.
+      bool          split        {false}; //!< `x <= value` rather than `x = value`.
+      std::int64_t  value        {0};     //!< The value.
+      std::size_t   mark         {0};     //!< The domain-store trail position before the decision.
+      std::size_t   prop_mark    {0};     //!< The propagation-trail position before the decision.
+      std::size_t   active_end   {0};     //!< Active unfixed variable count before the decision.
+      std::size_t   active_group {0};     //!< Active branching group index before the decision.
+      std::size_t   group_pos    {0};     //!< Leading cursor in `active_group` before the decision.
+    };
+
+    //! \brief Compiled canonical branching group.
+    struct compiled_group
+    {
+      std::vector<std::uint32_t> vars;
+      variable_selection         variables {variable_selection::first_fail};
+      value_selection            values    {value_selection::min};
     };
 
     //! \brief Where a call to `searcher::next` stopped.
@@ -170,15 +192,25 @@ namespace logical::csp {
 
       //! \brief A search of \p m under \p options; restarts only if \p may_restart and the options ask for them.
       //! \throws std::invalid_argument if `options.restart_scale` is zero.
+      //! \throws std::out_of_range if a variable in `options.branch_groups` is not a variable of \p m.
       constexpr tree_search(const model&         m,
                             const solve_options& options,
                             bool                 may_restart)
         : engine_ {m}, options_ {options}, random_ {options.seed},
-          var_activity_(engine_.domains().var_count(), 0.0), restarts_ {may_restart && options.restarts},
+          var_activity_(engine_.domains().var_count(), 0.0), saved_val_(engine_.domains().var_count(), 0),
+          has_saved_val_(engine_.domains().var_count(), 0), restarts_ {may_restart && options.restarts},
           learning_ {may_restart}
       {
         if (options.restart_scale == 0) {
           throw std::invalid_argument("logical::csp: restart_scale must be positive");
+        }
+        const std::size_t n_vars {engine_.domains().var_count()};
+        for (const branch_group& bg : options_.branch_groups) {
+          for (const var v : bg.vars) {
+            if (v.id >= n_vars) {
+              throw std::out_of_range("logical::csp: branch_group variable out of range");
+            }
+          }
         }
         for (std::uint32_t p {0}; p < engine_.prop_count(); ++p) {
           std::uint64_t scope {0};
@@ -229,6 +261,27 @@ namespace logical::csp {
             }
           }
           active_end_ = active_vars_.size();
+          if (!options_.branch_groups.empty()) {
+            std::vector<std::uint8_t> in_group(d.var_count(), 0);
+            for (const branch_group& bg : options_.branch_groups) {
+              compiled_group cg;
+              cg.variables = bg.variables;
+              cg.values    = bg.values;
+              for (const var v : bg.vars) {
+                const std::uint32_t cx {engine_.canonical(v.id)};
+                if (!d.fixed(cx) && in_group[cx] == 0U) {
+                  in_group[cx] = 1;
+                  cg.vars.push_back(cx);
+                }
+              }
+              for (const std::uint32_t cx : cg.vars) {
+                in_group[cx] = 0;
+              }
+              if (!cg.vars.empty()) {
+                groups_.push_back(std::move(cg));
+              }
+            }
+          }
         }
         else if (at_solution_) { // leave the solution's leaf; after a pause, the search goes on from where it was
           at_solution_ = false;
@@ -262,15 +315,20 @@ namespace logical::csp {
               return step::exhausted;
             }
           }
-          const std::uint32_t x {select()};
+          value_selection     val_sel   {options_.values};
+          bool                use_phase {false};
+          const std::uint32_t x         {select(val_sel, use_phase)};
           if (x == no_prop) {
+            save_solution_phases();
             at_solution_ = true;
             return step::solution;
           }
-          decision d {choose(x)};
-          d.mark       = engine_.mark();
-          d.prop_mark  = engine_.prop_trail_mark();
-          d.active_end = active_end_;
+          decision d {choose(x, val_sel, use_phase)};
+          d.mark         = engine_.mark();
+          d.prop_mark    = engine_.prop_trail_mark();
+          d.active_end   = active_end_;
+          d.active_group = active_group_;
+          d.group_pos    = group_pos_;
           frames_.push_back(d);
           ++stats_.nodes;
           stats_.max_depth = frames_.size() > stats_.max_depth ? frames_.size() : stats_.max_depth;
@@ -400,7 +458,9 @@ namespace logical::csp {
           const decision d {frames_.back()};
           frames_.pop_back();
           engine_.undo(d.mark);
-          active_end_ = d.active_end;
+          active_end_   = d.active_end;
+          active_group_ = d.active_group;
+          group_pos_    = d.group_pos;
           apply(d, true);
           if (settle()) {
             return true;
@@ -417,7 +477,9 @@ namespace logical::csp {
         if (frames_.size() > target_level) {
           const decision& target {frames_[target_level]};
           engine_.undo_to(target.mark, target.prop_mark, target_level);
-          active_end_ = target.active_end;
+          active_end_   = target.active_end;
+          active_group_ = target.active_group;
+          group_pos_    = target.group_pos;
           frames_.resize(target_level);
         }
         if (target_level < obj_level_ && engine_.objective() != no_prop) {
@@ -454,60 +516,166 @@ namespace logical::csp {
         return engine_.propagate();
       }
 
-      [[nodiscard]] constexpr std::uint32_t select() noexcept
+      constexpr void save_solution_phases() noexcept
       {
-        const domain_store& d         {engine_.domains()};
-        std::uint32_t       best      {no_prop};
-        std::uint64_t       best_size {0};
-        double              best_act  {1.0};
-        for (std::size_t i {0}; i < active_end_;) {
-          const std::uint32_t x {active_vars_[i]};
-          if (d.fixed(x)) {
-            --active_end_;
-            active_vars_[i]           = active_vars_[active_end_];
-            active_vars_[active_end_] = x;
-            continue;
+        const domain_store& d {engine_.domains()};
+        for (std::uint32_t x {0}; x < d.var_count(); ++x) {
+          if (engine_.canonical(x) == x) {
+            saved_val_[x]     = d.min(x);
+            has_saved_val_[x] = 1;
           }
-          ++i;
-          if (best == no_prop) {
-            best      = x;
-            best_size = d.size(x);
-            best_act  = var_activity_[x];
-            continue;
-          }
-          if (options_.variables == variable_selection::input_order) {
-            if (x < best) {
-              best = x;
-            }
-          }
-          else if (options_.variables == variable_selection::first_fail) {
+        }
+      }
+
+      [[nodiscard]] constexpr bool is_better(std::uint32_t      x,
+                                             std::uint32_t      best,
+                                             std::uint64_t      best_size,
+                                             std::int64_t       best_min,
+                                             std::int64_t       best_max,
+                                             double             best_act,
+                                             variable_selection sel,
+                                             bool               tie_by_id) const noexcept
+      {
+        const domain_store& d {engine_.domains()};
+        switch (sel) {
+          case variable_selection::input_order:
+            return tie_by_id && x < best;
+          case variable_selection::first_fail: {
             const std::uint64_t sz {d.size(x)};
-            if (sz < best_size || (sz == best_size && x < best)) {
-              best      = x;
-              best_size = sz;
-            }
+            return sz < best_size || (tie_by_id && sz == best_size && x < best);
           }
-          else {
+          case variable_selection::anti_first_fail: {
+            const std::uint64_t sz {d.size(x)};
+            return sz > best_size || (tie_by_id && sz == best_size && x < best);
+          }
+          case variable_selection::smallest: {
+            const std::int64_t lo {d.min(x)};
+            return lo < best_min || (tie_by_id && lo == best_min && x < best);
+          }
+          case variable_selection::largest: {
+            const std::int64_t hi {d.max(x)};
+            return hi > best_max || (tie_by_id && hi == best_max && x < best);
+          }
+          default: { // variable_selection::dom_wdeg
             const std::uint64_t sz  {d.size(x)};
             const double        act {var_activity_[x]};
             const double        lhs {static_cast<double>(sz) * best_act};
             const double        rhs {static_cast<double>(best_size) * act};
-            if (lhs < rhs || (lhs == rhs && x < best)) {
-              best      = x;
-              best_size = sz;
-              best_act  = act;
+            return lhs < rhs || (tie_by_id && lhs == rhs && x < best);
+          }
+        }
+      }
+
+      [[nodiscard]] constexpr std::uint32_t select_from_pool(std::vector<std::uint32_t>& pool,
+                                                             std::size_t&                end,
+                                                             variable_selection          sel) noexcept
+      {
+        const domain_store& d         {engine_.domains()};
+        std::uint32_t       best      {no_prop};
+        std::uint64_t       best_size {0};
+        std::int64_t        best_min  {0};
+        std::int64_t        best_max  {0};
+        double              best_act  {1.0};
+        for (std::size_t i {0}; i < end;) {
+          const std::uint32_t x {pool[i]};
+          if (d.fixed(x)) {
+            saved_val_[x]     = d.min(x);
+            has_saved_val_[x] = 1;
+            --end;
+            pool[i]   = pool[end];
+            pool[end] = x;
+            continue;
+          }
+          ++i;
+          if (best == no_prop || is_better(x, best, best_size, best_min, best_max, best_act, sel, true)) {
+            best      = x;
+            best_size = d.size(x);
+            best_min  = d.min(x);
+            best_max  = d.max(x);
+            best_act  = var_activity_[x];
+          }
+        }
+        return best;
+      }
+
+      [[nodiscard]] constexpr std::uint32_t select_from_group(const compiled_group& g,
+                                                              std::size_t&          pos) noexcept
+      {
+        const domain_store& d {engine_.domains()};
+        while (pos < g.vars.size() && d.fixed(g.vars[pos])) {
+          const std::uint32_t fx {g.vars[pos]};
+          saved_val_[fx]     = d.min(fx);
+          has_saved_val_[fx] = 1;
+          ++pos;
+        }
+        if (pos == g.vars.size()) {
+          return no_prop;
+        }
+        if (g.variables == variable_selection::input_order) {
+          return g.vars[pos];
+        }
+        std::uint32_t best      {g.vars[pos]};
+        std::uint64_t best_size {d.size(best)};
+        std::int64_t  best_min  {d.min(best)};
+        std::int64_t  best_max  {d.max(best)};
+        double        best_act  {var_activity_[best]};
+        if (g.variables == variable_selection::first_fail && best_size == 2U) {
+          return best;
+        }
+        for (std::size_t i {pos + 1U}; i < g.vars.size(); ++i) {
+          const std::uint32_t x {g.vars[i]};
+          if (d.fixed(x)) {
+            saved_val_[x]     = d.min(x);
+            has_saved_val_[x] = 1;
+            continue;
+          }
+          if (is_better(x, best, best_size, best_min, best_max, best_act, g.variables, false)) {
+            best      = x;
+            best_size = d.size(x);
+            best_min  = d.min(x);
+            best_max  = d.max(x);
+            best_act  = var_activity_[x];
+            if (g.variables == variable_selection::first_fail && best_size == 2U) {
+              return best;
             }
           }
         }
         return best;
       }
 
-      [[nodiscard]] constexpr decision choose(std::uint32_t x)
+      [[nodiscard]] constexpr std::uint32_t select(value_selection& val_sel,
+                                                   bool&            use_phase) noexcept
+      {
+        while (active_group_ < groups_.size()) {
+          const compiled_group& g {groups_[active_group_]};
+          const std::uint32_t   x {select_from_group(g, group_pos_)};
+          if (x != no_prop) {
+            val_sel   = g.values;
+            use_phase = learning_ && g.variables == variable_selection::dom_wdeg
+                        && g.values != value_selection::random && g.values != value_selection::split;
+            return x;
+          }
+          ++active_group_;
+          group_pos_ = 0;
+        }
+        val_sel   = options_.values;
+        use_phase = learning_ && options_.variables == variable_selection::dom_wdeg
+                    && options_.values != value_selection::random && options_.values != value_selection::split;
+        return select_from_pool(active_vars_, active_end_, options_.variables);
+      }
+
+      [[nodiscard]] constexpr decision choose(std::uint32_t   x,
+                                              value_selection vals,
+                                              bool            use_phase)
       {
         const domain_store& d {engine_.domains()};
         decision            out;
         out.var = x;
-        switch (options_.values) {
+        if (use_phase && has_saved_val_[x] != 0U && d.contains(x, saved_val_[x])) {
+          out.value = saved_val_[x];
+          return out;
+        }
+        switch (vals) {
           case value_selection::min:
             out.value = d.min(x);
             break;
@@ -518,6 +686,9 @@ namespace logical::csp {
             out.split = true;
             out.value = floor_div(d.min(x) + d.max(x), 2);
             break;
+          case value_selection::median:
+            out.value = d.nth(x, static_cast<std::uint32_t>((d.size(x) - 1U) / 2U));
+            break;
           default: // value_selection::random
             out.value = d.nth(x, static_cast<std::uint32_t>(random_.below(d.size(x))));
             break;
@@ -525,21 +696,26 @@ namespace logical::csp {
         return out;
       }
 
-      detail::engine             engine_;
-      solve_options              options_;
-      splitmix64                 random_;
-      std::vector<double>        var_activity_;
-      double                     var_inc_       {1.0};
-      std::vector<std::uint32_t> active_vars_;
-      std::size_t                active_end_    {0};
-      std::vector<decision>      frames_;
-      statistics                 stats_;
-      std::uint64_t              since_restart_ {0};
-      std::uint32_t              obj_level_     {0};
-      bool                       restarts_      {false};
-      bool                       learning_      {false};
-      bool                       started_       {false};
-      bool                       at_solution_   {false};
+      detail::engine              engine_;
+      solve_options               options_;
+      splitmix64                  random_;
+      std::vector<double>         var_activity_;
+      double                      var_inc_       {1.0};
+      std::vector<std::int64_t>   saved_val_;
+      std::vector<std::uint8_t>   has_saved_val_;
+      std::vector<std::uint32_t>  active_vars_;
+      std::size_t                 active_end_    {0};
+      std::vector<compiled_group> groups_;
+      std::size_t                 active_group_  {0};
+      std::size_t                 group_pos_     {0};
+      std::vector<decision>       frames_;
+      statistics                  stats_;
+      std::uint64_t               since_restart_ {0};
+      std::uint32_t               obj_level_     {0};
+      bool                        restarts_      {false};
+      bool                        learning_      {false};
+      bool                        started_       {false};
+      bool                        at_solution_   {false};
     };
 
     //! \brief The former name of `tree_search`; new code uses the public `logical::csp::searcher`.

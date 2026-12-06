@@ -38,6 +38,7 @@
 
 #include "domain.hpp"
 #include "model.hpp"
+#include "search.hpp"
 
 namespace logical::csp {
 
@@ -140,11 +141,13 @@ namespace logical::csp {
     std::vector<fzn_output_elem>                       elements;         //!< Flattened output elements in row-major order.
   };
 
-  //! \brief A parsed FlatZinc problem: the constraint model together with its output specification.
+  //! \brief A parsed FlatZinc problem: the constraint model together with its output and search specifications.
   struct fzn_problem
   {
-    ::logical::csp::model   model;   //!< The built constraint model.
-    std::vector<fzn_output> outputs; //!< Items marked `output_var` or `output_array`, in declaration order.
+    ::logical::csp::model     model;         //!< The built constraint model.
+    std::vector<fzn_output>   outputs;       //!< Items marked `output_var` or `output_array`, in declaration order.
+    std::vector<var>          decision_vars; //!< Declared variables not annotated `is_defined_var`, in declaration order.
+    std::vector<branch_group> search_groups; //!< Search groups parsed from `solve` annotations (`int_search`, `bool_search`, `seq_search`).
   };
 
   namespace detail {
@@ -569,11 +572,13 @@ namespace logical::csp {
       std::vector<std::int64_t> set_values;
     };
 
-    //! \brief Parsed annotation summary for a variable or array declaration.
+    //! \brief Parsed annotation summary for a variable, array, or constraint.
     struct fzn_ann_info
     {
-      bool                                               output_var   {false};
-      bool                                               output_array {false};
+      bool                                               output_var     {false};
+      bool                                               output_array   {false};
+      bool                                               is_defined_var {false};
+      bool                                               domain         {false};
       std::vector<std::pair<std::int64_t, std::int64_t>> dims;
     };
 
@@ -715,15 +720,10 @@ namespace logical::csp {
       // Annotations (iterative, zero recursion)
       // -------------------------------------------------------------------------------------------------------------
 
-      constexpr void skip_annotation_args()
+      constexpr void skip_remaining_paren_args(std::size_t start_line,
+                                               std::size_t start_col)
       {
-        if (cur_.kind != fzn_tok_kind::lparen) {
-          return;
-        }
-        const std::size_t start_line {cur_.line};
-        const std::size_t start_col  {cur_.column};
-        bump();
-        std::size_t depth            {1};
+        std::size_t depth {1};
         while (depth > 0U) {
           if (cur_.kind == fzn_tok_kind::eof) {
             fzn_fail("unterminated annotation", start_line, start_col);
@@ -738,6 +738,17 @@ namespace logical::csp {
         }
       }
 
+      constexpr void skip_annotation_args()
+      {
+        if (cur_.kind != fzn_tok_kind::lparen) {
+          return;
+        }
+        const std::size_t start_line {cur_.line};
+        const std::size_t start_col  {cur_.column};
+        bump();
+        skip_remaining_paren_args(start_line, start_col);
+      }
+
       [[nodiscard]] constexpr fzn_ann_info parse_annotations(bool allow_output_var,
                                                              bool allow_output_array)
       {
@@ -747,6 +758,12 @@ namespace logical::csp {
           const std::string_view ann_name {expect_ident()};
           if (allow_output_var && ann_name == "output_var") {
             info.output_var = true;
+          }
+          else if (allow_output_var && ann_name == "is_defined_var") {
+            info.is_defined_var = true;
+          }
+          else if (ann_name == "domain") {
+            info.domain = true;
           }
           else if (allow_output_array && ann_name == "output_array") {
             info.output_array = true;
@@ -890,6 +907,7 @@ namespace logical::csp {
         const std::string_view name      {expect_ident()};
         const fzn_ann_info     anns      {parse_annotations(true, false)};
         fzn_output_elem        elem;
+        bool                   created {false};
         if (cur_.kind == fzn_tok_kind::eq) {
           bump();
           elem = vt.is_bool ? parse_bool_expr() : parse_int_expr();
@@ -898,7 +916,8 @@ namespace logical::csp {
           }
         }
         else if (vt.is_bool) {
-          elem = make_var_elem(problem_.model.bool_var());
+          elem    = make_var_elem(problem_.model.bool_var());
+          created = true;
         }
         else if (!vt.has_domain) {
           fzn_fail("unbounded integer variable '" + std::string {name} + "' is not supported", name_line, name_col);
@@ -908,14 +927,19 @@ namespace logical::csp {
             mark_unsat();
           }
           else {
-            elem = make_var_elem(problem_.model.int_var(vt.set_values));
+            elem    = make_var_elem(problem_.model.int_var(vt.set_values));
+            created = true;
           }
         }
         else if (vt.lo > vt.hi) {
           mark_unsat();
         }
         else {
-          elem = make_var_elem(problem_.model.int_var(vt.lo, vt.hi));
+          elem    = make_var_elem(problem_.model.int_var(vt.lo, vt.hi));
+          created = true;
+        }
+        if (created && !anns.is_defined_var) {
+          problem_.decision_vars.push_back(elem.variable);
         }
 
         expect(fzn_tok_kind::semi, "expected ';' after variable declaration");
@@ -1933,6 +1957,21 @@ namespace logical::csp {
         const std::size_t      name_line {cur_.line};
         const std::size_t      name_col  {cur_.column};
         const std::string_view name      {expect_ident()};
+        if (name == "int_lin_eq") {
+          expect(fzn_tok_kind::lparen, "expected '(' after constraint name");
+          const std::vector<std::int64_t>    as {parse_par_array_expr(false)};
+          expect(fzn_tok_kind::comma, "expected ',' in linear constraint");
+          const std::vector<fzn_output_elem> bs {parse_var_array_expr(false)};
+          expect(fzn_tok_kind::comma, "expected ',' in linear constraint");
+          const std::int64_t                 c  {parse_par_int_expr()};
+          const linear_expr                  e  {build_linear_sum(as, bs, c, name_line, name_col)};
+          expect(fzn_tok_kind::rparen, "expected ')' after constraint arguments");
+          const fzn_ann_info anns {parse_annotations(false, false)};
+          expect(fzn_tok_kind::semi, "expected ';' after constraint");
+          problem_.model.add({.expr = e, .rel = relation::equal},
+                             anns.domain ? consistency::domain : consistency::bounds);
+          return;
+        }
         const bool             handled   {try_dispatch_linear(name, name_line, name_col)
                                           || try_dispatch_arith_and_bool(name, name_line, name_col)
                                           || try_dispatch_global(name, name_line, name_col)};
@@ -1944,10 +1983,116 @@ namespace logical::csp {
         expect(fzn_tok_kind::semi, "expected ';' after constraint");
       }
 
+      [[nodiscard]] static constexpr variable_selection map_var_choice(std::string_view name) noexcept
+      {
+        if (name == "input_order") {
+          return variable_selection::input_order;
+        }
+        if (name == "first_fail") {
+          return variable_selection::first_fail;
+        }
+        if (name == "anti_first_fail") {
+          return variable_selection::anti_first_fail;
+        }
+        if (name == "smallest") {
+          return variable_selection::smallest;
+        }
+        if (name == "largest") {
+          return variable_selection::largest;
+        }
+        return variable_selection::dom_wdeg;
+      }
+
+      [[nodiscard]] static constexpr value_selection map_val_choice(std::string_view name) noexcept
+      {
+        if (name == "indomain_max") {
+          return value_selection::max;
+        }
+        if (name == "indomain_split") {
+          return value_selection::split;
+        }
+        if (name == "indomain_median") {
+          return value_selection::median;
+        }
+        if (name == "indomain_random") {
+          return value_selection::random;
+        }
+        return value_selection::min;
+      }
+
+      constexpr void parse_leaf_search(bool is_bool)
+      {
+        const std::size_t start_line {cur_.line};
+        const std::size_t start_col  {cur_.column};
+        expect(fzn_tok_kind::lparen, "expected '(' after search annotation");
+        const std::vector<fzn_output_elem> elems {parse_var_array_expr(is_bool)};
+        expect(fzn_tok_kind::comma, "expected ',' in search annotation");
+        const std::string_view var_sel {expect_ident()};
+        expect(fzn_tok_kind::comma, "expected ',' in search annotation");
+        const std::string_view val_sel {expect_ident()};
+        skip_remaining_paren_args(start_line, start_col);
+        branch_group g;
+        g.variables = map_var_choice(var_sel);
+        g.values    = map_val_choice(val_sel);
+        for (const fzn_output_elem& e : elems) {
+          if (e.is_var) {
+            g.vars.push_back(e.variable);
+          }
+        }
+        if (!g.vars.empty()) {
+          problem_.search_groups.push_back(std::move(g));
+        }
+      }
+
+      constexpr void parse_solve_annotations()
+      {
+        while (cur_.kind == fzn_tok_kind::colon_colon) {
+          bump();
+          std::string_view ann_name  {expect_ident()};
+          std::size_t      seq_depth {0};
+          while (true) {
+            if (ann_name == "seq_search") {
+              expect(fzn_tok_kind::lparen, "expected '(' after seq_search");
+              expect(fzn_tok_kind::lbracket, "expected '[' in seq_search");
+              if (cur_.kind == fzn_tok_kind::rbracket) {
+                bump();
+                expect(fzn_tok_kind::rparen, "expected ')' after seq_search");
+              }
+              else {
+                ++seq_depth;
+                ann_name = expect_ident();
+                continue;
+              }
+            }
+            else if (ann_name == "int_search" || ann_name == "bool_search") {
+              parse_leaf_search(ann_name == "bool_search");
+            }
+            else {
+              skip_annotation_args();
+            }
+            bool next_item {false};
+            while (seq_depth > 0U) {
+              if (cur_.kind == fzn_tok_kind::comma) {
+                bump();
+                ann_name  = expect_ident();
+                next_item = true;
+                break;
+              }
+              expect(fzn_tok_kind::rbracket, "expected ']' in seq_search");
+              expect(fzn_tok_kind::rparen, "expected ')' after seq_search");
+              --seq_depth;
+            }
+            if (!next_item) {
+              break;
+            }
+          }
+        }
+      }
+
       constexpr void parse_solve()
       {
         bump(); // 'solve'
-        (void)parse_annotations(false, false);
+        parse_solve_annotations();
         const std::size_t      line {cur_.line};
         const std::size_t      col  {cur_.column};
         const std::string_view kind {expect_ident()};

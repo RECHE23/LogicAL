@@ -22,12 +22,12 @@ int main(int    argc,
 #include <boost/graph/breadth_first_search.hpp>
 #include <boost/graph/connected_components.hpp>
 #include <boost/graph/dijkstra_shortest_paths.hpp>
-#include <boost/graph/incremental_components.hpp>
 #include <boost/graph/kruskal_min_spanning_tree.hpp>
 #include <boost/graph/max_cardinality_matching.hpp>
 #include <boost/graph/push_relabel_max_flow.hpp>
 #include <boost/graph/strong_components.hpp>
 #include <boost/pending/disjoint_sets.hpp>
+#include <boost/range/iterator_range.hpp>
 #include <boost/property_map/property_map.hpp>
 
 #include <algorithm>
@@ -170,12 +170,19 @@ namespace {
       return "count=" + std::to_string(count) + ",max_size=" + std::to_string(max_of(label, count));
     }
     if (algo == "wcc") {
-      // Weak connectivity: BGL's union-find over the arcs of the digraph itself (incremental_components), no copy.
-      std::vector<std::size_t>                           rank(n, 0);
-      std::vector<std::size_t>                           parent(n, 0);
-      boost::disjoint_sets<std::size_t*, std::size_t*>   sets {rank.data(), parent.data()};
-      boost::initialize_incremental_components(g, sets);
-      boost::incremental_components(g, sets);
+      // Weak connectivity: BGL's disjoint sets, one union per arc of the digraph itself, no copy (what
+      // incremental_components does; called directly, its edge iterator trips GCC's -Wmaybe-uninitialized).
+      std::vector<std::size_t>                         rank(n, 0);
+      std::vector<std::size_t>                         parent(n, 0);
+      boost::disjoint_sets<std::size_t*, std::size_t*> sets {rank.data(), parent.data()};
+      for (std::size_t v {0}; v < n; ++v) {
+        sets.make_set(v);
+      }
+      for (std::size_t u {0}; u < n; ++u) {
+        for (const auto arc : boost::make_iterator_range(boost::out_edges(u, g))) {
+          sets.union_set(u, boost::target(arc, g));
+        }
+      }
       std::vector<std::size_t> size(n, 0);
       std::size_t              count {0};
       std::size_t              most  {0};

@@ -34,7 +34,7 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 | SAT: SATLIB uf250, flat200, logistics, bmc, pigeonhole, parity, sgen | 55 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 1.33x | 0 |
 | SAT Competition 2022–2024 (opt-in group), 120 s timeout, 1 run | 30 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 13 solved (Kissat 22, CaDiCaL 20, MiniSat 11) | 0 |
 | Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | Boost.Graph 1.90, LEMON 1.3.1, igraph 1.0, networkit 11.3, networkx 3.7 | 0.76x | 0 |
-| Graphs: SNAP roadNet-CA, web-Google, com-Youtube (opt-in group); 9 algorithms | 27 | the same | 0.75x | 0 |
+| Graphs: SNAP roadNet-CA, web-Google, com-Youtube (opt-in group); 9 algorithms | 27 | the same | 0.56x | 0 |
 | Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 1.84x | 0 |
 | Datalog: transitive closure, same generation on SNAP; Soufflé examples | 10 | Soufflé 2.5 (interpreted and compiled) | 0.71x | 0 |
 | CSP: MiniZinc Challenge 2022–2025, 25 instances of 19 problems | 25 | Gecode 6.6, Chuffed 0.14, OR-Tools CP-SAT 9.15 | 2.25x (19 solved) | 0 |
@@ -50,9 +50,9 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
   but behind Kissat (22, 2561 s) and CaDiCaL (20, 2842 s); it wins on graph isomorphism, knights tour, strip
   packing and velev, and times out on hardware miters, Brent equations and production planning.
 - **Graphs:** against the native C++ libraries too, LogicAL is faster on traversal, components, bridges and
-  spanning trees (wcc 0.6x Boost, BFS 0.5x); close on Dijkstra and MST (0.9–1.5x the best of Boost and LEMON). Its weak points are
-  max-flow, 7.4x LEMON on ca-GrQc and 100x on roadNet-CA (22.6 s against 0.22 s), and Edmonds matching (12x LEMON on
-  ca-GrQc). Boost and LEMON have no Hopcroft–Karp, so they are left out of `bipartite_matching`; networkit is left out
+  spanning trees (wcc 0.6x Boost, BFS 0.5x); close on Dijkstra and MST (0.9–1.5x the best of Boost and LEMON). Max-flow (FIFO push-relabel since
+  2026-12-06) is the fastest of the six tools on all six graphs, 0.82x LEMON on ca-GrQc and 0.6x on roadNet-CA (135 ms;
+  22.6 s with the former Dinic). The weak point left is Edmonds matching (12x LEMON on ca-GrQc). Boost and LEMON have no Hopcroft–Karp, so they are left out of `bipartite_matching`; networkit is left out
   of max-flow, its EdmondsKarp being wrong on digraphs with antiparallel arcs
   ([networkit#1702](https://github.com/networkit/networkit/issues/1702)).
 - **Prolog:** 1.84x SWI-Prolog's time (3.29x before the engine work of 2026-12-05); faster than SWI on crypt, query

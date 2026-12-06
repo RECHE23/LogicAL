@@ -105,7 +105,7 @@ LogicAL's best of three runs, networkx's one run.
 | articulation points, n=100000, m=400000 | 36.1 ms | 1.15 s | 32x |
 | greedy colouring (largest first), n=100000, m=400000 | 72.2 ms | 555.8 ms | 8x |
 | transitive closure, n=2000, m=6000 | 302.0 ms | 65.86 s | 218x |
-| maximum matching (blossom), n=3000, m=9000 | 11.0 ms | 8.26 s | 748x |
+| maximum matching (blossom), n=3000, m=9000 | 0.8 ms | 3.96 s | 5061x |
 | bipartite matching (Hopcroft-Karp), 20000 + 20000, m=80000 | 68.6 ms | 1.67 s | 24x |
 | maximum clique, G(200, 0.3) | 6.4 ms | 218.1 ms | 34x |
 

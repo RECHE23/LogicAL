@@ -519,20 +519,11 @@ namespace logical::csp::detail {
         prop_trail_.pop_back();
         store_.undo(e.store_before);
         if (e.rkind == reason_kind::decision) {
-          raw_lits_.clear();
-          for (const atom trig : cur_atoms_) {
-            if (trig.op == atom_op::eq && e.op != atom_op::eq) {
-              raw_lits_.push_back(atom {.var     = trig.var, .op = atom_op::ge, .val = trig.val});
-              bridge_event_to_atom(e, atom {.var = trig.var, .op = atom_op::le, .val = trig.val}, raw_lits_);
-            }
-            else {
-              bridge_event_to_atom(e, trig, raw_lits_);
-            }
-          }
+          // Every non-decision event at `analyze_level` has been resolved, so every atom in `cur_atoms_` is on `e.var`.
+          // Since `cur_atoms_.size() >= 2` and `add_conflict_atom` keeps `cur_atoms_` subsumption-free under
+          // `atom_implies`, no `eq` atom (nor any `le`/`ge` atom when `e.op == le`/`ge`) can remain alongside another
+          // atom on `e.var`; `e` implies every remaining atom directly without bridging literals.
           cur_atoms_.clear();
-          for (const atom b : raw_lits_) {
-            add_conflict_atom(b, analyze_level);
-          }
           cur_atoms_.push_back(canon_atom(atom {.var = e.var, .op = e.op, .val = e.val}));
           break;
         }

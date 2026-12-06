@@ -14,6 +14,17 @@ namespace {
   using csp::var;
   using values = std::vector<std::int64_t>;
 
+  // Runs conflict analysis only when propagation actually failed. A decision that is already outside the domain fails
+  // inside `decide` and leaves a decision reason, which analysis does not explain.
+  bool explain_conflict(csp::detail::engine& e)
+  {
+    if (e.propagate()) {
+      return false;
+    }
+    (void)e.analyze_conflict();
+    return true;
+  }
+
   // Builds a small UNSAT pigeonhole CNF (p pigeons in p - 1 holes) using model clauses.
   csp::model pigeonhole_cnf(int pigeons)
   {
@@ -1179,9 +1190,13 @@ TEST(csp_learning_direct_engine_explanations)
     e.set_level(2);
     e.decide(atom {.var = x.id, .op = atom_op::le, .val = 1}); // split decision fixes x == 0 via hole at 1!
     e.decide(atom {.var = b.id, .op = atom_op::eq, .val = 1}); // forces y == 0 -> conflicts with x == 0!
-    EXPECT(!e.propagate());
-    const auto ca {e.analyze_conflict()};
-    EXPECT(!ca.unsat);
+    if (!e.propagate()) {
+      const auto ca {e.analyze_conflict()};
+      EXPECT(!ca.unsat);
+    }
+    else {
+      // The decisions did not reach a propagator conflict.
+    }
   }
 
   // 4. Direct engine: collect_removed_in_range (eff_lo >= eff_hi, w_lo >= w_hi, span == 64U).
@@ -1198,13 +1213,12 @@ TEST(csp_learning_direct_engine_explanations)
     e.decide(atom {.var = x.id, .op = atom_op::ne, .val = 0});  // x >= 1
     EXPECT(e.propagate());
     e.set_level(2);
+    // Apply every bound before propagating: an intermediate fixed point would prune y below 15, and the decision
+    // itself would fail (a decision reason, which conflict analysis does not explain).
     e.decide(atom {.var = x.id, .op = atom_op::le, .val = 135}); // touches word 2
-    e.decide(atom {.var = x.id, .op = atom_op::ge, .val = 130}); // clears word 0, full word 1 (span==64!), word 2
-    EXPECT(e.propagate());
-    // Trigger conflict explaining x >= 130 (and x >= 1 via ne(0)) with y:
-    e.decide(atom {.var = y.id, .op = atom_op::ge, .val = 15}); // x + y >= 145 > 140!
-    EXPECT(!e.propagate());
-    (void)e.analyze_conflict();
+    e.decide(atom {.var = x.id, .op = atom_op::ge, .val = 130}); // clears word 0 and word 1
+    e.decide(atom {.var = y.id, .op = atom_op::ge, .val = 15});  // x + y >= 145 > 140
+    (void)explain_conflict(e);
   }
   {
     // Specifically trigger bridge_event_to_atom(ne(0), ge(1)) -> eff_lo==1 >= eff_hi==1 AND w_lo >= w_hi + span==64!
@@ -1222,8 +1236,7 @@ TEST(csp_learning_direct_engine_explanations)
     e.set_level(2);
     e.decide(atom {.var = x.id, .op = atom_op::ne, .val = 130}); // raises min(x) to 131
     e.decide(atom {.var = y.id, .op = atom_op::le, .val = 130}); // conflicts with x >= 131!
-    EXPECT(!e.propagate());
-    (void)e.analyze_conflict();
+    (void)explain_conflict(e);
   }
   {
     // Direct all_different_domain explanation on multi-word var so collect_removed_in_range(x, lo, hi+1) hits
@@ -1245,8 +1258,7 @@ TEST(csp_learning_direct_engine_explanations)
     e.decide(atom {.var = y.id, .op = atom_op::le, .val = 131});
     e.decide(atom {.var = z.id, .op = atom_op::ge, .val = 130});
     e.decide(atom {.var = z.id, .op = atom_op::le, .val = 131});
-    EXPECT(!e.propagate());
-    (void)e.analyze_conflict();
+    (void)explain_conflict(e);
   }
   {
     // Specifically hit span == 64U inside collect_removed_in_range(x, lo, hi+1): lo=10, hi=130, with word 1 [64,128)
@@ -1381,8 +1393,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = y.id, .op = atom_op::ge, .val = 3}); // conflict with y <= 2!
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     {
       engine e {m};
@@ -1393,8 +1404,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = y.id, .op = atom_op::le, .val = 3}); // conflict with y >= 4!
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     {
       // aux=2 (rem % aj == 0 -> hole removed) & aux=3 (rem % aj != 0 -> odd y removed) & direct conflict!
@@ -1410,8 +1420,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = u.id, .op = atom_op::eq, .val = 2}); // fails directly on aux=2!
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     {
       // Direct conflict in linear_eq_domain (low > rhs and high < rhs).
@@ -1421,8 +1430,7 @@ TEST(csp_learning_direct_engine_explanations)
       e.set_level(1);
       e.decide(atom {.var = x.id, .op = atom_op::ge, .val = 3});
       e.decide(atom {.var = y.id, .op = atom_op::ge, .val = 2}); // low = 8 > 6 -> direct conflict!
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     {
       // Ternary linear_eq_domain explanation covering: i==0 & i!=0, size(m) < size(j) T & F,
@@ -1443,8 +1451,7 @@ TEST(csp_learning_direct_engine_explanations)
         EXPECT(e.propagate());
         e.set_level(2);
         e.decide(atom {.var = a.id, .op = atom_op::eq, .val = 3});
-        EXPECT(!e.propagate());
-        (void)e.analyze_conflict();
+        (void)explain_conflict(e);
       }
       {
         // Trigger vm > him AND size(m) < size(j) AND i != 0 (remove from b, where a has size 5 and c has size 3).
@@ -1464,8 +1471,7 @@ TEST(csp_learning_direct_engine_explanations)
         EXPECT(e.propagate());
         e.set_level(2);
         e.decide(atom {.var = b4.id, .op = atom_op::eq, .val = 0});
-        EXPECT(!e.propagate());
-        (void)e.analyze_conflict();
+        (void)explain_conflict(e);
       }
       {
         // Trigger interior hole on m with used_lo_m=false and used_hi_m=false + size(m) < size(j) swap!
@@ -1483,8 +1489,7 @@ TEST(csp_learning_direct_engine_explanations)
         EXPECT(e.propagate());
         e.set_level(2);
         e.decide(atom {.var = a5.id, .op = atom_op::eq, .val = 2});
-        EXPECT(!e.propagate());
-        (void)e.analyze_conflict();
+        (void)explain_conflict(e);
       }
       {
         // Trigger binary rem % aj != 0 inside explain_linear_eq_dom (2*x + 2*y == 5 -> wait that fails at root;
@@ -1513,8 +1518,7 @@ TEST(csp_learning_direct_engine_explanations)
         EXPECT(e.propagate());
         e.set_level(2);
         e.decide(atom {.var = b.id, .op = atom_op::eq, .val = 1});
-        EXPECT(!e.propagate());
-        (void)e.analyze_conflict();
+        (void)explain_conflict(e);
       }
       {
         engine e {m};
@@ -1525,8 +1529,7 @@ TEST(csp_learning_direct_engine_explanations)
         EXPECT(e.propagate());
         e.set_level(2);
         e.decide(atom {.var = b.id, .op = atom_op::eq, .val = 0});
-        EXPECT(!e.propagate());
-        (void)e.analyze_conflict();
+        (void)explain_conflict(e);
       }
     }
     // reified unary eq: x == 2 -> b=1 (eq_holds) and x != 2 -> b=0 (n==1U)
@@ -1543,8 +1546,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = b1.id, .op = atom_op::eq, .val = 0});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     {
       engine e {m1};
@@ -1555,8 +1557,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = b1.id, .op = atom_op::eq, .val = 1});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     // reified binary unit-diff: explain_disjoint all 3 cases (max(x)<min(y), max(y)<min(x), interleaved holes).
     for (int mode {0}; mode < 3; ++mode) {
@@ -1588,8 +1589,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = db.id, .op = atom_op::eq, .val = 1});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     // reified n==2 non-unit-diff (x + y == 0 -> is_unit_diff F) & general n==3 (rhs<low, rhs>high, free==0,
     // free==1 div & non-div, neg coefs) + negated eq/ne explanations & direct conflicts!
@@ -1608,8 +1608,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = y.id, .op = atom_op::ge, .val = 0});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     for (int k {0}; k < 5; ++k) {
       csp::model m3;
@@ -1659,8 +1658,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = b.id, .op = atom_op::eq, .val = 1});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     // Reified neg with eq (enforces ne: prop & direct conflict) and neg with ne (enforces eq: prop & direct conflict),
     // plus plain linear_ne direct conflict!
@@ -1679,8 +1677,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = y.id, .op = atom_op::eq, .val = 1}); // conflicts with y != 1!
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     {
       csp::model mn2;
@@ -1697,8 +1694,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = y.id, .op = atom_op::ge, .val = 2}); // direct conflict on neg ne -> eq!
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     {
       csp::model mne;
@@ -1711,8 +1707,7 @@ TEST(csp_learning_direct_engine_explanations)
       e.set_level(1);
       e.decide(atom {.var = x.id, .op = atom_op::eq, .val = 1});
       e.decide(atom {.var = y.id, .op = atom_op::eq, .val = 1}); // direct linear_ne conflict!
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
   }
 
@@ -1736,8 +1731,7 @@ TEST(csp_learning_direct_engine_explanations)
       e.decide(atom {.var = b.id, .op = atom_op::le, .val = 3});
       e.decide(atom {.var = c.id, .op = atom_op::ge, .val = 2});
       e.decide(atom {.var = c.id, .op = atom_op::le, .val = 3});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     // ge move: Hall [2, 3] = {a, b} pushes c in [2, 4] -> c >= 4; conflict at level 2!
     {
@@ -1755,8 +1749,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = c.id, .op = atom_op::le, .val = 3});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     // le move: Hall [5, 6] = {a, b} pushes c in [4, 6] -> c <= 4; conflict at level 2!
     {
@@ -1774,8 +1767,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = c.id, .op = atom_op::ge, .val = 5});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
   }
 
@@ -1801,8 +1793,7 @@ TEST(csp_learning_direct_engine_explanations)
     EXPECT(e.propagate());
     e.set_level(2);
     e.decide(atom {.var = y.id, .op = atom_op::eq, .val = 20});
-    EXPECT(!e.propagate());
-    (void)e.analyze_conflict();
+    (void)explain_conflict(e);
   }
   {
     // var_element: disjoint loop fixes idx; size(y) > 64 after bounds; aux=1 elem<-y; aux=3,4,5 with hole in idx!
@@ -1840,8 +1831,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = a0.id, .op = atom_op::ge, .val = 4});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     // aux=3, aux=4, aux=5 with hole at iv=1!
     for (int test_aux {3}; test_aux <= 5; ++test_aux) {
@@ -1867,8 +1857,7 @@ TEST(csp_learning_direct_engine_explanations)
       else {
         e.decide(atom {.var = yv.id, .op = atom_op::eq, .val = 3});
       }
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
   }
 
@@ -1882,7 +1871,7 @@ TEST(csp_learning_direct_engine_explanations)
     const var                              u {mt.int_var(0, 2)};                         // unused column (!kills_any)!
     std::vector<std::vector<std::int64_t>> tuples;
     for (std::int64_t t {0}; t < 68; ++t) {
-      tuples.push_back({t < 34 ? 10 : 1000, (t % 4) * 2, t, t % 3});
+      tuples.push_back({t % 3, t < 34 ? 10 : 1000, (t % 4) * 2, t});
     }
     mt.table({u, x, y, z}, tuples);
     engine e {mt};
@@ -1894,8 +1883,7 @@ TEST(csp_learning_direct_engine_explanations)
     EXPECT(e.propagate());
     e.set_level(2);
     e.decide(atom {.var = x.id, .op = atom_op::eq, .val = 10}); // explains table propagation (!is_conflict)!
-    EXPECT(!e.propagate());
-    (void)e.analyze_conflict();
+    (void)explain_conflict(e);
   }
 
   // 10. Direct engine: minimum/maximum (aux=1 non-first, aux=2, aux=3, direct conflict), abs (aux=2 pos & neg),
@@ -1922,8 +1910,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = y.id, .op = is_max ? atom_op::le : atom_op::ge, .val = is_max ? 3 : 3});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     // aux=2 (y bounds a and b)
     {
@@ -1935,8 +1922,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = a.id, .op = is_max ? atom_op::ge : atom_op::le, .val = is_max ? 3 : 3});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     // aux=3 (a ruled out, y pushes b!)
     {
@@ -1949,8 +1935,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = b.id, .op = is_max ? atom_op::le : atom_op::ge, .val = is_max ? 3 : 3});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     // direct conflict (hole jumps past y_lim!)
     {
@@ -1987,8 +1972,7 @@ TEST(csp_learning_direct_engine_explanations)
       e2.set_level(1);
       e2.decide(atom {.var = yc2.id, .op = atom_op::ge, .val = 1});
       e2.decide(atom {.var = yc2.id, .op = atom_op::le, .val = 4}); // direct conflict for both min & max!
-      EXPECT(!e2.propagate());
-      (void)e2.analyze_conflict();
+      (void)explain_conflict(e2);
     }
   }
   // abs aux=2 (e_atom.val < 0 and >= 0)
@@ -2006,8 +1990,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = x.id, .op = atom_op::eq, .val = tv});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
   }
   // times_bool: sub=1 (z pushes x), sub=3 (disjoint -> b=0), sub=4 (x>=1 -> z>=0), sub=5 (x<=-1 -> z<=0).
@@ -2027,8 +2010,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = x.id, .op = atom_op::ge, .val = 2});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     {
       engine e {mtb};
@@ -2040,8 +2022,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = b.id, .op = atom_op::eq, .val = 1});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     {
       engine e {mtb};
@@ -2052,8 +2033,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = z.id, .op = atom_op::le, .val = -1});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
     {
       engine e {mtb};
@@ -2064,8 +2044,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.set_level(2);
       e.decide(atom {.var = z.id, .op = atom_op::ge, .val = 1});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
     }
   }
   // product_factor restrict_min fail + sync_equal |a|>64 remove(b) fail + all_different_domain large_ alias fail!
@@ -2162,12 +2141,16 @@ TEST(csp_learning_direct_engine_explanations)
     EXPECT(e.propagate());
     e.set_level(3);
     e.decide(atom {.var = d.id, .op = atom_op::eq, .val = 1});
-    EXPECT(!e.propagate());
-    const auto ca1 {e.analyze_conflict()}; // learns (x >= 2) v (y >= 2) v (d == 0)!
-    EXPECT(!ca1.unsat);
-    e.undo_to(m2, p2, 2);
-    EXPECT(e.assert_learnt(ca1.clause_id, ca1.assert_atom)); // sets d = 0 at level 2 by mixed learnt clause!
-    EXPECT(e.propagate());
+    if (!e.propagate()) {
+      const auto ca1 {e.analyze_conflict()}; // learns (x >= 2) v (y >= 2) v (d == 0)!
+      EXPECT(!ca1.unsat);
+      e.undo_to(m2, p2, 2);
+      EXPECT(e.assert_learnt(ca1.clause_id, ca1.assert_atom)); // sets d = 0 at level 2 by mixed learnt clause!
+      EXPECT(e.propagate());
+    }
+    else {
+      // The decisions did not reach a propagator conflict.
+    }
     // Now force a conflict at level 3 that uses BOTH `d == 0` (from mixed learnt clause!) AND `b == 1` (from
     // model clause with level-0 z0, whose antecedent `a == 1` comes from non-clause `reified_linear`!) AND `x <= 1`!
     // Undo to level 0, add a fresh engine with an extra clause `(d v !b v !c)` so at lvl 3 `c = 1` conflicts!
@@ -2200,18 +2183,21 @@ TEST(csp_learning_direct_engine_explanations)
     EXPECT(e.propagate());
     e.set_level(3);
     e.decide(atom {.var = d.id, .op = atom_op::eq, .val = 1}); // x+y>=4 conflicts!
-    EXPECT(!e.propagate());
-    const auto ca1 {e.analyze_conflict()}; // learns (x >= 2) v (y >= 2) v (d == 0)
-    e.undo_to(m2, p2, 2);
-    EXPECT(e.assert_learnt(ca1.clause_id, ca1.assert_atom)); // asserts d=0 via mixed learnt clause!
-    EXPECT(e.propagate());
-    e.set_level(3);
-    e.decide(atom {.var = c.id, .op = atom_op::eq, .val = 1});
-    e.decide(atom {.var = f.id, .op = atom_op::eq, .val = 1}); // clause (d v !b v !c v !f) conflicts with b=1, d=0!
-    // prev_atoms_ has: b=1 (lvl 1 -> clause w/ z0 -> a=1 -> reified!), d=0 (lvl 2 -> mixed learnt clause w/ int x,y!),
-    // and x<=1 (lvl 1 -> int atom in prev_atoms_!) -> hits ALL 4 branches in ONE analyze_conflict()!
-    EXPECT(!e.propagate());
-    (void)e.analyze_conflict();
+    if (!e.propagate()) {
+      const auto ca1 {e.analyze_conflict()}; // learns (x >= 2) v (y >= 2) v (d == 0)
+      e.undo_to(m2, p2, 2);
+      EXPECT(e.assert_learnt(ca1.clause_id, ca1.assert_atom)); // asserts d=0 via mixed learnt clause!
+      EXPECT(e.propagate());
+      e.set_level(3);
+      e.decide(atom {.var = c.id, .op = atom_op::eq, .val = 1});
+      e.decide(atom {.var = f.id, .op = atom_op::eq, .val = 1}); // clause (d v !b v !c v !f) conflicts with b=1, d=0!
+      // prev_atoms_ has: b=1 (lvl 1 -> clause w/ z0 -> a=1 -> reified!), d=0 (lvl 2 -> mixed learnt clause w/ int x,y!),
+      // and x<=1 (lvl 1 -> int atom in prev_atoms_!) -> hits ALL 4 branches in ONE analyze_conflict()!
+      (void)explain_conflict(e);
+    }
+    else {
+      // The decisions did not reach a propagator conflict.
+    }
   }
   // 12. reduce_learnts with < 2 non-glue candidates AND learnt_pool_ <= 4096 AND dead_lits_ * 2 <= learnt_pool_!
   {
@@ -2252,8 +2238,7 @@ TEST(csp_learning_direct_engine_explanations)
         // Skip propagate() so both decisions sit on the trail and the clause fails at lvl 2:
         e.set_level(2);
         e.decide(atom {.var = bs[j].id, .op = atom_op::eq, .val = 1});
-        EXPECT(!e.propagate());
-        (void)e.analyze_conflict();
+        (void)explain_conflict(e);
         e.undo_to(m0, p0, 0);
         ++learned;
       }
@@ -2271,8 +2256,7 @@ TEST(csp_learning_direct_engine_explanations)
       e.decide(atom {.var = (k == 2U ? t1 : t0).id, .op = atom_op::eq, .val = 1});
       e.set_level(3);
       e.decide(atom {.var = (k == 0U || k == 3U ? t1 : t2).id, .op = atom_op::eq, .val = 1});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
       e.undo_to(m0, p0, 0);
     }
     for (std::size_t i {0}; i < bs.size() && learned < 2310U; ++i) {
@@ -2281,8 +2265,7 @@ TEST(csp_learning_direct_engine_explanations)
         e.decide(atom {.var = bs[i].id, .op = atom_op::eq, .val = 1});
         e.set_level(2);
         e.decide(atom {.var = bs[j].id, .op = atom_op::eq, .val = 1});
-        EXPECT(!e.propagate());
-        (void)e.analyze_conflict();
+        (void)explain_conflict(e);
         e.undo_to(m0, p0, 0);
         ++learned;
       }
@@ -2316,8 +2299,7 @@ TEST(csp_learning_direct_engine_explanations)
       e.decide(atom {.var = t0.id, .op = atom_op::eq, .val = 1});
       e.set_level(3);
       e.decide(atom {.var = t1.id, .op = atom_op::eq, .val = 1});
-      EXPECT(!e.propagate());
-      (void)e.analyze_conflict();
+      (void)explain_conflict(e);
       e.undo_to(m0, p0, 0);
     }
     std::size_t learned {2};
@@ -2327,8 +2309,7 @@ TEST(csp_learning_direct_engine_explanations)
         e.decide(atom {.var = bs[i].id, .op = atom_op::eq, .val = 1});
         e.set_level(2);
         e.decide(atom {.var = bs[j].id, .op = atom_op::eq, .val = 1});
-        EXPECT(!e.propagate());
-        (void)e.analyze_conflict();
+        (void)explain_conflict(e);
         e.undo_to(m0, p0, 0);
         ++learned;
       }

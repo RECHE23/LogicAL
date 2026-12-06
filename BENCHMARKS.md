@@ -52,7 +52,9 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
 - **Graphs:** against the native C++ libraries too, LogicAL is faster on traversal, components, bridges and
   spanning trees (wcc 0.6x Boost, BFS 0.5x); close on Dijkstra and MST (0.9–1.5x the best of Boost and LEMON). Max-flow (FIFO push-relabel since
   2026-12-06) is the fastest of the six tools on all six graphs, 0.82x LEMON on ca-GrQc and 0.6x on roadNet-CA (135 ms;
-  22.6 s with the former Dinic). The weak point left is Edmonds matching (12x LEMON on ca-GrQc). Boost and LEMON have no Hopcroft–Karp, so they are left out of `bipartite_matching`; networkit is left out
+  22.6 s with the former Dinic). Edmonds matching (union-find blossoms
+  since 2026-12-06) is faster than LEMON and Boost on every graph, from 0.5x LEMON on ca-GrQc to 0.15x on web-Google;
+  measured apart on all six graphs, since the suite runs it on ca-GrQc only. Boost and LEMON have no Hopcroft–Karp, so they are left out of `bipartite_matching`; networkit is left out
   of max-flow, its EdmondsKarp being wrong on digraphs with antiparallel arcs
   ([networkit#1702](https://github.com/networkit/networkit/issues/1702)).
 - **Prolog:** 1.84x SWI-Prolog's time (3.29x before the engine work of 2026-12-05); faster than SWI on crypt, query

@@ -589,7 +589,7 @@ namespace logical_binding {
     m.def<&minimum_spanning_forest>("graph_minimum_spanning_forest",
                                     "graph_minimum_spanning_forest(g, prim) -> (edges, weight)\nKruskal's or Prim's.",
                                     sb::arg("g"), sb::arg("prim") = false);
-    m.def<&max_flow>("graph_max_flow", "graph_max_flow(g, source, sink) -> (value, flows, source_side, cut)\nDinic's.",
+    m.def<&max_flow>("graph_max_flow", "graph_max_flow(g, source, sink) -> (value, flows, source_side, cut)\nPush-relabel.",
                      sb::arg("g"), sb::arg("source"), sb::arg("sink"));
     m.def<&hopcroft_karp>("graph_hopcroft_karp",
                           "graph_hopcroft_karp(left_count, right_count, adjacency) -> list[int]\nPer left vertex, its "

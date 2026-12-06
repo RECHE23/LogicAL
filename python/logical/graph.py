@@ -544,7 +544,7 @@ def _flow(G, source, sink):
 
 
 def maximum_flow(G, source, sink):
-    """A maximum flow from `source` to `sink` (Dinic's), the weights being the capacities (non-negative).
+    """A maximum flow from `source` to `sink` (FIFO push-relabel), the weights being the capacities (non-negative).
 
     An arc carries flow from its tail to its head; an undirected edge either way, up to its capacity. Parallel edges
     add up; self-loops carry nothing.

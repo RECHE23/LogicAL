@@ -136,6 +136,27 @@ TEST(graph_extremes_flow)
   EXPECT_EQ(cancelled.flow[1], 0);
 }
 
+TEST(graph_extremes_flow_wide_excess)
+{
+  // Parallel INT64_MAX edges leaving the source push an intermediate vertex's excess past 2^64 twice
+  // (exact 2^64 leaves lo == 0 with hi > 0), then drain a small flow to the sink and return the rest cleanly.
+  const digraph wide_dir(3, {{0, 1, most}, {0, 1, most}, {0, 1, 2}, {0, 1, most}, {0, 1, most}, {0, 1, 2}, {1, 2, 5}});
+  const auto    dir_res     {logical::graph::max_flow(wide_dir, 0, 2)};
+  EXPECT_EQ(dir_res.value, 5);
+  EXPECT_EQ(dir_res.flow[6], 5);
+  EXPECT_EQ(dir_res.cut, (u32 {6}));
+
+  // Same wide-excess scenario on an undirected graph.
+  const graph wide_undir(3, {{0, 1, most}, {0, 1, most}, {0, 1, 2}, {1, 2, 5}});
+  const auto  undir_res     {logical::graph::max_flow(wide_undir, 0, 2)};
+  EXPECT_EQ(undir_res.value, 5);
+  EXPECT_EQ(undir_res.flow[3], 5);
+
+  // Three parallel INT64_MAX edges directly into the sink overflow the high 64-bit word of sink excess.
+  EXPECT_THROWS(logical::graph::max_flow(digraph(2, {{0, 1, most}, {0, 1, most}, {0, 1, most}}), 0, 1),
+                std::out_of_range);
+}
+
 TEST(graph_extremes_dsatur_clique_with_leaves)
 {
   // K_k with k pendant leaves per clique vertex: the leaves see colours far above their degree.

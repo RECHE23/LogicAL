@@ -23,6 +23,18 @@ namespace {
 
   static_assert(pigeonhole_refuted(4)); // PHP(5, 4): 20 variables, 45 clauses, a few dozen conflicts
 
+  constexpr bool modes_run_at_compile_time()
+  {
+    // A tiny first mode segment makes the focused/stable switch, the phase records, a stable-mode restart and the
+    // learnt-clause vivification pass all run during the compilation.
+    sat::solver_options options;
+    options.mode_interval = 4;
+    sat::solver solver {sat::pigeonhole(5, 4), options};
+    return solver.solve() == sat::status::unsatisfiable && solver.stats().mode_switches > 0;
+  }
+
+  static_assert(modes_run_at_compile_time());
+
   constexpr bool pigeonhole_proof_checks()
   {
     sat::solver_options options;

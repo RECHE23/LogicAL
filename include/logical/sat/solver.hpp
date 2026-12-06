@@ -69,6 +69,8 @@ namespace logical::sat {
     bool           record_proof     {false};                   //!< Whether to record a DRAT proof (`solver::proof()`).
     bool           modes            {true};                    //!< Whether to alternate focused and stable modes
                                                                //!< (Glucose restarts only).
+    std::uint64_t  mode_interval    {1024};                    //!< Conflicts of the first mode segment; the segment
+                                                               //!< length doubles at every switch.
     bool           tiers            {true};                    //!< Whether to reduce the learnt clauses by tiers
                                                                //!< (core / tier-2 / local) rather than one LBD sort.
     bool           preprocess       {false};                   //!< Whether to simplify before the first solve (off by default).
@@ -165,7 +167,7 @@ namespace logical::sat {
     /*!
      * \brief An empty solver.
      * \param options The parameters of the search.
-     * \throws std::invalid_argument If a decay lies outside `[0.5, 1)` or `luby_unit` is zero.
+     * \throws std::invalid_argument If a decay lies outside `[0.5, 1)` or `luby_unit` or `mode_interval` is zero.
      */
     constexpr explicit solver(const solver_options& options) : options_ {options}
     {
@@ -174,6 +176,9 @@ namespace logical::sat {
       }
       if (options.luby_unit == 0) {
         throw std::invalid_argument("logical::sat::solver: luby_unit must be positive");
+      }
+      if (options.mode_interval == 0) {
+        throw std::invalid_argument("logical::sat::solver: mode_interval must be positive");
       }
       max_learnts_ = options.first_reduce;
     }
@@ -411,7 +416,7 @@ namespace logical::sat {
         // reluctant restart interval and the rephase schedule.
         stable_mode_          = false;
         mode_conflicts_start_ = stats_.conflicts;
-        mode_interval_        = mode_interval_init;
+        mode_interval_        = options_.mode_interval;
         stable_period_        = stable_period_init;
         rephase_interval_     = rephase_interval_init;
         next_rephase_         = stats_.conflicts + rephase_interval_init;
@@ -539,7 +544,6 @@ namespace logical::sat {
     // Mode alternation (Kissat/CaDiCaL-style focused and stable modes): the conflicts of the first mode segment
     // (doubled at each switch), the stable mode's reluctant-doubling restart interval (doubled at each stable
     // restart) and the rephase interval (doubled at each rephase), each with its cap.
-    static constexpr std::uint64_t mode_interval_init    {1024};
     static constexpr std::uint64_t mode_interval_max     {std::uint64_t {1} << 20U};
     static constexpr std::uint64_t stable_period_init    {512};
     static constexpr std::uint64_t stable_period_max     {std::uint64_t {1} << 17U};
@@ -2817,9 +2821,7 @@ namespace logical::sat {
       stable_mode_ = !stable_mode_;
       ++stats_.mode_switches;
       mode_conflicts_start_ = stats_.conflicts;
-      if (mode_interval_ < mode_interval_max) {
-        mode_interval_ *= 2;
-      }
+      mode_interval_        = std::min(mode_interval_ * 2U, mode_interval_max);
       if (stable_mode_) {
         rephase_interval_  = rephase_interval_init;
         next_rephase_      = stats_.conflicts + rephase_interval_init;
@@ -2854,10 +2856,8 @@ namespace logical::sat {
       ++stats_.rephases;
       phase_             = rephase_best_next_ ? best_phase_ : target_phase_;
       rephase_best_next_ = !rephase_best_next_;
-      if (rephase_interval_ < rephase_interval_max) {
-        rephase_interval_ *= 2;
-      }
-      next_rephase_ = stats_.conflicts + rephase_interval_;
+      rephase_interval_  = std::min(rephase_interval_ * 2U, rephase_interval_max);
+      next_rephase_      = stats_.conflicts + rephase_interval_;
     }
 
     //! \brief The next branching literal, or none when every variable is assigned.
@@ -2949,8 +2949,8 @@ namespace logical::sat {
               ++stats_.restarts;
               ++luby_index_;
               conflicts_since_restart_ = 0;
-              if (reluctant && stable_period_ < stable_period_max) {
-                stable_period_ *= 2;
+              if (reluctant) {
+                stable_period_ = std::min(stable_period_ * 2U, stable_period_max);
               }
               cancel_until(static_cast<std::uint32_t>(assumptions_.size()));
               continue;
@@ -3054,7 +3054,7 @@ namespace logical::sat {
     bool                                  stable_mode_             {false};
     bool                                  rephase_best_next_       {true};
     std::uint64_t                         mode_conflicts_start_    {0};
-    std::uint64_t                         mode_interval_           {mode_interval_init};
+    std::uint64_t                         mode_interval_           {1024};
     std::uint64_t                         stable_period_           {stable_period_init};
     std::uint64_t                         rephase_interval_        {rephase_interval_init};
     std::uint64_t                         next_rephase_            {rephase_interval_init};

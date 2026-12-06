@@ -172,7 +172,10 @@ TEST(options_are_validated)
   options.clause_decay = 0.9;
   options.luby_unit    = 0;
   EXPECT_THROWS(sat::solver {options}, std::invalid_argument);
-  options.luby_unit = 10;
+  options.luby_unit     = 10;
+  options.mode_interval = 0;
+  EXPECT_THROWS(sat::solver {options}, std::invalid_argument);
+  options.mode_interval = 1024;
   // Decays below one half would grow the activity increments past what a rescaling can bring back.
   options.clause_decay = 1e-100;
   EXPECT_THROWS(sat::solver {options}, std::invalid_argument);
@@ -447,6 +450,142 @@ TEST(glucose_restart_blocking_postpones_restarts_on_deep_trails)
   EXPECT(php.stats().learnt_literals > 0);
   EXPECT(php.stats().minimised_literals > 0);
   EXPECT_EQ(php.stats().blocked_restarts, 0U); // fewer than 10 000 conflicts
+}
+
+TEST(focused_stable_modes_switch_rephase_and_keep_answers)
+{
+  // PHP(8, 7) crosses the first two mode segments: both switch directions and both rephase kinds (best phases,
+  // then target phases) occur, and the answer is unchanged. With modes off, or under Luby restarts, the mode
+  // machinery stays out of the way and no switch is counted.
+  sat::solver php {sat::pigeonhole(8, 7)};
+  EXPECT(php.solve() == sat::status::unsatisfiable);
+  EXPECT(php.stats().mode_switches >= 2U);
+  EXPECT(php.stats().rephases >= 2U);
+  EXPECT(php.stats().restarts > 0U);
+  sat::solver_options off;
+  off.modes = false;
+  sat::solver no_modes {sat::pigeonhole(8, 7), off};
+  EXPECT(no_modes.solve() == sat::status::unsatisfiable);
+  EXPECT_EQ(no_modes.stats().mode_switches, 0U);
+  EXPECT_EQ(no_modes.stats().rephases, 0U);
+  sat::solver_options luby;
+  luby.restarts  = sat::restart_policy::luby;
+  luby.luby_unit = 4;
+  sat::solver luby_solver {sat::pigeonhole(8, 7), luby};
+  EXPECT(luby_solver.solve() == sat::status::unsatisfiable);
+  EXPECT_EQ(luby_solver.stats().mode_switches, 0U);
+  // A stable-mode entry with vivification off simply restarts.
+  sat::solver_options no_vivify;
+  no_vivify.vivify = false;
+  sat::solver no_vivify_solver {sat::pigeonhole(8, 7), no_vivify};
+  EXPECT(no_vivify_solver.solve() == sat::status::unsatisfiable);
+  EXPECT(no_vivify_solver.stats().mode_switches >= 1U);
+  for (std::uint64_t seed {0}; seed < 6; ++seed) {
+    const sat::cnf formula {sat::random_k_cnf(120, 500, 3, seed)};
+    sat::solver    with_modes {formula};
+    sat::solver    without {formula, off};
+    const sat::status answer {with_modes.solve()};
+    EXPECT(answer == without.solve());
+    if (answer == sat::status::satisfiable) {
+      EXPECT(sat::satisfies(formula, with_modes.model()));
+      EXPECT(sat::satisfies(formula, without.model()));
+    }
+  }
+}
+
+TEST(three_tier_reduction_keeps_answers)
+{
+  // The tiered reduction (core / tier-2 / local, the default) and the legacy flat LBD sort both refute PHP(9, 8),
+  // with reductions on the way.
+  sat::solver tiered {sat::pigeonhole(9, 8)};
+  EXPECT(tiered.solve() == sat::status::unsatisfiable);
+  EXPECT(tiered.stats().reductions > 0U);
+  sat::solver_options flat;
+  flat.tiers = false;
+  sat::solver legacy {sat::pigeonhole(9, 8), flat};
+  EXPECT(legacy.solve() == sat::status::unsatisfiable);
+  EXPECT(legacy.stats().reductions > 0U);
+}
+
+TEST(stable_mode_vivification_can_close_a_query)
+{
+  // A learnt clause that vivifies to a root-conflicting unit ends the search inside the vivification pass of a
+  // stable-mode entry. The gadget (u∨t∨w),(u∨t∨¬w) learns (u∨t) under the assumptions ¬u, ¬t; PHP(8, 7), its
+  // variables shifted past the gadget's so the gadget's are decided last, keeps a budget slice of 8 conflicts
+  // busy; the resuming call adds (u∨w2),(u∨¬w2) (so assigning ¬u, which vivification tries first, is
+  // contradictory by itself) and (¬u∨w3),(¬u∨¬w3) (so the vivified unit u cannot stand at the root). At the
+  // first stable-mode entry, vivifying (u∨t) yields u, whose root propagation closes the query long before the
+  // pigeonhole part is refuted on its own.
+  const std::uint32_t u {1}, t {2}, w {3}, w2 {4}, w3 {5};
+  sat::cnf            gadget;
+  gadget.add_clause({literal::positive(u), literal::positive(t), literal::positive(w)});
+  gadget.add_clause({literal::positive(u), literal::positive(t), literal::negative(w)});
+  sat::solver_options options;
+  options.mode_interval = 8;
+  sat::solver              solver {gadget, options};
+  const std::vector<literal> assumptions {literal::negative(u), literal::negative(t)};
+  EXPECT(solver.solve(assumptions) == sat::status::unsatisfiable);
+  EXPECT(solver.stats().conflicts <= 2U);
+  const sat::cnf php {sat::pigeonhole(8, 7)};
+  for (const auto& c : php.clauses()) {
+    std::vector<literal> shifted;
+    for (const literal l : c) {
+      shifted.push_back(literal::make(l.var() + 6U, l.sign()));
+    }
+    EXPECT(solver.add_clause(shifted));
+  }
+  EXPECT(solver.solve({}, 8) == sat::status::unknown);
+  EXPECT(solver.add_clause({literal::positive(u), literal::positive(w2)}));
+  EXPECT(solver.add_clause({literal::positive(u), literal::negative(w2)}));
+  EXPECT(solver.add_clause({literal::negative(u), literal::positive(w3)}));
+  EXPECT(solver.add_clause({literal::negative(u), literal::negative(w3)}));
+  EXPECT(solver.solve() == sat::status::unsatisfiable);
+  EXPECT(solver.stats().mode_switches >= 1U);
+  EXPECT(solver.stats().conflicts <= 20U);
+}
+
+TEST(stable_mode_vivification_skips_wide_low_lbd_clauses)
+{
+  // The learnt-clause vivification pass at a stable-mode entry skips clauses wider than 64 literals, however good
+  // their LBD: under the assumptions ¬b1 … ¬b11 the gadget below learns a single clause of 71 literals with LBD 11
+  // (each ¬bi forces seven a{i,j}, and the two wide clauses then force w both ways; the first UIP keeps b11 and
+  // the seventy ¬a{i,j} of the ten earlier levels). It survives until the first stable-mode entry of the resuming
+  // solve on PHP(8, 7), where the pass considers and skips it.
+  sat::cnf gadget;
+  const auto a_var {[](std::uint32_t i, std::uint32_t j) { return 11U + (7U * i) + j; }};
+  for (std::uint32_t i {0}; i < 11; ++i) {
+    for (std::uint32_t j {0}; j < 7; ++j) {
+      gadget.add_clause({literal::positive(i), literal::positive(a_var(i, j))});
+    }
+  }
+  std::vector<literal> wide;
+  for (std::uint32_t i {0}; i < 11; ++i) {
+    for (std::uint32_t j {0}; j < 7; ++j) {
+      wide.push_back(literal::negative(a_var(i, j)));
+    }
+  }
+  wide.push_back(literal::positive(88)); // w
+  gadget.add_clause(wide);
+  wide.back() = literal::negative(88);
+  gadget.add_clause(wide);
+  sat::solver_options options;
+  options.mode_interval = 8;
+  sat::solver              solver {gadget, options};
+  std::vector<literal> assumptions;
+  for (std::uint32_t i {0}; i < 11; ++i) {
+    assumptions.push_back(literal::negative(i));
+  }
+  EXPECT(solver.solve(assumptions) == sat::status::unsatisfiable);
+  const sat::cnf php {sat::pigeonhole(8, 7)};
+  for (const auto& c : php.clauses()) {
+    std::vector<literal> shifted;
+    for (const literal l : c) {
+      shifted.push_back(literal::make(l.var() + 90U, l.sign()));
+    }
+    EXPECT(solver.add_clause(shifted));
+  }
+  EXPECT(solver.solve({}, 30) == sat::status::unknown);
+  EXPECT(solver.stats().mode_switches >= 1U);
 }
 
 TEST(the_clause_arena_offsets_are_bounded)

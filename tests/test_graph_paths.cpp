@@ -81,6 +81,21 @@ TEST(graph_dijkstra)
   EXPECT_THROWS(logical::graph::dijkstra(d, 4), std::out_of_range);
   const std::int64_t huge {std::numeric_limits<std::int64_t>::max() - 1};
   EXPECT_THROWS(logical::graph::dijkstra(digraph(3, {{0, 1, huge}, {1, 2, huge}}), 0), std::out_of_range);
+  // A worse label is queued and then beaten: the stale heap entry must not win.
+  const digraph chain(3,    {{0, 2, 10}, {0, 1, 1}, {1, 2, 1}});
+  const auto    paths_chain {logical::graph::dijkstra(chain, 0)};
+  EXPECT_EQ(paths_chain.distance, (i64 {0, 1, 2}));
+  EXPECT_EQ(paths_chain.parent, (u32 {no_vertex, 0, 1}));
+  // Zero-weight arcs share one bucket, and an isolated vertex stays unreached.
+  const digraph zeros(3, {{0, 1, 0}, {1, 2, 0}});
+  const auto    z        {logical::graph::dijkstra(zeros, 0)};
+  EXPECT_EQ(z.distance, (i64 {0, 0, 0}));
+  EXPECT_EQ(z.parent, (u32 {no_vertex, 0, 1}));
+  EXPECT_EQ(logical::graph::dijkstra(digraph(3, {}), 1).distance, (i64 {unreachable, 0, unreachable}));
+  // Two labels fall in one radix bucket, and the smaller key is not the first stored.
+  const digraph spread(3, {{0, 1, 5}, {0, 2, 4}});
+  EXPECT_EQ(logical::graph::dijkstra(spread, 0).distance, (i64 {0, 5, 4}));
+  EXPECT_EQ(logical::graph::dijkstra(spread, 0).parent[2], 0);
 }
 
 TEST(graph_bellman_ford)

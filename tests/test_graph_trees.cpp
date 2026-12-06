@@ -23,6 +23,14 @@ namespace {
 
   static_assert(logical::graph::kruskal(sample()).total_weight == 39);
   static_assert(logical::graph::prim(sample()).total_weight == 39);
+
+  // Weights a byte apart: the low byte is constant, so the radix sort must skip it and still break ties by index.
+  constexpr graph byte_apart()
+  {
+    return {3, {{0, 1, 256}, {1, 2, 0}}};
+  }
+
+  static_assert(logical::graph::kruskal(byte_apart()).total_weight == 256);
 } // namespace
 
 TEST(graph_kruskal)
@@ -53,6 +61,25 @@ TEST(graph_spanning_forest_shapes)
   EXPECT_EQ(p.edges.size(), 3);
   EXPECT(logical::graph::kruskal(graph {}).edges.empty());
   EXPECT_EQ(logical::graph::prim(graph(3, {})).total_weight, 0);
+}
+
+TEST(graph_kruskal_weight_order)
+{
+  // Equal weights keep the smaller index; a lighter edge still wins whatever its index.
+  const graph tied(3, {{0, 1, 5}, {1, 2, 5}, {0, 2, 5}});
+  EXPECT_EQ(logical::graph::kruskal(tied).edges, (u32 {0, 1}));
+  // 0 then 256: one radix byte is constant. 1 then 1000: two bytes both vary.
+  EXPECT_EQ(logical::graph::kruskal(byte_apart()).edges, (u32 {1, 0}));
+  const graph wide(3, {{0, 1, 1}, {1, 2, 1000}, {0, 2, 1000}});
+  EXPECT_EQ(logical::graph::kruskal(wide).edges, (u32 {0, 1}));
+  EXPECT_EQ(logical::graph::kruskal(wide).total_weight, 1001);
+  // The first endpoint's component is the smaller one, so union by size swaps.
+  const graph swapped(4, {{2, 3, 1}, {0, 3, 2}, {0, 1, 3}});
+  EXPECT_EQ(logical::graph::kruskal(swapped).edges, (u32 {0, 1, 2}));
+  EXPECT_EQ(logical::graph::kruskal(swapped).total_weight, 6);
+  const graph negative(4, {{0, 1, 4}, {1, 2, -5}, {2, 3, 1}});
+  EXPECT_EQ(logical::graph::kruskal(negative).edges, (u32 {1, 2, 0}));
+  EXPECT_EQ(logical::graph::kruskal(negative).total_weight, 0);
 }
 
 TEST(graph_spanning_forest_overflow)

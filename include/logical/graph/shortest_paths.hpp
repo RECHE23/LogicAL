@@ -14,6 +14,8 @@
 #define LOGICAL_GRAPH_SHORTEST_PATHS_HPP
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -62,6 +64,82 @@ namespace logical::graph {
         }
       }
     }
+
+    /*!
+     * \brief A monotone radix heap of non-negative distances. Bucket `i` holds keys whose highest bit differing from
+     *        the last extracted key is bit `i`; bucket 0 holds keys equal to it. Extracting moves that minimum
+     *        forward and pours the next occupied bucket into lower ones, so each key falls at most once per bit.
+     */
+    class radix_heap
+    {
+    public:
+
+      //! \brief An empty heap.
+      constexpr radix_heap()
+      {
+        for (std::vector<std::pair<std::uint64_t, std::uint32_t>>& bucket : buckets_) {
+          bucket.reserve(64);
+        }
+      }
+
+      //! \brief Whether no key is waiting.
+      [[nodiscard]] constexpr bool empty() const noexcept
+      {
+        return pending_ == 0;
+      }
+
+      //! \brief Inserts \p vertex at \p key.
+      constexpr void push(std::uint64_t key,
+                          std::uint32_t vertex)
+      {
+        buckets_[bucket_of(key)].emplace_back(key, vertex);
+        ++pending_;
+      }
+
+      //! \brief The least key, and the vertex inserted with it. The heap is not empty.
+      [[nodiscard]] constexpr std::pair<std::uint64_t, std::uint32_t> pop()
+      {
+        if (buckets_[0].empty()) {
+          std::size_t bucket {1};
+          while (buckets_[bucket].empty()) {
+            ++bucket;
+          }
+          std::uint64_t least {buckets_[bucket][0].first};
+          for (const std::pair<std::uint64_t, std::uint32_t>& entry : buckets_[bucket]) {
+            if (entry.first < least) {
+              least = entry.first;
+            }
+          }
+          last_ = least;
+          std::vector<std::pair<std::uint64_t, std::uint32_t>> items {std::move(buckets_[bucket])};
+          buckets_[bucket].clear();
+          buckets_[bucket].reserve(64);
+          for (const std::pair<std::uint64_t, std::uint32_t>& entry : items) {
+            buckets_[bucket_of(entry.first)].push_back(entry);
+          }
+        }
+        const std::pair<std::uint64_t, std::uint32_t> top {buckets_[0].back()};
+        buckets_[0].pop_back();
+        --pending_;
+        return top;
+      }
+
+    private:
+
+      static constexpr std::size_t key_bits {static_cast<std::size_t>(std::numeric_limits<std::uint64_t>::digits)};
+
+      [[nodiscard]] constexpr std::size_t bucket_of(std::uint64_t key) const noexcept
+      {
+        if (key == last_) {
+          return 0;
+        }
+        return static_cast<std::size_t>(std::numeric_limits<std::uint64_t>::digits - std::countl_zero(key ^ last_));
+      }
+
+      std::array<std::vector<std::pair<std::uint64_t, std::uint32_t>>, key_bits + 1> buckets_ {};
+      std::uint64_t                                                                  last_    {0};
+      std::size_t                                                                    pending_ {0};
+    };
   } // namespace detail
 
   /*!
@@ -116,7 +194,7 @@ namespace logical::graph {
   }
 
   /*!
-   * \brief Shortest paths from \p source with non-negative weights, by Dijkstra's algorithm over a binary heap.
+   * \brief Shortest paths from \p source with non-negative weights, by Dijkstra's algorithm over a radix heap.
    * \param g      The graph; its weights are the lengths.
    * \param source The source.
    * \return The distances and a shortest-path tree.
@@ -133,43 +211,53 @@ namespace logical::graph {
         throw std::invalid_argument("logical::graph::dijkstra: a weight is negative");
       }
     }
-    const std::size_t n       {g.vertex_count()};
-    const char* const too_far {"logical::graph::dijkstra: a distance exceeds std::int64_t"};
-    shortest_paths    paths   {.distance = std::vector<std::int64_t>(n, unreachable),
-                               .parent   = std::vector<std::uint32_t>(n, no_vertex),
-                               .reached  = std::vector<bool>(n, false)};
-    std::vector<bool> beyond(n, false); // reachable by a walk longer than INT64_MAX
-    using entry = std::pair<std::int64_t, std::uint32_t>;
-    std::vector<entry> heap;
-    const auto         later = [](const entry& a, const entry& b) { return a > b; };
-    paths.distance[source]   = 0;
-    paths.reached[source]    = true;
-    heap.emplace_back(0, source);
+    const std::size_t          n       {g.vertex_count()};
+    const char* const          too_far {"logical::graph::dijkstra: a distance exceeds std::int64_t"};
+    std::vector<std::int64_t>  distance(n, unreachable);
+    std::vector<std::uint32_t> parent(n, no_vertex);
+    std::vector<std::uint8_t>  seen(n, 0);
+    std::vector<std::uint32_t> overflow;
+    detail::radix_heap         heap;
+    distance[source] = 0;
+    seen[source]     = 1;
+    heap.push(0, source);
     while (!heap.empty()) {
-      std::ranges::pop_heap(heap, later);
-      const auto [d, u] = heap.back();
-      heap.pop_back();
-      if (d != paths.distance[u]) {
+      const auto [key, u] = heap.pop();
+      if (static_cast<std::uint64_t>(distance[u]) != key) {
         continue;
       }
-      const auto next    {g.neighbors(u)};
-      const auto weights {g.arc_weights(u)};
+      const std::int64_t d       {static_cast<std::int64_t>(key)};
+      const auto         next    {g.neighbors(u)};
+      const auto         weights {g.arc_weights(u)};
       for (std::size_t k {0}; k < next.size(); ++k) {
-        const std::uint32_t                w         {next[k]};
-        const std::optional<std::int64_t>  candidate {detail::length_sum(d, weights[k], too_far)};
+        const std::uint32_t               w         {next[k]};
+        const std::optional<std::int64_t> candidate {detail::length_sum(d, weights[k], too_far)};
         if (!candidate) {
-          beyond[w] = true;
+          overflow.push_back(w);
         }
-        else if (!paths.reached[w] || *candidate < paths.distance[w]) {
-          paths.distance[w] = *candidate;
-          paths.parent[w]   = u;
-          paths.reached[w]  = true;
-          heap.emplace_back(*candidate, w);
-          std::ranges::push_heap(heap, later);
+        else if (seen[w] == 0 || *candidate < distance[w]) {
+          distance[w] = *candidate;
+          parent[w]   = u;
+          seen[w]     = 1;
+          heap.push(static_cast<std::uint64_t>(*candidate), w);
         }
       }
     }
-    detail::check_too_far(paths.reached, beyond, too_far);
+    shortest_paths paths {.distance = std::move(distance),
+                          .parent   = std::move(parent),
+                          .reached  = std::vector<bool>(n, false)};
+    for (std::size_t v {0}; v < n; ++v) {
+      if (seen[v] != 0) {
+        paths.reached[v] = true;
+      }
+    }
+    if (!overflow.empty()) {
+      std::vector<bool> beyond(n, false);
+      for (const std::uint32_t v : overflow) {
+        beyond[v] = true;
+      }
+      detail::check_too_far(paths.reached, beyond, too_far);
+    }
     return paths;
   }
 

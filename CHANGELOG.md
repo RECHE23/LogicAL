@@ -44,6 +44,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   second phase that turns the preflow into a flow, replaces Dinic's algorithm; same results, same minimum cut. On
   the SNAP benchmark graphs it is 3–150x faster than before (roadNet-CA 29.7 s to 0.20 s) and ahead of Boost and
   LEMON on all six.
+- **Maximum-cardinality matching** (`logical::graph::maximum_matching`): Edmonds' algorithm keeps its alternating
+  forest and labels across augmentations and contracts blossoms with union-find, where it restarted the search after
+  each augmentation; same results. 29x faster on ca-GrQc, several thousand times on the large SNAP graphs, and ahead
+  of LEMON and Boost on all six.
 
 ## 2026.12.1 — 2026-12-05
 

@@ -38,6 +38,13 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - **Held-out SAT set** (`benchmarks/compete`, `--sat-group holdout`): 37 instances of other SATLIB families, never
   reported, to check that a tuning holds beyond the instances it was measured on.
 
+### Changed
+
+- **Maximum flow** (`logical::graph::max_flow`): FIFO push-relabel with gap and global relabelling, and a cycle-free
+  second phase that turns the preflow into a flow, replaces Dinic's algorithm; same results, same minimum cut. On
+  the SNAP benchmark graphs it is 3–150x faster than before (roadNet-CA 29.7 s to 0.20 s) and ahead of Boost and
+  LEMON on all six.
+
 ## 2026.12.1 — 2026-12-05
 
 Interrupts that reach running searches, a FlatZinc front-end that makes LogicAL a MiniZinc solver, faster SLD

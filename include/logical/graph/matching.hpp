@@ -157,23 +157,26 @@ namespace logical::graph {
   };
 
   /*!
-   * \brief A maximum-cardinality matching of an undirected graph, by Edmonds' blossom algorithm: `O(V³)`.
+   * \brief A maximum-cardinality matching of an undirected graph, by Edmonds' blossom algorithm.
    *
    *        Self-loops are ignored; weights are ignored.
+   *
+   *        The search grows one alternating tree per free vertex, in breadth-first order, and keeps the
+   *        Gallai–Edmonds labels between the trees: the vertices of a tree that stopped growing without augmenting
+   *        are never queued again, and only the tree that augmented is dissolved. Blossoms are contracted into a
+   *        union-find whose classes carry their base vertex, so one tree costs `O(E · α(V))` rather than a
+   *        relabelling of the whole graph per blossom.
    * \param g The graph.
    * \return The matching.
    */
   [[nodiscard]] constexpr matching maximum_matching(const graph& g)
   {
-    const std::size_t          n {g.vertex_count()};
-    matching                   m {.size = 0, .mate = std::vector<std::uint32_t>(n, no_vertex)};
-    std::vector<std::uint32_t> parent(n, no_vertex);
-    std::vector<std::uint32_t> base(n, 0);
-    std::vector<bool>          used(n, false);
-    std::vector<bool>          in_blossom(n, false);
-    std::vector<bool>          on_path(n, false);
-    std::vector<std::uint32_t> queue;
-    queue.reserve(n);
+    // The Gallai–Edmonds label of a vertex: a free vertex whose tree was not grown yet, an even or odd vertex of the
+    // live or of a dead tree, or a matched vertex outside every tree.
+    enum class status : std::uint8_t { unmatched, even, odd, matched };
+
+    const std::size_t n {g.vertex_count()};
+    matching          m {.size = 0, .mate = std::vector<std::uint32_t>(n, no_vertex)};
     // A greedy matching first: most vertices are matched without a search.
     for (std::size_t v {0}; v < n; ++v) {
       if (m.mate[v] != no_vertex) {
@@ -188,91 +191,143 @@ namespace logical::graph {
         }
       }
     }
-    const auto common_base = [&](std::uint32_t a, std::uint32_t b) {
-                               on_path.assign(n, false);
-                               while (true) {
-                                 a          = base[a];
-                                 on_path[a] = true;
-                                 if (m.mate[a] == no_vertex) {
-                                   break;
-                                 }
-                                 a = parent[m.mate[a]];
-                               }
-                               while (true) {
-                                 b = base[b];
-                                 if (on_path[b]) {
-                                   return b;
-                                 }
-                                 b = parent[m.mate[b]];
-                               }
-                             };
-    const auto mark_path = [&](std::uint32_t v, std::uint32_t b, std::uint32_t child) {
-                             while (base[v] != b) {
-                               in_blossom[base[v]]         = true;
-                               in_blossom[base[m.mate[v]]] = true;
-                               parent[v]                   = child;
-                               child                       = m.mate[v];
-                               v                           = parent[m.mate[v]];
-                             }
-                           };
-    // The free end of an augmenting path from `root`, or no_vertex; the path runs back through `parent` and `mate`.
-    const auto find_path = [&](std::uint32_t root) {
-                             used.assign(n, false);
-                             std::ranges::fill(parent, no_vertex);
-                             for (std::size_t i {0}; i < n; ++i) {
-                               base[i] = detail::index(i);
-                             }
-                             used[root] = true;
-                             queue.assign(1, root);
-                             for (std::size_t front {0}; front < queue.size(); ++front) {
-                               const std::uint32_t v {queue[front]};
-                               for (const std::uint32_t to : g.neighbors(v)) {
-                                 if (base[v] == base[to] || m.mate[v] == to) {
-                                   continue;
-                                 }
-                                 // Both ends even: an odd cycle, contracted. (The root needs no test of its own: its neighbours become odd
-                                 // first, and one turns even only inside a blossom based at the root, which the test above skips.)
-                                 if (m.mate[to] != no_vertex && parent[m.mate[to]] != no_vertex) {
-                                   const std::uint32_t joint {common_base(v, to)};
-                                   in_blossom.assign(n, false);
-                                   mark_path(v, joint, to);
-                                   mark_path(to, joint, v);
-                                   for (std::size_t i {0}; i < n; ++i) {
-                                     if (in_blossom[base[i]]) {
-                                       base[i] = joint;
-                                       if (!used[i]) {
-                                         used[i] = true;
-                                         queue.push_back(detail::index(i));
-                                       }
-                                     }
-                                   }
-                                 }
-                                 else if (parent[to] == no_vertex) {
-                                   parent[to] = v;
-                                   if (m.mate[to] == no_vertex) {
-                                     return to;
-                                   }
-                                   used[m.mate[to]] = true;
-                                   queue.push_back(m.mate[to]);
-                                 }
-                               }
-                             }
-                             return no_vertex;
-                           };
-    for (std::size_t root {0}; root < n; ++root) {
-      if (m.mate[root] != no_vertex) {
+    // `link` holds the ears of the search: for an odd vertex the even vertex it was reached from, rewired along the
+    // paths a contraction flips, so that from every even vertex the chain alternating `mate` and `link` reaches its
+    // tree's root. It is read only for vertices of the live tree.
+    std::vector<status>        state(n, status::matched);
+    std::vector<std::uint32_t> link(n, no_vertex);
+    // The blossom a vertex is contracted into: a union-find, each class carrying its base vertex in `base`.
+    std::vector<std::uint32_t> uf(n, 0);
+    std::vector<std::uint32_t> uf_size(n, 1);
+    std::vector<std::uint32_t> base(n, 0);
+    // `mark` stamps with the contraction's epoch the blossom bases on one path to the root, so the nearest common
+    // base of the two ends of an odd cycle is found without clearing anything per contraction.
+    std::vector<std::uint64_t> mark(n, 0);
+    std::uint64_t              epoch {0};
+    std::vector<std::uint32_t> queue;
+    std::vector<std::uint32_t> touched;
+    queue.reserve(n);
+    touched.reserve(n);
+    for (std::size_t v {0}; v < n; ++v) {
+      uf[v]    = detail::index(v);
+      base[v]  = detail::index(v);
+      state[v] = m.mate[v] == no_vertex ? status::unmatched : status::matched;
+    }
+    const auto find = [&](std::uint32_t v) {
+                        while (uf[v] != v) {
+                          uf[v] = uf[uf[v]];
+                          v     = uf[v];
+                        }
+                        return v;
+                      };
+    // Unites the classes of `a` and `b` under the larger one's root and pins `to` as the base of the united class.
+    const auto unite = [&](std::uint32_t a, std::uint32_t b, std::uint32_t to) {
+                         std::uint32_t ra {find(a)};
+                         std::uint32_t rb {find(b)};
+                         if (uf_size[ra] < uf_size[rb]) {
+                           const std::uint32_t swap {ra};
+                           ra = rb;
+                           rb = swap;
+                         }
+                         uf[rb]      = ra;
+                         uf_size[ra] += uf_size[rb];
+                         base[ra]    = to;
+                       };
+    // Contracts `x`'s side of the blossom the edge {`x`, `y`} closes, up to the nearest common base `nca`: the ears
+    // on the path to the base are flipped towards the cycle, and the odd vertices the path meets turn even and join
+    // the queue.
+    const auto side = [&](std::uint32_t x, std::uint32_t y, std::uint32_t nca) {
+                        std::uint32_t node {x};
+                        std::uint32_t down {y};
+                        std::uint32_t b    {base[find(node)]};
+                        while (b != nca) {
+                          link[node] = down;
+                          std::uint32_t z {node};
+                          while (z != b) {
+                            z                      = m.mate[z];
+                            const std::uint32_t up {link[z]};
+                            link[up]               = z;
+                            z                      = up;
+                          }
+                          const std::uint32_t o {m.mate[b]};
+                          unite(o, b, b);
+                          state[o] = status::even;
+                          queue.push_back(o);
+                          touched.push_back(o);
+                          down = o;
+                          node = link[o];
+                          b    = base[find(node)];
+                          unite(o, b, b);
+                        }
+                        base[find(nca)] = nca;
+                      };
+    for (std::size_t r {0}; r < n; ++r) {
+      if (state[r] != status::unmatched) {
         continue;
       }
-      std::uint32_t v {find_path(detail::index(root))};
-      if (v != no_vertex) {
-        ++m.size;
-      }
-      while (v != no_vertex) {
-        const std::uint32_t pv    {parent[v]};
-        const std::uint32_t after {m.mate[pv]};
-        m.mate[v]  = pv;
-        m.mate[pv] = v;
-        v          = after;
+      const std::uint32_t root {detail::index(r)};
+      state[root] = status::even;
+      queue.assign(1, root);
+      touched.assign(1, root);
+      bool augmented {false};
+      for (std::size_t front {0}; front < queue.size() && !augmented; ++front) {
+        const std::uint32_t u {queue[front]};
+        for (const std::uint32_t w : g.neighbors(u)) {
+          if (state[w] == status::even) {
+            if (find(u) != find(w)) {
+              // An odd cycle: contract it on the nearest common base of its two paths to the root.
+              ++epoch;
+              std::uint32_t a {base[find(u)]};
+              while (true) {
+                mark[a] = epoch;
+                if (m.mate[a] == no_vertex) {
+                  break;
+                }
+                a = base[find(link[m.mate[a]])];
+              }
+              std::uint32_t nca {base[find(w)]};
+              while (mark[nca] != epoch) {
+                nca = base[find(link[m.mate[nca]])];
+              }
+              side(u, w, nca);
+              side(w, u, nca);
+            }
+          }
+          else if (state[w] == status::matched) {
+            // Extend the tree over the edge and the matched edge behind it.
+            link[w]  = u;
+            state[w] = status::odd;
+            const std::uint32_t x {m.mate[w]};
+            state[x] = status::even;
+            queue.push_back(x);
+            touched.push_back(w);
+            touched.push_back(x);
+          }
+          else if (state[w] == status::unmatched) {
+            // Augment along the path, then dissolve the tree: every vertex of it is matched now.
+            state[w]  = status::matched;
+            m.mate[w] = u;
+            std::uint32_t o {m.mate[u]};
+            m.mate[u] = w;
+            while (o != no_vertex) {
+              const std::uint32_t p     {link[o]};
+              const std::uint32_t after {m.mate[p]};
+              m.mate[o] = p;
+              m.mate[p] = o;
+              o         = after;
+            }
+            ++m.size;
+            for (const std::uint32_t t : touched) {
+              state[t]   = status::matched;
+              uf[t]      = t;
+              uf_size[t] = 1;
+              base[t]    = t;
+            }
+            augmented = true;
+            break;
+          }
+          // An edge to an odd vertex is ignored.
+        }
       }
     }
     return m;

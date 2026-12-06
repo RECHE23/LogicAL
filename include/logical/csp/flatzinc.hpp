@@ -907,7 +907,7 @@ namespace logical::csp {
         const std::string_view name      {expect_ident()};
         const fzn_ann_info     anns      {parse_annotations(true, false)};
         fzn_output_elem        elem;
-        bool                   created {false};
+        bool                   created   {false};
         if (cur_.kind == fzn_tok_kind::eq) {
           bump();
           elem = vt.is_bool ? parse_bool_expr() : parse_int_expr();
@@ -1966,7 +1966,7 @@ namespace logical::csp {
           const std::int64_t                 c  {parse_par_int_expr()};
           const linear_expr                  e  {build_linear_sum(as, bs, c, name_line, name_col)};
           expect(fzn_tok_kind::rparen, "expected ')' after constraint arguments");
-          const fzn_ann_info anns {parse_annotations(false, false)};
+          const fzn_ann_info anns               {parse_annotations(false, false)};
           expect(fzn_tok_kind::semi, "expected ';' after constraint");
           problem_.model.add({.expr = e, .rel = relation::equal},
                              anns.domain ? consistency::domain : consistency::bounds);
@@ -2022,14 +2022,14 @@ namespace logical::csp {
 
       constexpr void parse_leaf_search(bool is_bool)
       {
-        const std::size_t start_line {cur_.line};
-        const std::size_t start_col  {cur_.column};
+        const std::size_t start_line             {cur_.line};
+        const std::size_t start_col              {cur_.column};
         expect(fzn_tok_kind::lparen, "expected '(' after search annotation");
         const std::vector<fzn_output_elem> elems {parse_var_array_expr(is_bool)};
         expect(fzn_tok_kind::comma, "expected ',' in search annotation");
-        const std::string_view var_sel {expect_ident()};
+        const std::string_view var_sel           {expect_ident()};
         expect(fzn_tok_kind::comma, "expected ',' in search annotation");
-        const std::string_view val_sel {expect_ident()};
+        const std::string_view val_sel           {expect_ident()};
         skip_remaining_paren_args(start_line, start_col);
         branch_group g;
         g.variables = map_var_choice(var_sel);

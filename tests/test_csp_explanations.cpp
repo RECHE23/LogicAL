@@ -42,7 +42,7 @@ namespace {
       e.decide(a);
     }
     if (e.propagate()) {
-      std::fprintf(stderr, "no conflict at line %d\n", line);
+      (void)std::fprintf(stderr, "no conflict at line %d\n", line);
       EXPECT(false);
       return;
     }
@@ -103,7 +103,7 @@ TEST(csp_explanations_linear_domain)
     const var  y {m.int_var(values {0, 1, 4})};
     const var  z {m.int_var(values {0, 2, 8})};
     m.add(x + y - z == 0, csp::consistency::domain);
-    engine e {rooted(m)};
+    engine e     {rooted(m)};
     // Drop the only support of z = 2 (x = y = 1). The bound box still contains that support; the holes do not.
     must_explain(e, {at(x, atom_op::ne, 1), at(y, atom_op::ne, 1), at(z, atom_op::eq, 2)}, __LINE__);
   }
@@ -349,16 +349,16 @@ TEST(csp_explanations_element_table_extrema)
     const var  c {m.int_var(100, 100)};
     const var  y {m.int_var(0, 100)};
     m.element_var(i, {a, c}, y);
-    engine e {rooted(m)};
+    engine e     {rooted(m)};
     must_explain(e, {at(y, atom_op::le, 80), at(i, atom_op::eq, 1)}, __LINE__);
   }
   // Table: a decision kills every tuple of one value; the removal is explained (not a direct table failure).
   {
-    csp::model                             m;
-    const var                              x {m.int_var(0, 2)};
-    const var                              y {m.int_var(0, 2)};
-    const var                              u {m.int_var(0, 1)};
-    const var                              b {m.bool_var()};
+    csp::model                                   m;
+    const var                                    x      {m.int_var(0, 2)};
+    const var                                    y      {m.int_var(0, 2)};
+    const var                                    u      {m.int_var(0, 1)};
+    const var                                    b      {m.bool_var()};
     const std::vector<std::vector<std::int64_t>> tuples {{0, 0, 0}, {1, 1, 0}, {2, 0, 1}, {2, 1, 1}};
     m.table({x, y, u}, tuples);
     m.imply(b, x == 1);

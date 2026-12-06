@@ -310,9 +310,9 @@ TEST(csp_search_branch_groups_and_activity)
       m.all_different({a, b, c, d}, csp::consistency::value);
 
       csp::solve_options opts;
-      opts.variables = fallback_sel;
-      opts.values    = csp::value_selection::median;
-      opts.branch_groups.push_back(csp::branch_group {.vars = {fixed_v}, .variables = g_sel});
+      opts.variables                                             = fallback_sel;
+      opts.values                                                = csp::value_selection::median;
+      opts.branch_groups.push_back(csp::branch_group {.vars      = {fixed_v}, .variables = g_sel});
       opts.branch_groups.push_back(csp::branch_group {.vars      = {fixed_v, a, a, b, c, d},
                                                       .variables = g_sel,
                                                       .values    = csp::value_selection::min});

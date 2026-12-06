@@ -31,11 +31,11 @@ namespace {
     const int        holes {pigeons - 1};
     csp::model       m;
     std::vector<var> x;
-    x.reserve(static_cast<std::size_t>(pigeons * holes));
+    x.reserve(static_cast<std::size_t>(pigeons) * static_cast<std::size_t>(holes));
     for (int i {0}; i < pigeons * holes; ++i) {
       x.push_back(m.bool_var());
     }
-    const auto at = [&](int p, int h) { return x[static_cast<std::size_t>((p * holes) + h)]; };
+    const auto at = [&](int p, int h) { return x[(static_cast<std::size_t>(p) * static_cast<std::size_t>(holes)) + static_cast<std::size_t>(h)]; };
     for (int p {0}; p < pigeons; ++p) {
       std::vector<var> pos;
       for (int h {0}; h < holes; ++h) {
@@ -67,9 +67,9 @@ TEST(csp_learning_equivalences_and_root_compile)
     m.add(b == a);
     m.add(c == b);
     m.add(d == c);
-    m.add(d == a);              // redundant rx == ry
-    m.add(-1 * a + b == 0);     // reversed coefficients
-    m.add(a - a == 0);          // 0 == 0 dropped in compile
+    m.add(d == a);                     // redundant rx == ry
+    m.add(-1 * a + b == 0);            // reversed coefficients
+    m.add(a - a == 0);                 // 0 == 0 dropped in compile
     const auto r {csp::solve_all(m)};
     EXPECT_EQ(r.solutions.size(), 2U); // {0, 4}
   }
@@ -338,13 +338,13 @@ TEST(csp_learning_reified_and_sync_equal)
   // remove(b) fail with |a| > 64, and |b| > 64.
   {
     auto check_sync_fail = [](const values& da, const values& db) {
-      csp::model m;
-      const var  a   {m.int_var(da)};
-      const var  b   {m.int_var(db)};
-      const var  one {m.int_var(1, 1)};
-      m.reify(one, a == b);
-      EXPECT(!csp::propagate(m).has_value());
-    };
+                             csp::model m;
+                             const var  a   {m.int_var(da)};
+                             const var  b   {m.int_var(db)};
+                             const var  one {m.int_var(1, 1)};
+                             m.reify(one, a == b);
+                             EXPECT(!csp::propagate(m).has_value());
+                           };
     check_sync_fail({5, 6}, {0, 2});
     check_sync_fail({0, 2}, {5, 6});
     check_sync_fail({2}, {0, 5});
@@ -711,7 +711,7 @@ TEST(csp_learning_all_different_element_table_extrema_abs_times)
     const var  y {m.int_var(values {10, 20, 30, 40})};
     m.element(i, {10, 20, 20, 30}, y);
     m.imply(p, i != 1);
-    m.imply(p, i != 2); // aux=3 removes y=20
+    m.imply(p, i != 2);  // aux=3 removes y=20
     m.imply(p, y != 10); // aux=2 removes i=0
     m.imply(p, y == 20);
     m.clause({p}, {q});
@@ -807,11 +807,11 @@ TEST(csp_learning_all_different_element_table_extrema_abs_times)
     const var                              p {m.bool_var()};
     const var                              q {m.bool_var()};
     const var                              x {m.int_var(values {0, 1, 2, 1000, 2000})}; // sparse column!
-    const var                              y {m.int_var(0, 70)};                       // dense column!
+    const var                              y {m.int_var(0, 70)};                        // dense column!
     const var                              z {m.int_var(0, 5)};
     std::vector<std::vector<std::int64_t>> tuples;
     for (std::int64_t t {0}; t < 70; ++t) {
-      const std::int64_t xv {t % 3 == 0 ? 0 : (t % 3 == 1 ? 1000 : 2000)};
+      const std::int64_t xv {(t % 3) * 1000};
       tuples.push_back({xv, t, t % 3});
     }
     m.table({x, y, z}, tuples);
@@ -1167,8 +1167,8 @@ TEST(csp_learning_direct_engine_explanations)
     const var u0 {m.int_var(0, 3)};
     const var u1 {m.int_var(0, 3)};
     const var u2 {m.int_var(0, 3)};
-    m.add(u0 == u2);         // rep[u2] = u0
-    m.add(u1 == u2);         // vars sorted (u1, u2): rx=u1 > ry=u0!
+    m.add(u0 == u2);          // rep[u2] = u0
+    m.add(u1 == u2);          // vars sorted (u1, u2): rx=u1 > ry=u0!
     m.add(-1 * u0 - v0 == 0); // a0 = -1, a1 = -1 -> is_unit_diff false on second branch!
     EXPECT(csp::solve(m).status == csp::status::satisfiable);
   }
@@ -1246,7 +1246,7 @@ TEST(csp_learning_direct_engine_explanations)
     const var  y {m.int_var(0, 140)};
     const var  z {m.int_var(0, 140)};
     m.all_different({x, y, z}, csp::consistency::domain);
-    engine e {m};
+    engine e     {m};
     EXPECT(e.propagate());
     e.finish_root(true);
     e.set_level(1);
@@ -1267,7 +1267,7 @@ TEST(csp_learning_direct_engine_explanations)
     const var  x {m.int_var(0, 140)};
     const var  y {m.int_var(0, 140)};
     m.add(x + y <= 135);
-    engine e {m};
+    engine e     {m};
     EXPECT(e.propagate());
     e.finish_root(true);
     e.set_level(1);
@@ -1412,7 +1412,7 @@ TEST(csp_learning_direct_engine_explanations)
       const var  u {m2.int_var(0, 6)};
       const var  v {m2.int_var(0, 6)};
       m2.add(2 * u + 2 * v == 8); // v=2 removed -> u=2 removed (aux=2, rem%2==0)
-      engine e {m2};
+      engine e     {m2};
       EXPECT(e.propagate());
       e.finish_root(true);
       e.set_level(1);
@@ -1460,7 +1460,7 @@ TEST(csp_learning_direct_engine_explanations)
         const var  b4 {m4.int_var(0, 4)};
         const var  c4 {m4.int_var(0, 2)};
         m4.add(a4 + 2 * b4 + 2 * c4 == 8, csp::consistency::domain);
-        engine e {m4};
+        engine e      {m4};
         EXPECT(e.propagate());
         e.finish_root(true);
         e.set_level(1);
@@ -1480,7 +1480,7 @@ TEST(csp_learning_direct_engine_explanations)
         const var  b5 {m5.int_var(0, 4)};
         const var  c5 {m5.int_var(0, 1)};
         m5.add(a5 + b5 + c5 == 4, csp::consistency::domain);
-        engine e {m5};
+        engine e      {m5};
         EXPECT(e.propagate());
         e.finish_root(true);
         e.set_level(1);
@@ -1566,7 +1566,7 @@ TEST(csp_learning_direct_engine_explanations)
       const var  dy {md.int_var(0, 5)};
       const var  db {md.bool_var()};
       md.reify(db, dx == dy);
-      engine e {md};
+      engine e      {md};
       EXPECT(e.propagate());
       e.finish_root(true);
       e.set_level(1);
@@ -1599,7 +1599,7 @@ TEST(csp_learning_direct_engine_explanations)
       const var  y {m2.int_var(-2, 2)};
       const var  b {m2.bool_var()};
       m2.reify(b, x + y == 0); // n==2, rhs==0, NOT unit_diff!
-      engine e {m2};
+      engine e     {m2};
       EXPECT(e.propagate());
       e.finish_root(true);
       e.set_level(1);
@@ -1668,7 +1668,7 @@ TEST(csp_learning_direct_engine_explanations)
       const var  y {mn.int_var(0, 3)};
       const var  b {mn.bool_var()};
       mn.reify(b, x + y == 2);
-      engine e {mn};
+      engine e     {mn};
       EXPECT(e.propagate());
       e.finish_root(true);
       e.set_level(1);
@@ -1685,7 +1685,7 @@ TEST(csp_learning_direct_engine_explanations)
       const var  y {mn2.int_var(0, 3)};
       const var  b {mn2.bool_var()};
       mn2.reify(b, x + y != 2);
-      engine e {mn2};
+      engine e     {mn2};
       EXPECT(e.propagate());
       e.finish_root(true);
       e.set_level(1);
@@ -1701,7 +1701,7 @@ TEST(csp_learning_direct_engine_explanations)
       const var  x {mne.int_var(0, 3)};
       const var  y {mne.int_var(0, 3)};
       mne.add(x + y != 2);
-      engine e {mne};
+      engine e     {mne};
       EXPECT(e.propagate());
       e.finish_root(true);
       e.set_level(1);
@@ -1776,7 +1776,7 @@ TEST(csp_learning_direct_engine_explanations)
     csp::model me;
     const var  i {me.int_var(values {0, 2})}; // hole at 1
     const var  y {me.int_var(values {10, 20})};
-    me.element(i, {10, 20, 20}, y); // pairs (20,1) skipped because !contains(i,1)
+    me.element(i, {10, 20, 20}, y);           // pairs (20,1) skipped because !contains(i,1)
     EXPECT(csp::propagate(me).has_value());
   }
   {
@@ -1784,7 +1784,7 @@ TEST(csp_learning_direct_engine_explanations)
     const var  i {me2.int_var(0, 2)};
     const var  y {me2.int_var(values {10, 20})};
     me2.element(i, {10, 20, 20}, y);
-    engine e {me2};
+    engine e     {me2};
     EXPECT(e.propagate());
     e.finish_root(true);
     e.set_level(1);
@@ -1878,7 +1878,7 @@ TEST(csp_learning_direct_engine_explanations)
     EXPECT(e.propagate());
     e.finish_root(true);
     e.set_level(1);
-    e.decide(atom {.var = y.id, .op = atom_op::ne, .val = 2}); // interior hole in dense col with gaps!
+    e.decide(atom {.var = y.id, .op = atom_op::ne, .val = 2});  // interior hole in dense col with gaps!
     e.decide(atom {.var = z.id, .op = atom_op::ge, .val = 34}); // kills all x==10 tuples -> table removes x=10!
     EXPECT(e.propagate());
     e.set_level(2);
@@ -1909,7 +1909,7 @@ TEST(csp_learning_direct_engine_explanations)
       e.decide(atom {.var = b.id, .op = is_max ? atom_op::ge : atom_op::le, .val = is_max ? 4 : 2});
       EXPECT(e.propagate());
       e.set_level(2);
-      e.decide(atom {.var = y.id, .op = is_max ? atom_op::le : atom_op::ge, .val = is_max ? 3 : 3});
+      e.decide(atom {.var = y.id, .op = is_max ? atom_op::le : atom_op::ge, .val = 3});
       (void)explain_conflict(e);
     }
     // aux=2 (y bounds a and b)
@@ -1921,7 +1921,7 @@ TEST(csp_learning_direct_engine_explanations)
       e.decide(atom {.var = y.id, .op = is_max ? atom_op::le : atom_op::ge, .val = is_max ? 2 : 4});
       EXPECT(e.propagate());
       e.set_level(2);
-      e.decide(atom {.var = a.id, .op = is_max ? atom_op::ge : atom_op::le, .val = is_max ? 3 : 3});
+      e.decide(atom {.var = a.id, .op = is_max ? atom_op::ge : atom_op::le, .val = 3});
       (void)explain_conflict(e);
     }
     // aux=3 (a ruled out, y pushes b!)
@@ -1934,7 +1934,7 @@ TEST(csp_learning_direct_engine_explanations)
       e.decide(atom {.var = y.id, .op = is_max ? atom_op::ge : atom_op::le, .val = is_max ? 4 : 2});
       EXPECT(e.propagate());
       e.set_level(2);
-      e.decide(atom {.var = b.id, .op = is_max ? atom_op::le : atom_op::ge, .val = is_max ? 3 : 3});
+      e.decide(atom {.var = b.id, .op = is_max ? atom_op::le : atom_op::ge, .val = 3});
       (void)explain_conflict(e);
     }
     // direct conflict (hole jumps past y_lim!)
@@ -1953,7 +1953,7 @@ TEST(csp_learning_direct_engine_explanations)
       EXPECT(e.propagate());
       e.finish_root(true);
       e.set_level(1);
-      e.decide(atom {.var = yc.id, .op = is_max ? atom_op::ge : atom_op::le, .val = is_max ? 3 : 3});
+      e.decide(atom {.var = yc.id, .op = is_max ? atom_op::ge : atom_op::le, .val = 3});
       e.decide(atom {.var = yc.id, .op = is_max ? atom_op::le : atom_op::ge, .val = is_max ? 4 : 1});
       // For min: yc in [1, 3], ac/bc lose 0 via yc>=1 -> min becomes 2; instead use ac,bc in {0, 5} so yc>=1 jumps both to 5 > 3!
       csp::model mc2;
@@ -2142,7 +2142,7 @@ TEST(csp_learning_direct_engine_explanations)
     e.set_level(3);
     e.decide(atom {.var = d.id, .op = atom_op::eq, .val = 1});
     if (!e.propagate()) {
-      const auto ca1 {e.analyze_conflict()}; // learns (x >= 2) v (y >= 2) v (d == 0)!
+      const auto ca1 {e.analyze_conflict()};                   // learns (x >= 2) v (y >= 2) v (d == 0)!
       EXPECT(!ca1.unsat);
       e.undo_to(m2, p2, 2);
       EXPECT(e.assert_learnt(ca1.clause_id, ca1.assert_atom)); // sets d = 0 at level 2 by mixed learnt clause!
@@ -2184,7 +2184,7 @@ TEST(csp_learning_direct_engine_explanations)
     e.set_level(3);
     e.decide(atom {.var = d.id, .op = atom_op::eq, .val = 1}); // x+y>=4 conflicts!
     if (!e.propagate()) {
-      const auto ca1 {e.analyze_conflict()}; // learns (x >= 2) v (y >= 2) v (d == 0)
+      const auto ca1 {e.analyze_conflict()};                   // learns (x >= 2) v (y >= 2) v (d == 0)
       e.undo_to(m2, p2, 2);
       EXPECT(e.assert_learnt(ca1.clause_id, ca1.assert_atom)); // asserts d=0 via mixed learnt clause!
       EXPECT(e.propagate());
@@ -2227,8 +2227,8 @@ TEST(csp_learning_direct_engine_explanations)
     engine e {m};
     EXPECT(e.propagate());
     e.finish_root(true);
-    const auto m0 {e.mark()};
-    const auto p0 {e.prop_trail_mark()};
+    const auto m0       {e.mark()};
+    const auto p0       {e.prop_trail_mark()};
     // Trigger 2001 binary conflicts (at lvl 1 & lvl 2) -> 2000 binary (all glue) -> reduce_learnts hits < 2U!
     std::size_t learned {0};
     for (std::size_t i {0}; i < bs.size() && learned < 2001U; ++i) {

@@ -394,23 +394,23 @@ namespace logical::csp {
         if (!uses_activity_) {
           return false;
         }
-        const std::uint32_t fp {engine_.failed_prop()};
-        const domain_store& d  {engine_.domains()};
+        const std::uint32_t fp      {engine_.failed_prop()};
+        const domain_store& d       {engine_.domains()};
         std::uint64_t       unfixed {0};
         std::uint64_t       total   {0};
         engine_.for_each_prop_var(fp, [&](std::uint32_t x) {
-          ++total;
-          if (!d.fixed(x)) {
-            ++unfixed;
-          }
-        });
+                                    ++total;
+                                    if (!d.fixed(x)) {
+                                      ++unfixed;
+                                    }
+                                  });
         const std::uint64_t denom {unfixed > 0U ? unfixed : total};
         const double        inc   {1.0 / static_cast<double>(denom)};
         engine_.for_each_prop_var(fp, [&](std::uint32_t x) {
-          if (unfixed == 0U || !d.fixed(x)) {
-            var_activity_[x] += inc;
-          }
-        });
+                                    if (unfixed == 0U || !d.fixed(x)) {
+                                      var_activity_[x] += inc;
+                                    }
+                                  });
         return false;
       }
 

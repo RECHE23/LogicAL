@@ -264,8 +264,8 @@ namespace logical::csp {
       [[nodiscard]] constexpr bool disjoint(std::uint32_t x,
                                             std::uint32_t y) const noexcept
       {
-        const var_dom& dx {doms_[x]};
-        const var_dom& dy {doms_[y]};
+        const var_dom&     dx {doms_[x]};
+        const var_dom&     dy {doms_[y]};
         const std::int64_t lo {dx.min > dy.min ? dx.min : dy.min};
         const std::int64_t hi {dx.max < dy.max ? dx.max : dy.max};
         if (lo > hi) {

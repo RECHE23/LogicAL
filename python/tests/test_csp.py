@@ -301,9 +301,11 @@ class TestSearch(unittest.TestCase):
 
     def test_runs_double_without_a_node_budget(self):
         m, _ = queens(5, "value")
+        # An even sum that must be odd: no propagation or learnt clause cuts it short, so the search
+        # takes more than one slice of nodes. (The all_different pigeonhole once used here now takes a single slice.)
         m2 = Model()
-        xs = m2.int_vars(9, 0, 7)
-        m2.all_different(xs, "value")
+        xs = m2.int_vars(20, 0, 1)
+        m2.add(sum(2 * x for x in xs) == 21)
         r = csp.solve(m2)
         self.assertEqual(r.status, "unsatisfiable")
         self.assertGreater(r.stats["runs"], 1)

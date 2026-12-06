@@ -565,7 +565,7 @@ TEST(csp_flatzinc_search_annotations_and_domain_lin_eq)
       restart_luby(100)
     ]) satisfy;
   )"};
-  const csp::fzn_problem p {csp::parse_flatzinc(fzn)};
+  const csp::fzn_problem p   {csp::parse_flatzinc(fzn)};
   EXPECT_EQ(p.decision_vars.size(), 3U); // x, y, b (not d)
   EXPECT_EQ(p.search_groups.size(), 5U); // constant-only group dropped
   EXPECT(p.search_groups[0].variables == csp::variable_selection::input_order);

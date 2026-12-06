@@ -160,7 +160,7 @@ TEST(csp_searcher_pauses_and_limits)
   EXPECT(restarting.stats().restarts > 0);
   // Stop flag pauses search cleanly.
   std::atomic<bool> stop_now {true};
-  csp::searcher     stopped {queens(12)};
+  csp::searcher     stopped  {queens(12)};
   EXPECT(stopped.run(csp::unlimited, &stop_now) == csp::status::unknown);
   EXPECT(!stopped.finished());
 }

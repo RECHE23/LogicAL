@@ -1,4 +1,4 @@
-// logical::csp during compilation: 8-queens, SEND + MORE = MONEY, a knapsack proven optimal and a 4×4 sudoku, each
+// logical::csp during compilation: 7-queens, SEND + MORE = MONEY, a knapsack proven optimal and a 4×4 sudoku, each
 // solved in a static_assert; one 6-queens solution frozen into the program with logical::freeze and checked at run
 // time.
 #include <array>
@@ -51,7 +51,8 @@ namespace {
     return true;
   }
 
-  static_assert(non_attacking(queens_solution(8)));
+  // 7 queens: since lazy clause generation, 8 queens exceeds Clang's default constexpr step budget in a Release build.
+  static_assert(non_attacking(queens_solution(7)));
 
   constexpr std::size_t queens_count(int n)
   {

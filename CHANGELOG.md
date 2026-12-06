@@ -65,6 +65,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   `var_element`, Hall-set pruning in `all_different`, domain-consistent binary linear equalities; the FlatZinc
   front-end follows `int_search`/`bool_search`/`seq_search` annotations (`-f` for free search). MiniZinc Challenge
   instances: 24 of 25 proved (19 before), geomean 0.98x the best of Gecode, Chuffed and CP-SAT (2.25x before).
+  Conflict analysis costs more constexpr evaluation steps: a compile-time 8-queens search now exceeds Clang's
+  default budget (7 queens fits; raise `-fconstexpr-steps` for larger compile-time searches).
 - **SLD resolution** (`logical::logic`): clauses and queries are compiled to a WAM-style bytecode run by an
   iterative, `constexpr`-capable machine (tagged-word heap, argument indexing, last-call optimisation, environment
   trimming, shallow backtracking), instead of renaming whole clause terms at each call; same API and answers. On the

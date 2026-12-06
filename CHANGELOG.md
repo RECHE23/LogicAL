@@ -48,6 +48,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   forest and labels across augmentations and contracts blossoms with union-find, where it restarted the search after
   each augmentation; same results. 29x faster on ca-GrQc, several thousand times on the large SNAP graphs, and ahead
   of LEMON and Boost on all six.
+- **SLD resolution** (`logical::logic`): clauses and queries are compiled to a WAM-style bytecode run by an
+  iterative, `constexpr`-capable machine (tagged-word heap, argument indexing, last-call optimisation, environment
+  trimming, shallow backtracking), instead of renaming whole clause terms at each call; same API and answers. On the
+  van Roy / SWI bench suite it is 3x faster than before and 0.52x SWI-Prolog's time (0.70x on six held-out programs).
 
 ## 2026.12.1 — 2026-12-05
 

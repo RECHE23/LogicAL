@@ -240,9 +240,7 @@ namespace logical::graph {
       {
         height[u] = next_h;
         ++gap_count[next_h];
-        if (next_h > max_h) {
-          max_h = next_h;
-        }
+        max_h = std::max(max_h, next_h);
         queue.push_back(u);
       }
 
@@ -334,9 +332,7 @@ namespace logical::graph {
           gap_insert(u, new_h);
         }
         current[u] = best_cur;
-        if (new_h > max_h) {
-          max_h = new_h;
-        }
+        max_h      = std::max(max_h, new_h);
         if (work >= work_threshold) {
           return true;
         }
@@ -452,11 +448,11 @@ namespace logical::graph {
       {
         if constexpr (Directed) {
           const incoming_arc& ia {in_arcs[k]};
-          return {ia.from, ia.edge, static_cast<std::uint64_t>(flow[ia.edge])};
+          return {.to = ia.from, .edge = ia.edge, .cap = static_cast<std::uint64_t>(flow[ia.edge])};
         }
         else {
           const std::uint32_t eid {g.arc_edges(u)[k]};
-          return {g.neighbors(u)[k], eid, return_cap_of(eid, u)};
+          return {.to = g.neighbors(u)[k], .edge = eid, .cap = return_cap_of(eid, u)};
         }
       }
 
@@ -822,7 +818,7 @@ namespace logical::graph {
       for (std::size_t i {0}; i < edges.size(); ++i) {
         const edge& e {edges[i]};
         if (e.source != e.target && e.weight > 0) {
-          solver.in_arcs[cursor[e.target]++] = {e.source, detail::index(i)};
+          solver.in_arcs[cursor[e.target]++] = {.from = e.source, .edge = detail::index(i)};
         }
       }
     }

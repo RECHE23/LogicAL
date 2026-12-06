@@ -35,7 +35,8 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 | SAT Competition 2022–2024 (opt-in group), 120 s timeout, 1 run | 30 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 13 solved (Kissat 22, CaDiCaL 20, MiniSat 11) | 0 |
 | Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | Boost.Graph 1.90, LEMON 1.3.1, igraph 1.0, networkit 11.3, networkx 3.7 | 0.76x | 0 |
 | Graphs: SNAP roadNet-CA, web-Google, com-Youtube (opt-in group); 9 algorithms | 27 | the same | 0.56x | 0 |
-| Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 1.84x | 0 |
+| Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 0.52x | 0 |
+| Prolog: 6 held-out programs of the same suite (chat_parser, browse, boyer, nand, fib, perfect) | 6 | SWI-Prolog 9.2.9 | 0.70x | 0 |
 | Datalog: transitive closure, same generation on SNAP; Soufflé examples | 10 | Soufflé 2.5 (interpreted and compiled) | 0.71x | 0 |
 | CSP: MiniZinc Challenge 2022–2025, 25 instances of 19 problems | 25 | Gecode 6.6, Chuffed 0.14, OR-Tools CP-SAT 9.15 | 2.25x (19 solved) | 0 |
 
@@ -57,9 +58,10 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
   measured apart on all six graphs, since the suite runs it on ca-GrQc only. Boost and LEMON have no Hopcroft–Karp, so they are left out of `bipartite_matching`; networkit is left out
   of max-flow, its EdmondsKarp being wrong on digraphs with antiparallel arcs
   ([networkit#1702](https://github.com/networkit/networkit/issues/1702)).
-- **Prolog:** 1.84x SWI-Prolog's time (3.29x before the engine work of 2026-12-05); faster than SWI on crypt, query
-  and sendmore (0.83–0.97x), within 2x on most of the suite. The widest gaps (nreverse 3.8x, meta_qsort 3.3x) are
-  list-heavy deterministic code, where SWI's WAM compiles clauses and LogicAL still copies terms at each call.
+- **Prolog:** 0.52x SWI-Prolog's time since the engine compiles clauses to a WAM-style bytecode (2026-12-06; 1.84x
+  before, 3.29x before the work of 2026-12-05): faster than SWI on all 18 programs, from 0.82x (nreverse) to
+  0.29x (crypt). On six programs of the suite set aside before that work and adapted only where the engine lacks a
+  builtin (functor/arg, tabling, dynamic), it is 0.70x SWI, level on nand (1.07x) and faster on the five others.
 - **Datalog:** faster than compiled Soufflé on 8 of 10 programs (0.39–0.92x), level on one (1.0x), behind on one
   (family, 1.1x), and 1.4–3.5x faster than interpreted Soufflé.
 - **Constraints (MiniZinc Challenge):** through the FlatZinc front-end (`minizinc --solver logical`). LogicAL proves
@@ -143,8 +145,8 @@ no LP relaxation.
 
 ## Logic
 
-Naive reverse of a 30-element list (496 logical inferences each) run N times by `logical.logic.Program`, without an
-inference budget; and Datalog's transitive closure (`path(X, Y) :- path(X, Z), edge(Z, Y)`) of random graphs against
+(Measured before the WAM-style engine of 2026-12-06; the native figures above are current.) Naive reverse of a
+30-element list (496 logical inferences each) run N times by `logical.logic.Program`, without an inference budget; and Datalog's transitive closure (`path(X, Y) :- path(X, Z), edge(Z, Y)`) of random graphs against
 a semi-naive closure written with Python sets. SWI-Prolog is not installed on this machine, so the LIPS figure stands
 alone.
 

@@ -111,7 +111,7 @@ namespace logical::graph {
             }
           }
           last_ = least;
-          std::vector<std::pair<std::uint64_t, std::uint32_t>> items {std::move(buckets_[bucket])};
+          const std::vector<std::pair<std::uint64_t, std::uint32_t>> items {std::move(buckets_[bucket])};
           buckets_[bucket].clear();
           buckets_[bucket].reserve(64);
           for (const std::pair<std::uint64_t, std::uint32_t>& entry : items) {

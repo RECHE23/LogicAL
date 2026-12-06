@@ -79,8 +79,8 @@ namespace logical::graph {
     //! \brief The unsigned order of a signed weight: the sign bit flipped, so a radix sort orders `std::int64_t`.
     [[nodiscard]] constexpr std::uint64_t weight_rank(std::int64_t weight) noexcept
     {
-      return static_cast<std::uint64_t>(weight)
-             ^ (std::uint64_t {1} << std::numeric_limits<std::int64_t>::digits);
+      const unsigned sign {static_cast<unsigned>(std::numeric_limits<std::int64_t>::digits)};
+      return static_cast<std::uint64_t>(weight) ^ (std::uint64_t {1} << sign);
     }
 
     /*!

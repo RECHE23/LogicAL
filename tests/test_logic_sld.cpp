@@ -2,6 +2,8 @@
 // call), unification and identity, integer arithmetic and its errors, the type tests, budgets and statuses, and
 // queries solved by the compiler (an ancestor query, the splits of a list by append/3).
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -9,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <logical/core/freeze.hpp>
@@ -472,3 +475,437 @@ TEST(logic_sld_pausable_search)
   sld_engine huge {p, "append(X, [], [a])"};
   EXPECT(huge.next(std::numeric_limits<std::size_t>::max()).has_value());
 }
+
+TEST(logic_sld_dynamic_control_and_meta)
+{
+  const program p {R"(
+    a(1). a(2). b(2). b(3).
+    ok.
+    '.'(x, y).
+    call_var(G) :- G.
+    call_var_cont(G, Y) :- G, Y = ok.
+    call_disj_var(G, X) :- G ; X = 9.
+    call_disj_var_cont(G, X, Y) :- (G ; X = 9), Y = done.
+    call_undef :- no_such_pred(1).
+    dyn_neg(G) :- call(\+ G).
+    dyn_neg_cont(G, X) :- call(\+ G), X = 1.
+    dyn_ite_pop(G) :- call((G -> ok ; b(2))).
+    dyn_ite_keep(G) :- (true ; fail), call((G -> ok ; b(2))).
+  )"};
+  // Dynamic disjunction, if-then-else, if-then, negation, call, true, fail, builtins, cut, lists, errors.
+  EXPECT_EQ(answers(p.solve("call((a(X) ; b(X)))").answers.size() == 4 ? "ok." : "", "ok"), std::string {"true"});
+  EXPECT_EQ(p.solve("call((a(X) ; b(X)))").answers.size(), 4U);
+  EXPECT_EQ(p.solve("call((a(X) -> b(X) ; X = 9))").answers.size(), 0U);
+  EXPECT_EQ(p.solve("call((a(2) -> X = 1 ; X = 2))").answers.front().to_string(), std::string {"X = 1"});
+  EXPECT_EQ(p.solve("call((fail -> X = 1 ; X = 2))").answers.front().to_string(), std::string {"X = 2"});
+  EXPECT_EQ(p.solve("call((a(2) -> X = 1))").answers.front().to_string(), std::string {"X = 1"});
+  EXPECT_EQ(p.solve("call((fail -> X = 1))").answers.size(), 0U);
+  EXPECT_EQ(p.solve("call(call(ok))").answers.size(), 1U);
+  EXPECT_EQ(p.solve("call(true)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("call(fail)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("call((a(X), !))").answers.size(), 1U);
+  EXPECT_EQ(p.solve("call([x|y])").answers.size(), 1U);
+  EXPECT_EQ(p.solve("call([x|z])").answers.size(), 0U);
+  EXPECT_EQ(p.solve("call(1 = 1)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("call(1 = 2)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("call(X is Y + 1)").status, sld_status::error);
+  EXPECT_EQ(p.solve("call(X)").status, sld_status::error);
+  EXPECT_EQ(p.solve("call(1)").status, sld_status::error);
+  EXPECT_EQ(p.solve("call(2000000000000000000)").status, sld_status::error);
+  EXPECT_EQ(p.solve("call(no_such(1))").status, sld_status::error);
+  EXPECT_EQ(p.solve("call(no_such_pred(1))").status, sld_status::error);
+  EXPECT_EQ(p.solve("no_such(1), ok").status, sld_status::error);
+  EXPECT_EQ(p.solve("call((ok ; true))").answers.size(), 2U);
+  EXPECT_EQ(p.solve("call_undef").status, sld_status::error);
+  EXPECT_EQ(p.solve("1").status, sld_status::error);
+  // Meta-variable goals (tail, non-tail, inside disjunction, non-callable small/big int, unbound).
+  EXPECT_EQ(p.solve("call_var(ok)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("call_var_cont(ok, Y)").answers.front().to_string(), std::string {"Y = ok"});
+  EXPECT_EQ(p.solve("call_var(1)").status, sld_status::error);
+  EXPECT_EQ(p.solve("call_var(2000000000000000000)").status, sld_status::error);
+  EXPECT_EQ(p.solve("call_var(U)").status, sld_status::error);
+  EXPECT_EQ(p.solve("call_disj_var(a(X), X)").answers.size(), 3U);
+  EXPECT_EQ(p.solve("call_disj_var_cont(a(X), X, Y)").answers.size(), 3U);
+  // Dynamic negation with empty continuation (`proceed_now_`) and non-empty continuation, plus pop/keep.
+  EXPECT_EQ(p.solve("dyn_neg(fail)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("dyn_neg(ok)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("dyn_neg_cont(fail, X)").answers.front().to_string(), std::string {"X = 1"});
+  EXPECT_EQ(p.solve("dyn_ite_pop(ok)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("dyn_ite_keep(ok)").answers.size(), 1U);
+  // Dynamic negation followed by another answer on resume (hits `proceed_now_` at top of `run`).
+  sld_engine dneg {p, "call(\\+ fail) ; true"};
+  EXPECT(dneg.next().has_value());
+  EXPECT(dneg.next().has_value());
+  EXPECT(!dneg.next().has_value());
+  // Dynamic arithmetic comparisons and `is` inside `exec_builtin`.
+  EXPECT_EQ(p.solve("call(1 < 2), call(2 =< 2), call(2 >= 1), call(3 =:= 3), call(3 =\\= 4)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("call(2 < 1)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("call(X is 1 + 2), call(3 is 1 + 2)").answers.front().to_string(), std::string {"X = 3"});
+  EXPECT_EQ(p.solve("call(4 is 1 + 2)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("call(a is 1 + 2)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("call(2000000000000000000 is 2000000000000000000 + 0)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("call(1 < Y)").status, sld_status::error);
+  // Step-by-step pausing inside `run_dynamic` (including resuming with `dyn_goal_` active).
+  sld_engine  dstep {p, "call((a(X), b(X) ; X = 9))"};
+  std::size_t dcnt  {0};
+  while (dstep.status() == sld_status::running || dstep.status() == sld_status::paused) {
+    if (dstep.next(1).has_value()) {
+      ++dcnt;
+    }
+  }
+  EXPECT_EQ(dcnt, 2U);
+}
+
+TEST(logic_sld_indexing_guards_and_patterns)
+{
+  const program p {R"(
+    % Leading type-test guards on every category plus non-var / other-var head args.
+    classify(X, is_var)      :- var(X), !.
+    classify(X, is_int)      :- integer(X), !.
+    classify(X, is_atom)     :- atom(X), !.
+    classify(X, is_compound) :- compound(X), !.
+    classify_atomic(X, yes)  :- atomic(X), !.
+    classify_atomic(_, no).
+    guard_extra(a, X) :- integer(X).
+    guard_extra(Y, X) :- integer(X), Y = b.
+    all_int(X) :- integer(X), X > 0.
+    all_int(Y) :- integer(Y), Y < 0.
+    % Secondary indexing: both args split clauses.
+    rel(a, 1).
+    rel(b, 2).
+    rel(c, 2000000000000000000).
+    rel(d, f(1)).
+    rel(e, [1]).
+    % Empty hash table index (only list/nil).
+    list_only([], empty).
+    list_only([_|_], cons).
+    % Arity-1 dot functor (not a cons list).
+    dot1('.'(a)).
+    dot1_put(X, '.'(X)).
+    dot1_body(X, R) :- R = '.'(X).
+    % Unseen direct slot in builtin + clause-body preinit_branch_vars cases + 0-arity disj var.
+    unseen_builtin(X) :- Y = 1, X = Y.
+    br_shared(R) :- (A = 1 ; A = 2), R = A.
+    br_live_after(R) :- (A = 1 ; true), R = A.
+    br_local_only(R) :- (A = 1, A = 1 ; true), R = 2.
+    br_unused_in_br(R) :- (true ; true), A = 1, R = A.
+    disj_var0 :- (_ ; true).
+    % Non-indexed 2nd/3rd arg head tests for run_head / match_const / match_subargs_write.
+    mc_test(1, [1, 2]).
+    rh_test(1, [X, Y], s(X, Y)).
+    rh_occ(1, X, [X, a]).
+    sh_head([1], a).
+    sh_head([2], a).
+    sh_head([3], a).
+    sh_proc2(X) :- X >= 0.
+    sh_proc2(0).
+    nc_tail0 :- !, ok_step.
+    nc_tail_fail :- !, fail.
+    coal_pb_const(f(X), Y) :- pair_ok(a, Y).
+    coal_pb_reject(f(X, Y), Z) :- pair_ok(Z, Y).
+    % Nested head patterns, sub_const (read/write), sub_void, get_list/get_str failures.
+    nest(f(g(X), [1, X], _, [a, b]), X).
+    head_list([1 | T], T).
+    head_list_dup([H, H], H).
+    head_list_void([H | _], H).
+    head_str(s(a, X), X).
+    head_str_const(s(1, [2, 3]), ok).
+    head_big(2000000000000000000, big).
+    head_ground_list([1, 2], ok).
+    head_ground_str(k(1, 2), ok).
+    % Build subargs with sub_var, sub_void, sub_const, sub_val, and allow_direct_slot.
+    mk_pair(R) :- R = pair(X, X, _, a, f(X)).
+    mk_direct(X) :- pair_ok(Y, Y), X = Y.
+    pair_ok(Z, Z).
+    % Register coalescing edge cases (k > r, k == r compound, k < r, dynamic tail, non-var tail, head-only var).
+    coal_swap(X, Y) :- pair_ok(Y, X).
+    coal_wrap(X, Y) :- pair_ok(f(X), Y).
+    coal_drop(X, Y) :- pair_ok(Y, Y).
+    coal_dyn_var(X) :- X.
+    coal_dyn_call(X) :- call(X).
+    coal_passb_const(f(X), Y) :- pair_ok(a, Y), X = 1.
+    coal_passb_reject(f(X, Y), Z) :- pair_ok(Y, Z), X = Y.
+    coal_head_only(X, X) :- ok_step, ok_step.
+    ok_step.
+    % Neck cuts: cut-fact, neck-cut body, neck-cut direct tail call.
+    nc_fact(1) :- !.
+    nc_fact(2).
+    nc_body(1, Y) :- !, Y = a.
+    nc_body(_, b).
+    nc_tail(1, Y) :- !, nc_target(Y).
+    nc_tail(_, fallback).
+    nc_target(hit).
+    % Shallow backtracking across 3 clauses and committing before every body control op.
+    sh_cont(X, R) :- X > 0, ok_step, R = X.
+    sh_cont(_, zero).
+    sh_exec(X, R) :- X > 0, nc_target(R).
+    sh_exec(_, zero).
+    sh_proc(X) :- X > 0.
+    sh_proc(0).
+    sh_ite(X, R) :- (X > 0 -> R = pos ; R = neg).
+    sh_ite(_, other).
+    sh_alt(X, R) :- (R = X ; R = alt).
+    sh_alt(_, other).
+    sh_dyn(X) :- call(X).
+    sh_dyn(ok_step).
+    sh_three(1) :- fail.
+    sh_three(2) :- fail.
+    sh_three(3).
+  )"};
+  EXPECT_EQ(p.solve("classify(_, K)").answers.front().to_string(), std::string {"K = is_var"});
+  EXPECT_EQ(p.solve("classify(7, K)").answers.front().to_string(), std::string {"K = is_int"});
+  EXPECT_EQ(p.solve("classify(2000000000000000000, K)").answers.front().to_string(), std::string {"K = is_int"});
+  EXPECT_EQ(p.solve("classify(foo, K)").answers.front().to_string(), std::string {"K = is_atom"});
+  EXPECT_EQ(p.solve("classify(f(1), K)").answers.front().to_string(), std::string {"K = is_compound"});
+  EXPECT_EQ(p.solve("classify([1], K)").answers.front().to_string(), std::string {"K = is_compound"});
+  EXPECT_EQ(p.solve("classify_atomic(foo, K)").answers.front().to_string(), std::string {"K = yes"});
+  EXPECT_EQ(p.solve("classify_atomic(5, K)").answers.front().to_string(), std::string {"K = yes"});
+  EXPECT_EQ(p.solve("classify_atomic(f(1), K)").answers.front().to_string(), std::string {"K = no"});
+  EXPECT_EQ(p.solve("guard_extra(b, 3)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("all_int(-2)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("rel(X, 2000000000000000000)").answers.front().to_string(), std::string {"X = c"});
+  EXPECT_EQ(p.solve("rel(X, f(1))").answers.front().to_string(), std::string {"X = d"});
+  EXPECT_EQ(p.solve("rel(X, [1])").answers.front().to_string(), std::string {"X = e"});
+  EXPECT_EQ(p.solve("list_only(foo, K)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("dot1('.'(a)), dot1_put(a, D)").answers.front().to_string(), std::string {"D = .(a)"});
+  EXPECT_EQ(p.solve("dot1_body(a, D)").answers.front().to_string(), std::string {"D = .(a)"});
+  EXPECT_EQ(p.solve("unseen_builtin(X)").answers.front().to_string(), std::string {"X = 1"});
+  EXPECT_EQ(p.solve("br_shared(R)").answers.size(), 2U);
+  EXPECT_EQ(p.solve("br_live_after(R)").answers.size(), 2U);
+  EXPECT_EQ(p.solve("br_local_only(R)").answers.size(), 2U);
+  EXPECT_EQ(p.solve("br_unused_in_br(R)").answers.size(), 2U);
+  EXPECT_EQ(p.solve("disj_var0").status, sld_status::error);
+  EXPECT_EQ(p.solve("mc_test(1, foo)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("rh_test(1, atom_not_list, _)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("rh_test(1, [a, b], other(a, b))").answers.size(), 0U);
+  EXPECT_EQ(p.solve("rh_test(1, [a, b], atom_not_str)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("rh_occ(1, [1], Y)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("rh_occ(1, [1], Y)", sld_options {.occurs_check = false}).answers.size(), 1U);
+  EXPECT_EQ(p.solve("rh_occ(1, f(1), Y)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("rh_occ(1, f(Y), Y)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("sh_head([3], a)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("sh_proc2(0)").answers.size(), 2U);
+  EXPECT_EQ(p.solve("nc_tail0").answers.size(), 1U);
+  EXPECT_EQ(p.solve("nc_tail_fail").answers.size(), 0U);
+  EXPECT_EQ(p.solve("coal_pb_const(f(1), a), coal_pb_reject(f(1, 2), 2)").answers.size(), 1U);
+  for (const std::string_view g : {"nc_tail0", "nc_tail_fail"}) {
+    sld_engine se {p, g};
+    while (se.status() == sld_status::running || se.status() == sld_status::paused) {
+      (void)se.next(1);
+    }
+  }
+  // Nested head patterns (read, write, mismatches, occurs check in write mode).
+  EXPECT_EQ(p.solve("nest(f(g(z), [1, z], 9, [a, b]), R)").answers.front().to_string(), std::string {"R = z"});
+  EXPECT_EQ(p.solve("nest(f(g(z), [2, z], 9, [a, b]), R)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("nest(T, q)").answers.front().to_string(), std::string {"T = f(g(q),[1,q],_0,[a,b])"});
+  EXPECT_EQ(p.solve("head_list([1, 2], T)").answers.front().to_string(), std::string {"T = [2]"});
+  EXPECT_EQ(p.solve("head_list(atom_not_list, T)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("head_list_dup([a, a], H)").answers.front().to_string(), std::string {"H = a"});
+  EXPECT_EQ(p.solve("head_list_dup([a, b], H)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("head_list_void([a, b], H)").answers.front().to_string(), std::string {"H = a"});
+  EXPECT_EQ(p.solve("head_str(s(a, 5), R)").answers.front().to_string(), std::string {"R = 5"});
+  EXPECT_EQ(p.solve("head_str(other(a, 5), R)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("head_str(s(b, 5), R)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("head_str(not_str, R)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("head_str_const(T, ok)").answers.front().to_string(), std::string {"T = s(1,[2,3])"});
+  EXPECT_EQ(p.solve("head_big(2000000000000000000, R)").answers.front().to_string(), std::string {"R = big"});
+  EXPECT_EQ(p.solve("head_big(2000000000000000001, R)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("head_ground_list([1, 2], ok)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("head_ground_str(k(1, 2), ok)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("head_ground_list(X, ok)", sld_options {.occurs_check  = false}).answers.size(), 1U);
+  EXPECT_EQ(p.solve("head_ground_list(X, ok)", sld_options {.max_term_work = 1}).status, sld_status::error);
+  // Occurs check in match_subargs_write (on list & str, with occurs_check true and false).
+  EXPECT_EQ(p.solve("head_list_dup([X, f(X)], R)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("head_str(s(a, X), Y), head_list(X, Y)", sld_options {.occurs_check = false}).answers.size(), 1U);
+  EXPECT_EQ(p.solve("X = f(Y), head_list(Y, X)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("X = f(a), head_list(Y, X)", sld_options {.occurs_check = false}).answers.size(), 1U);
+  EXPECT_EQ(p.solve("mk_pair(R)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("mk_direct(X)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("coal_swap(1, 1), coal_wrap(a, f(a)), coal_drop(1, 2)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("coal_dyn_var(ok_step), coal_dyn_call(ok_step)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("coal_passb_const(f(1), a), coal_passb_reject(f(1, 1), 1)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("coal_head_only(a, a)").answers.size(), 1U);
+  // Neck cuts normal + step=1 pausing (covers both fast path and budget-fallback path).
+  EXPECT_EQ(p.solve("nc_fact(1)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("nc_body(1, Y)").answers.front().to_string(), std::string {"Y = a"});
+  EXPECT_EQ(p.solve("nc_tail(1, Y)").answers.front().to_string(), std::string {"Y = hit"});
+  for (const std::string_view g : {"nc_fact(1)", "nc_body(1, Y)", "nc_tail(1, Y)"}) {
+    sld_engine  se   {p, g};
+    std::size_t hits {0};
+    while (se.status() == sld_status::running || se.status() == sld_status::paused) {
+      if (se.next(1).has_value()) {
+        ++hits;
+      }
+    }
+    EXPECT_EQ(hits, 1U);
+  }
+  // Shallow commits before every body op + 3-clause shallow backtrack (empty and non-empty choicepoint stack).
+  EXPECT_EQ(p.solve("sh_cont(1, R)").answers.size(), 2U);
+  EXPECT_EQ(p.solve("sh_exec(1, R)").answers.size(), 2U);
+  EXPECT_EQ(p.solve("sh_proc(1)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("sh_ite(1, R)").answers.size(), 2U);
+  EXPECT_EQ(p.solve("sh_alt(1, R)").answers.size(), 3U);
+  EXPECT_EQ(p.solve("sh_dyn(ok_step)").answers.size(), 2U);
+  EXPECT_EQ(p.solve("sh_three(X)").answers.front().to_string(), std::string {"X = 3"});
+  EXPECT_EQ(p.solve("(true ; fail), sh_three(X)").answers.size(), 1U);
+  // Pausing while shallow choicepoint is uncommitted (hits commit_shallow in check_budget_slow).
+  sld_engine sh_pause {p, "sh_proc(1)"};
+  EXPECT(!sh_pause.next(1).has_value());
+  EXPECT(sh_pause.status() == sld_status::paused);
+  EXPECT(sh_pause.next(100).has_value());
+  // Non-tail disjunction / if-then-else / preinit_branch_vars with shared & single-occ vars.
+  EXPECT_EQ(p.solve("(X = 1 ; X = 2), Y = X").answers.size(), 2U);
+  EXPECT_EQ(p.solve("(true -> X = 1 ; X = 2), Y = X").answers.front().to_string(), std::string {"X = 1, Y = 1"});
+  EXPECT_EQ(p.solve("((_ = 1, A = 2) ; A = 3), B = A").answers.size(), 2U);
+  EXPECT_EQ(p.solve("((A = 1, B = 2) ; B = 3), C = A").answers.size(), 2U);
+  EXPECT_EQ(p.solve("((A = 1, B = 2) ; B = 3), C = 9").answers.size(), 2U);
+}
+
+TEST(logic_sld_arith_bigints_unify_and_stacks)
+{
+  const program     p    {R"(
+    % Arithmetic fast ops: a_is_add_imm (+, -, out-of-range, first/void/bound, non-tail, bigints, overflow).
+    inc_void(X) :- _ is X + 1.
+    inc_first(X, Y) :- Z is X + 1, Y = Z.
+    dec_first(X, Y) :- Z is X - 1, Y = Z.
+    big_imm(X, Y) :- Y is X + 40000, Y > 0.
+    neg_big_imm(X, Y) :- Y is X - 40000.
+    neg_small_imm(X, Y) :- Y is X + (-40000).
+    add_vars(X, Y, Z) :- Z is X + Y.
+    add_expr(X, Y) :- Y is X + 1.
+    general_void :- _ is 1 + 2.
+    general_first(Y) :- Z is 1 + 2, Y = Z.
+    general_var(X, Y) :- Y is X * 2.
+    arith_unseen_var :- _ is _ + 0.
+    arith_unseen_slot(Y) :- Y is Z + 0, Z = 1.
+    cmp_vars(X, Y) :- X < Y.
+    cmp_vimm(X) :- X < 10.
+    cmp_unseen_v :- _ < _.
+    cmp_unseen_i :- _ < 5.
+    cmp_unseen_l(Y) :- U < Y, U = 1.
+    cmp_void_r(X) :- X < _.
+    cmp_unseen_r(X) :- X < V, V = 1.
+    cmp_unseen_i2 :- U < 5, U = 1.
+    spin :- spin.
+    dyn_spin(0) :- !.
+    dyn_spin(N) :- N > 0, true, N1 is N - 1, call(dyn_spin(N1)).
+    % Deep recursive predicate with choicepoints, continuations, trailing, and cp_args (> 256 depth).
+    deep_grow(0, _, ok) :- !.
+    deep_grow(N, X, R) :- N > 0, N1 is N - 1, X = s(Y), deep_grow(N1, Y, R1), R = R1.
+    deep_grow(_, _, alt).
+  )"};
+  // a_is_add_imm, a_is, a_push_var, eval_arith_word, bind_arith_result, bigints, overflow.
+  EXPECT_EQ(p.solve("inc_void(5), inc_first(5, 6), dec_first(5, 4)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("big_imm(1, 40001), neg_big_imm(40001, 1)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("neg_small_imm(40001, 1), add_vars(2, 3, 5)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("cmp_unseen_l(5)").status, sld_status::error);
+  EXPECT_EQ(p.solve("cmp_void_r(5)").status, sld_status::error);
+  EXPECT_EQ(p.solve("cmp_unseen_r(5)").status, sld_status::error);
+  EXPECT_EQ(p.solve("cmp_unseen_i2").status, sld_status::error);
+  EXPECT_EQ(p.solve("1 == 2").answers.size(), 0U);
+  EXPECT_EQ(p.solve("a == b").answers.size(), 0U);
+  EXPECT_EQ(p.solve("add_expr(1 + 2, 4)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("add_expr(2000000000000000000, 2000000000000000001)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("add_expr(9223372036854775807, Y)").status, sld_status::error);
+  EXPECT_EQ(p.solve("add_expr(5, a)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("add_expr(2000000000000000000, 2000000000000000000)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("general_void, general_first(3), general_var(4, 8)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("general_var(1 + 2, 6)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("general_var(2000000000000000000, Y)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("general_var(9223372036854775807 + 1, Y)").status, sld_status::error);
+  EXPECT_EQ(p.solve("X = (2000000000000000000 + 1), Y is X").answers.size(), 1U);
+  EXPECT_EQ(p.solve("X = (9223372036854775807 + 1), Y is X").status, sld_status::error);
+  EXPECT_EQ(p.solve("arith_unseen_var").status, sld_status::error);
+  EXPECT_EQ(p.solve("arith_unseen_slot(Y)").status, sld_status::error);
+  // a_cmp_vars & a_cmp_vimm slow fallback paths (ok, fail, error) + unseen operands.
+  EXPECT_EQ(p.solve("cmp_vars(2000000000000000000, 2000000000000000001)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("cmp_vars(2000000000000000001, 2000000000000000000)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("cmp_vimm(1 + 2)").answers.size(), 1U);
+  EXPECT_EQ(p.solve("cmp_vimm(2000000000000000000)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("cmp_unseen_v").status, sld_status::error);
+  EXPECT_EQ(p.solve("cmp_unseen_i").status, sld_status::error);
+  // unify_words (bigints, nested lists, nested occurs-check, nested tag/atom/bigint mismatch, ref ordering).
+  EXPECT_EQ(p.solve("X = 2000000000000000000, Y = 2000000000000000000, X = Y").answers.size(), 1U);
+  EXPECT_EQ(p.solve("X = 2000000000000000000, Y = 2000000000000000001, X = Y").answers.size(), 0U);
+  EXPECT_EQ(p.solve("X = f(2000000000000000000), Y = f(2000000000000000000), X = Y").answers.size(), 1U);
+  EXPECT_EQ(p.solve("X = f(2000000000000000000), Y = f(2000000000000000001), X = Y").answers.size(), 0U);
+  EXPECT_EQ(p.solve("[1, 2, A] = [1, 2, 3], A == 3").answers.size(), 1U);
+  EXPECT_EQ(p.solve("[1, 2, A] = [1, 3, B]").answers.size(), 0U);
+  EXPECT_EQ(p.solve("f(X) = f(g(X))").answers.size(), 0U);
+  EXPECT_EQ(p.solve("f(a) = f(1)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("f(a) = f(b)").answers.size(), 0U);
+  EXPECT_EQ(p.solve("A = B, B = C, C = A").answers.size(), 1U);
+  // identical_words (bigints, lists, compound).
+  EXPECT_EQ(p.solve("2000000000000000000 == 2000000000000000000, 2000000000000000000 \\== 2000000000000000001").answers.size(), 1U);
+  EXPECT_EQ(p.solve("[1, 2] == [1, 2], [1, 2] \\== [1, 3]").answers.size(), 1U);
+  // eval_type_test on bigint and list.
+  EXPECT_EQ(p.solve("integer(2000000000000000000), atomic(2000000000000000000), compound([1]), callable([1])").answers.size(), 1U);
+  // Bigint and cyclic list structured copy_out & write_word.
+  const sld_options cyc_opts {.occurs_check = false, .structured = true};
+  const sld_result  big_res  {p.solve("X = 2000000000000000000", cyc_opts)};
+  EXPECT_EQ(big_res.answers.front().structured->store.to_string(big_res.answers.front().structured->values[0]),
+            std::string {"2000000000000000000"});
+  const sld_result clist     {p.solve("X = [1 | X]", cyc_opts)};
+  EXPECT_EQ(clist.answers.front().bindings[0].value, std::string {"[1|...]"});
+  EXPECT_EQ(clist.answers.front().structured->store.to_string(clist.answers.front().structured->values[0]),
+            std::string {"[1|...]"});
+  const sld_result clist2 {p.solve("X = [X]", cyc_opts)};
+  EXPECT_EQ(clist2.answers.front().bindings[0].value, std::string {"[...]"});
+  // Deep stack growth forcing doubling on all 6 fast_stacks (heap, trail, env, cont, cp_args, choicepoints).
+  EXPECT_EQ(p.solve("deep_grow(300, _, R)", sld_options {.max_solutions = 1}).answers.front().to_string(),
+            std::string {"R = ok"});
+  // Stop flag: pre-set, small budget (< 256), and mid-search polling (> 256).
+  std::atomic<bool> flag        {true};
+  sld_engine        pre_stopped {p, "deep_grow(10, _, R)"};
+  EXPECT(!pre_stopped.next(1000, &flag).has_value());
+  EXPECT(pre_stopped.status() == sld_status::paused);
+  flag.store(false);
+  sld_engine small_lim {p, "deep_grow(300, _, R)", sld_options {.max_inferences = 50}};
+  EXPECT(!small_lim.next(1000, &flag).has_value());
+  EXPECT(small_lim.status() == sld_status::inference_limit);
+  sld_engine mid_poll {p, "deep_grow(300, _, R)"};
+  EXPECT(mid_poll.next(100000, &flag).has_value());
+  // Hit poll_stride inside direct tail-call loop and inside run_dynamic (check_budget_slow returns true).
+  sld_engine spin_poll {p, "spin", sld_options {.max_inferences = 300}};
+  EXPECT(!spin_poll.next(1000, &flag).has_value());
+  EXPECT(spin_poll.status() == sld_status::inference_limit);
+  std::string dyn_goal {"call((true"};
+  for (int k {0}; k < 300; ++k) {
+    dyn_goal += ", true";
+  }
+  dyn_goal += "))";
+  sld_engine dyn_poll {p, dyn_goal};
+  EXPECT(dyn_poll.next(10000, &flag).has_value());
+  // Flip stop flag mid-search so check_budget_slow observes stop_requested(stop) == true.
+  std::atomic<bool> mid_flag {false};
+  std::thread       stopper  {[&mid_flag] {
+                                std::this_thread::sleep_for(std::chrono::milliseconds {5});
+                                mid_flag.store(true, std::memory_order_relaxed);
+                              }};
+  sld_engine mid_stop {p, "spin", sld_options {.max_inferences = std::numeric_limits<std::size_t>::max()}};
+  EXPECT(!mid_stop.next(std::numeric_limits<std::size_t>::max(), &mid_flag).has_value());
+  EXPECT(mid_stop.status() == sld_status::paused);
+  stopper.join();
+}
+
+// Compile-time verification of the compiled bytecode engine: guard indexing, secondary indexing,
+// neck cuts, arithmetic fast paths, and dynamic call/1 all execute inside constant expressions.
+static_assert([] {
+                const program p {R"(
+    kind(X, int) :- integer(X), !.
+    kind(X, atom) :- atom(X), !.
+    kind(_, other).
+    pair(a, 1).
+    pair(b, 2).
+    fact(0, 1) :- !.
+    fact(N, F) :- N > 0, N1 is N - 1, fact(N1, F1), F is N * F1.
+  )"};
+                const sld_result r1 {p.solve("kind(42, K)")};
+                const sld_result r2 {p.solve("pair(X, 2)")};
+                const sld_result r3 {p.solve("fact(6, F)")};
+                const sld_result r4 {p.solve("call((pair(a, V) ; pair(b, V)))")};
+                return r1.answers.size() == 1 && r1.answers[0].bindings[0].value == "int"
+                       && r2.answers.size() == 1 && r2.answers[0].bindings[0].value == "b"
+                       && r3.answers.size() == 1 && r3.answers[0].bindings[0].value == "720"
+                       && r4.answers.size() == 2 && r4.answers[1].bindings[0].value == "2";
+              }());

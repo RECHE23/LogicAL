@@ -427,4 +427,13 @@ TEST(logic_unify_and_match_edges)
   b.bind(vars[0], s.variable());
   EXPECT_EQ(s.to_string(l, b).substr(0, 3), std::string {"[_G"});
   EXPECT_EQ(s.to_string(l, b).substr(s.to_string(l, b).size() - 5), std::string {",B,c]"});
+  // Canonical variable naming via detail::write_term (used by the fuzz driver).
+  std::vector<term_id> naming;
+  EXPECT_EQ(logical::logic::detail::write_term(s, read(s, "p(A, B, A)"), nullptr, &naming), std::string {"p(_0,_1,_0)"});
+  // Occurs check against a cyclic term exhausts the work cap and throws std::length_error.
+  const term_id cyc_x  {s.variable("CX")};
+  const term_id cyc_fx {s.compound("f", std::span<const term_id> {&cyc_x, 1})};
+  EXPECT(unify(s, b, cyc_x, cyc_fx, false));
+  const term_id cyc_y  {s.variable("CY")};
+  EXPECT_THROWS((void)unify(s, b, cyc_y, cyc_x, true), std::length_error);
 }

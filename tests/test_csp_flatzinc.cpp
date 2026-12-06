@@ -185,8 +185,11 @@ TEST(csp_flatzinc_empty_domains_and_aliases_unsat)
     "var 1..5: x; constraint set_in(x, {}); solve satisfy;",
     "var 1..5: x; constraint set_in(x, 5..1); solve satisfy;",
     "var 1..5: x; constraint array_int_element(x, [], x); solve satisfy;",
+    "var 1..5: x; constraint array_int_element(0, [10, 20], x); solve satisfy;",
+    "var 1..5: x; constraint array_int_element(3, [10, 20], x); solve satisfy;",
     "var 1..5: x; constraint array_var_int_element(x, [], x); solve satisfy;",
     "var 1..5: x; constraint array_var_int_element(0, [x], x); solve satisfy;",
+    "var 1..5: x; constraint array_var_int_element(2, [x], x); solve satisfy;",
   };
   for (const std::string_view text : unsats) {
     const csp::fzn_problem p {csp::parse_flatzinc(text)};
@@ -372,6 +375,7 @@ TEST(csp_flatzinc_elements_sets_and_globals)
     var 1..10: amax2 :: output_var;
 
     constraint array_int_element(idx_hole, costs, pe);
+    constraint array_int_element(2, costs, 20);
     constraint array_bool_element(idx2, flags, pbe);
     constraint array_var_int_element(idx_hole, [x1, x2, x3], ve);
     constraint array_var_int_element(2, [x1, x2, x3], vec);
@@ -534,4 +538,48 @@ TEST(csp_flatzinc_error_paths)
   expect_parse_error("constraint logical_table_int([], []); solve satisfy;", "at least one variable");
   expect_parse_error("var 1..2: x; var 1..2: y; constraint logical_table_int([x, y], [1, 2, 3]); solve satisfy;", "not a multiple of variable count");
   expect_parse_error("var 1..2: x; constraint logical_array_int_minimum(x, []); solve satisfy;", "at least one variable");
+}
+
+TEST(csp_flatzinc_search_annotations_and_domain_lin_eq)
+{
+  // Empty seq_search, nested/multi-item seq_search covering every variable/value choice, bool_search,
+  // constant-only search array (dropped), unknown annotation inside seq_search, and int_lin_eq :: domain.
+  const csp::fzn_problem empty_seq {csp::parse_flatzinc("var 1..2: x; solve :: seq_search([]) satisfy;")};
+  EXPECT(empty_seq.search_groups.empty());
+  EXPECT_EQ(empty_seq.decision_vars.size(), 1U);
+
+  const std::string_view fzn {R"(
+    var {1, 3, 5}: x :: output_var;
+    var {1, 3, 5}: y :: output_var;
+    var bool: b :: output_var;
+    var 0..10: d :: is_defined_var;
+    constraint int_lin_eq([1, 1], [x, y], 6) :: domain;
+    constraint int_lin_eq([1, -1], [x, d], 0);
+    solve :: seq_search([
+      int_search([x], input_order, indomain_max, complete),
+      int_search([y], anti_first_fail, indomain_split, complete),
+      int_search([x], smallest, indomain_median, complete),
+      int_search([y], largest, indomain_random, complete),
+      bool_search([b, true], dom_wdeg, indomain_min, complete),
+      int_search([1, 2], first_fail, indomain_min, complete),
+      restart_luby(100)
+    ]) satisfy;
+  )"};
+  const csp::fzn_problem p {csp::parse_flatzinc(fzn)};
+  EXPECT_EQ(p.decision_vars.size(), 3U); // x, y, b (not d)
+  EXPECT_EQ(p.search_groups.size(), 5U); // constant-only group dropped
+  EXPECT(p.search_groups[0].variables == csp::variable_selection::input_order);
+  EXPECT(p.search_groups[0].values == csp::value_selection::max);
+  EXPECT(p.search_groups[1].variables == csp::variable_selection::anti_first_fail);
+  EXPECT(p.search_groups[1].values == csp::value_selection::split);
+  EXPECT(p.search_groups[2].variables == csp::variable_selection::smallest);
+  EXPECT(p.search_groups[2].values == csp::value_selection::median);
+  EXPECT(p.search_groups[3].variables == csp::variable_selection::largest);
+  EXPECT(p.search_groups[3].values == csp::value_selection::random);
+  EXPECT(p.search_groups[4].variables == csp::variable_selection::dom_wdeg);
+  EXPECT(p.search_groups[4].values == csp::value_selection::min);
+  csp::solve_options opts;
+  opts.branch_groups = p.search_groups;
+  const csp::result r {csp::solve(p.model, opts)};
+  EXPECT(r.status == csp::status::satisfiable);
 }

@@ -1,6 +1,7 @@
 // logical::csp's resumable search: a solve or an enumeration run in slices of nodes reaches the same answer, the same
 // solutions and the same statistics as in one call, carries its incumbent across slices, and reports when it is
 // finished; plus clauses on two watched literals checked against brute force, and Régin's two value numberings.
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -157,6 +158,11 @@ TEST(csp_searcher_pauses_and_limits)
   }
   EXPECT(restarting.best().status == csp::status::satisfiable);
   EXPECT(restarting.stats().restarts > 0);
+  // Stop flag pauses search cleanly.
+  std::atomic<bool> stop_now {true};
+  csp::searcher     stopped {queens(12)};
+  EXPECT(stopped.run(csp::unlimited, &stop_now) == csp::status::unknown);
+  EXPECT(!stopped.finished());
 }
 
 TEST(csp_searcher_enumeration_in_slices)

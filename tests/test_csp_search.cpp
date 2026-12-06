@@ -68,9 +68,10 @@ namespace {
 TEST(csp_search_heuristics)
 {
   for (const auto vars : {csp::variable_selection::input_order, csp::variable_selection::first_fail,
-                          csp::variable_selection::dom_wdeg}) {
+                          csp::variable_selection::dom_wdeg, csp::variable_selection::smallest,
+                          csp::variable_selection::largest, csp::variable_selection::anti_first_fail}) {
     for (const auto vals : {csp::value_selection::min, csp::value_selection::max, csp::value_selection::split,
-                            csp::value_selection::random}) {
+                            csp::value_selection::random, csp::value_selection::median}) {
       for (const bool restarts : {false, true}) {
         csp::solve_options options;
         options.variables     = vars;
@@ -275,5 +276,120 @@ TEST(csp_search_optimisation)
     const csp::result r {csp::solve(m, options)};
     EXPECT(r.status == csp::status::optimal);
     EXPECT_EQ(r.objective, (1 * 5) + (2 * 4) + (3 * 3) + (4 * 2) + (5 * 1) + (6 * 0));
+  }
+}
+
+TEST(csp_search_branch_groups_and_activity)
+{
+  // Out-of-range variable in branch_groups throws std::out_of_range.
+  {
+    csp::model         m;
+    const var          x {m.int_var(0, 2)};
+    csp::solve_options opts;
+    opts.branch_groups.push_back(csp::branch_group {.vars = {x, var {99}}});
+    EXPECT_THROWS((void)csp::solve(m, opts), std::out_of_range);
+  }
+  // Multiple branch groups covering all variable/value heuristics, ties, deduplication, root-fixed drop,
+  // first_fail size-2 early exit (both at pos and later in the loop), fixed-var skipping in groups with and
+  // without activity tracking, and fallback to remaining variables.
+  for (const auto fallback_sel : {csp::variable_selection::first_fail, csp::variable_selection::dom_wdeg}) {
+    for (const auto g_sel : {csp::variable_selection::input_order, csp::variable_selection::first_fail,
+                             csp::variable_selection::anti_first_fail, csp::variable_selection::smallest,
+                             csp::variable_selection::largest, csp::variable_selection::dom_wdeg}) {
+      csp::model       m;
+      const var        fixed_v {m.int_var(1, 1)};
+      const var        a       {m.int_var(1, 4)};
+      const var        b       {m.int_var(0, 5)};
+      const var        c       {m.int_var(2, 3)};
+      const var        d       {m.int_var(0, 2)};
+      const var        e       {m.int_var(0, 3)};
+      const var        eq_e    {m.int_var(0, 3)};
+      m.add(a + b + c == 7);
+      m.add(e == eq_e);
+      m.add(d - d <= 0); // 0-scope propagator for dom_wdeg scope==0 path
+      m.all_different({a, b, c, d}, csp::consistency::value);
+
+      csp::solve_options opts;
+      opts.variables = fallback_sel;
+      opts.values    = csp::value_selection::median;
+      opts.branch_groups.push_back(csp::branch_group {.vars = {fixed_v}, .variables = g_sel});
+      opts.branch_groups.push_back(csp::branch_group {.vars      = {fixed_v, a, a, b, c, d},
+                                                      .variables = g_sel,
+                                                      .values    = csp::value_selection::min});
+      opts.branch_groups.push_back(csp::branch_group {.vars      = {c, a},
+                                                      .variables = csp::variable_selection::first_fail,
+                                                      .values    = csp::value_selection::random});
+      opts.branch_groups.push_back(csp::branch_group {.vars      = {d, e},
+                                                      .variables = csp::variable_selection::dom_wdeg,
+                                                      .values    = csp::value_selection::split});
+      const csp::result r {csp::solve(m, opts)};
+      EXPECT(r.status == csp::status::satisfiable);
+      EXPECT_EQ(r.value(e), r.value(eq_e));
+      const auto all {csp::solve_all(m, opts)};
+      EXPECT(all.exhausted);
+      EXPECT(!all.solutions.empty());
+    }
+  }
+  // Leading and interior ties on every tie-breaking heuristic in pool and in groups, plus groups with uses_activity_==false.
+  {
+    csp::model m;
+    const var  x0 {m.int_var(0, 4)};
+    const var  x1 {m.int_var(0, 2)};
+    const var  x2 {m.int_var(0, 3)};
+    const var  x3 {m.int_var(1, 2)};
+    m.add(x0 + x1 + x2 + x3 == 5);
+    for (const auto sel : {csp::variable_selection::first_fail, csp::variable_selection::anti_first_fail,
+                           csp::variable_selection::smallest, csp::variable_selection::largest}) {
+      csp::solve_options opts;
+      opts.variables = sel;
+      EXPECT(csp::solve(m, opts).status == csp::status::satisfiable);
+      opts.branch_groups.push_back(csp::branch_group {.vars = {x0, x2, x1, x3}, .variables = sel});
+      const auto all {csp::solve_all(m, opts)};
+      EXPECT(all.exhausted);
+      EXPECT(!all.solutions.empty());
+    }
+  }
+  // max_fails == 0 (top-of-loop budget exit) and solve_all max_fails.
+  {
+    const auto         qm {queens(8, csp::consistency::value)};
+    csp::solve_options opts;
+    opts.max_fails = 0;
+    EXPECT(csp::solve(qm.m, opts).status == csp::status::unknown);
+    opts.max_fails = 1;
+    const auto e {csp::solve_all(qm.m, opts)};
+    EXPECT(!e.exhausted);
+  }
+  // Activity rescaling (> 1e20 after ~900 conflicts) and restart proving unsat at root.
+  {
+    csp::model       m;
+    std::vector<var> xs;
+    for (int i {0}; i < 9; ++i) {
+      xs.push_back(m.int_var(0, 7));
+    }
+    m.all_different(xs, csp::consistency::value);
+    csp::solve_options opts;
+    opts.variables     = csp::variable_selection::dom_wdeg;
+    opts.restarts      = true;
+    opts.restart_scale = 20;
+    const csp::result r {csp::solve(m, opts)};
+    EXPECT(r.status == csp::status::unsatisfiable);
+    EXPECT(r.stats.fails > 950U);
+  }
+  // Optimization where a restart after tightening the objective proves optimality at the root.
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 1)};
+    const var  y {m.int_var(0, 1)};
+    const var  z {m.int_var(0, 1)};
+    m.add(x + y + z >= 1);
+    m.add(x + y <= 1);
+    m.minimize(x + y + z);
+    csp::solve_options opts;
+    opts.restarts      = true;
+    opts.restart_scale = 1;
+    opts.values        = csp::value_selection::max;
+    const csp::result r {csp::solve(m, opts)};
+    EXPECT(r.status == csp::status::optimal);
+    EXPECT_EQ(r.objective, 1);
   }
 }

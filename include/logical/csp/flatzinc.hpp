@@ -1583,7 +1583,7 @@ namespace logical::csp {
           return;
         }
         if (!idx.is_var) {
-          if (idx.constant < 1 || idx.constant > static_cast<std::int64_t>(arr.size())) {
+          if (idx.constant < 1 || std::cmp_greater(idx.constant, arr.size())) {
             mark_unsat();
           }
           else {
@@ -1606,7 +1606,7 @@ namespace logical::csp {
           return;
         }
         if (!idx.is_var) {
-          if (idx.constant < 1 || idx.constant > static_cast<std::int64_t>(xs.size())) {
+          if (idx.constant < 1 || std::cmp_greater(idx.constant, xs.size())) {
             mark_unsat();
           }
           else {

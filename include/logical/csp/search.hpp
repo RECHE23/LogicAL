@@ -93,7 +93,7 @@ namespace logical::csp {
     std::uint64_t             max_nodes     {unlimited};                      //!< The budget of decisions.
     std::uint64_t             max_fails     {unlimited};                      //!< The budget of failures.
     std::uint64_t             max_solutions {unlimited};                      //!< The number of solutions `solve_all` stops at.
-    std::vector<branch_group> branch_groups {};                               //!< Ordered branching groups tried before remaining free variables.
+    std::vector<branch_group> branch_groups;                                  //!< Ordered branching groups tried before remaining free variables.
   };
 
   //! \brief What a search did.
@@ -196,33 +196,38 @@ namespace logical::csp {
       constexpr tree_search(const model&         m,
                             const solve_options& options,
                             bool                 may_restart)
-        : engine_ {m}, options_ {options}, random_ {options.seed},
-          var_activity_(engine_.domains().var_count(), 0.0), saved_val_(engine_.domains().var_count(), 0),
-          has_saved_val_(engine_.domains().var_count(), 0), restarts_ {may_restart && options.restarts},
+        : engine_ {m}, options_ {options}, random_ {options.seed}, restarts_ {may_restart && options.restarts},
           learning_ {may_restart}
       {
         if (options.restart_scale == 0) {
           throw std::invalid_argument("logical::csp: restart_scale must be positive");
         }
         const std::size_t n_vars {engine_.domains().var_count()};
+        uses_activity_ = options_.variables == variable_selection::dom_wdeg;
         for (const branch_group& bg : options_.branch_groups) {
+          uses_activity_ = uses_activity_ || bg.variables == variable_selection::dom_wdeg;
           for (const var v : bg.vars) {
             if (v.id >= n_vars) {
               throw std::out_of_range("logical::csp: branch_group variable out of range");
             }
           }
         }
-        for (std::uint32_t p {0}; p < engine_.prop_count(); ++p) {
-          std::uint64_t scope {0};
-          engine_.for_each_prop_var(p, [&](std::uint32_t) { ++scope; });
-          if (scope > 0U) {
-            const double inc {1.0 / static_cast<double>(scope)};
-            engine_.for_each_prop_var(p, [&](std::uint32_t x) { var_activity_[x] += inc; });
+        if (uses_activity_) {
+          var_activity_.assign(n_vars, 0.0);
+          saved_val_.assign(n_vars, 0);
+          has_saved_val_.assign(n_vars, 0);
+          for (std::uint32_t p {0}; p < engine_.prop_count(); ++p) {
+            std::uint64_t scope {0};
+            engine_.for_each_prop_var(p, [&](std::uint32_t) { ++scope; });
+            if (scope > 0U) {
+              const double inc {1.0 / static_cast<double>(scope)};
+              engine_.for_each_prop_var(p, [&](std::uint32_t x) { var_activity_[x] += inc; });
+            }
           }
-        }
-        for (double& a : var_activity_) {
-          if (a == 0.0) {
-            a = 1.0 / 64.0;
+          for (double& a : var_activity_) {
+            if (a == 0.0) {
+              a = 1.0 / 64.0;
+            }
           }
         }
       }
@@ -311,9 +316,7 @@ namespace logical::csp {
             }
           }
           if (restarts_ && since_restart_ >= options_.restart_scale * luby(stats_.restarts)) {
-            if (!restart()) {
-              return step::exhausted;
-            }
+            restart();
           }
           value_selection     val_sel   {options_.values};
           bool                use_phase {false};
@@ -388,6 +391,9 @@ namespace logical::csp {
         if (engine_.propagate()) {
           return true;
         }
+        if (!uses_activity_) {
+          return false;
+        }
         const std::uint32_t fp {engine_.failed_prop()};
         const domain_store& d  {engine_.domains()};
         std::uint64_t       unfixed {0};
@@ -398,22 +404,13 @@ namespace logical::csp {
             ++unfixed;
           }
         });
-        const std::uint64_t denom {unfixed > 0U ? unfixed : (total > 0U ? total : 1U)};
+        const std::uint64_t denom {unfixed > 0U ? unfixed : total};
         const double        inc   {1.0 / static_cast<double>(denom)};
-        bool                rescale {false};
         engine_.for_each_prop_var(fp, [&](std::uint32_t x) {
           if (unfixed == 0U || !d.fixed(x)) {
             var_activity_[x] += inc;
-            if (var_activity_[x] > 1e100) {
-              rescale = true;
-            }
           }
         });
-        if (rescale) {
-          for (double& a : var_activity_) {
-            a *= 1e-100;
-          }
-        }
         return false;
       }
 
@@ -482,7 +479,7 @@ namespace logical::csp {
           group_pos_    = target.group_pos;
           frames_.resize(target_level);
         }
-        if (target_level < obj_level_ && engine_.objective() != no_prop) {
+        if (target_level < obj_level_) {
           obj_level_ = target_level;
           engine_.enqueue(engine_.objective());
         }
@@ -490,34 +487,40 @@ namespace logical::csp {
 
       constexpr void bump_conflict_vars() noexcept
       {
-        const auto& vars {engine_.conflict_vars()};
+        if (!uses_activity_) {
+          return;
+        }
+        const auto& vars    {engine_.conflict_vars()};
         bool        rescale {false};
         for (const std::uint32_t x : vars) {
           var_activity_[x] += var_inc_;
-          if (var_activity_[x] > 1e100) {
+          if (var_activity_[x] > 1e20) {
             rescale = true;
           }
         }
         var_inc_ *= (1.0 / 0.95);
-        if (rescale || var_inc_ > 1e100) {
+        if (rescale) {
           for (double& a : var_activity_) {
-            a *= 1e-100;
+            a *= 1e-20;
           }
-          var_inc_ *= 1e-100;
+          var_inc_ *= 1e-20;
         }
       }
 
-      // Back to the root, keeping all learnt clauses and root propagations; false if root propagation proves unsat.
-      constexpr bool restart()
+      // Back to the root, keeping all learnt clauses and root propagations.
+      constexpr void restart()
       {
         ++stats_.restarts;
         since_restart_ = 0;
         undo_to_level(0);
-        return engine_.propagate();
+        (void)engine_.propagate();
       }
 
       constexpr void save_solution_phases() noexcept
       {
+        if (!uses_activity_) {
+          return;
+        }
         const domain_store& d {engine_.domains()};
         for (std::uint32_t x {0}; x < d.var_count(); ++x) {
           if (engine_.canonical(x) == x) {
@@ -537,33 +540,30 @@ namespace logical::csp {
                                              bool               tie_by_id) const noexcept
       {
         const domain_store& d {engine_.domains()};
-        switch (sel) {
-          case variable_selection::input_order:
-            return tie_by_id && x < best;
-          case variable_selection::first_fail: {
-            const std::uint64_t sz {d.size(x)};
-            return sz < best_size || (tie_by_id && sz == best_size && x < best);
-          }
-          case variable_selection::anti_first_fail: {
-            const std::uint64_t sz {d.size(x)};
-            return sz > best_size || (tie_by_id && sz == best_size && x < best);
-          }
-          case variable_selection::smallest: {
-            const std::int64_t lo {d.min(x)};
-            return lo < best_min || (tie_by_id && lo == best_min && x < best);
-          }
-          case variable_selection::largest: {
-            const std::int64_t hi {d.max(x)};
-            return hi > best_max || (tie_by_id && hi == best_max && x < best);
-          }
-          default: { // variable_selection::dom_wdeg
-            const std::uint64_t sz  {d.size(x)};
-            const double        act {var_activity_[x]};
-            const double        lhs {static_cast<double>(sz) * best_act};
-            const double        rhs {static_cast<double>(best_size) * act};
-            return lhs < rhs || (tie_by_id && lhs == rhs && x < best);
-          }
+        if (sel == variable_selection::input_order) {
+          return x < best;
         }
+        if (sel == variable_selection::first_fail) {
+          const std::uint64_t sz {d.size(x)};
+          return sz < best_size || (tie_by_id && sz == best_size && x < best);
+        }
+        if (sel == variable_selection::anti_first_fail) {
+          const std::uint64_t sz {d.size(x)};
+          return sz > best_size || (tie_by_id && sz == best_size && x < best);
+        }
+        if (sel == variable_selection::smallest) {
+          const std::int64_t lo {d.min(x)};
+          return lo < best_min || (tie_by_id && lo == best_min && x < best);
+        }
+        if (sel == variable_selection::largest) {
+          const std::int64_t hi {d.max(x)};
+          return hi > best_max || (tie_by_id && hi == best_max && x < best);
+        }
+        const std::uint64_t sz  {d.size(x)};
+        const double        act {var_activity_[x]};
+        const double        lhs {static_cast<double>(sz) * best_act};
+        const double        rhs {static_cast<double>(best_size) * act};
+        return lhs < rhs || (tie_by_id && lhs == rhs && x < best);
       }
 
       [[nodiscard]] constexpr std::uint32_t select_from_pool(std::vector<std::uint32_t>& pool,
@@ -579,8 +579,10 @@ namespace logical::csp {
         for (std::size_t i {0}; i < end;) {
           const std::uint32_t x {pool[i]};
           if (d.fixed(x)) {
-            saved_val_[x]     = d.min(x);
-            has_saved_val_[x] = 1;
+            if (uses_activity_) {
+              saved_val_[x]     = d.min(x);
+              has_saved_val_[x] = 1;
+            }
             --end;
             pool[i]   = pool[end];
             pool[end] = x;
@@ -588,11 +590,20 @@ namespace logical::csp {
           }
           ++i;
           if (best == no_prop || is_better(x, best, best_size, best_min, best_max, best_act, sel, true)) {
-            best      = x;
-            best_size = d.size(x);
-            best_min  = d.min(x);
-            best_max  = d.max(x);
-            best_act  = var_activity_[x];
+            best = x;
+            if (sel == variable_selection::first_fail || sel == variable_selection::anti_first_fail
+                || sel == variable_selection::dom_wdeg) {
+              best_size = d.size(x);
+            }
+            if (sel == variable_selection::smallest) {
+              best_min = d.min(x);
+            }
+            else if (sel == variable_selection::largest) {
+              best_max = d.max(x);
+            }
+            else if (sel == variable_selection::dom_wdeg) {
+              best_act = var_activity_[x];
+            }
           }
         }
         return best;
@@ -603,9 +614,11 @@ namespace logical::csp {
       {
         const domain_store& d {engine_.domains()};
         while (pos < g.vars.size() && d.fixed(g.vars[pos])) {
-          const std::uint32_t fx {g.vars[pos]};
-          saved_val_[fx]     = d.min(fx);
-          has_saved_val_[fx] = 1;
+          if (uses_activity_) {
+            const std::uint32_t fx {g.vars[pos]};
+            saved_val_[fx]     = d.min(fx);
+            has_saved_val_[fx] = 1;
+          }
           ++pos;
         }
         if (pos == g.vars.size()) {
@@ -618,15 +631,17 @@ namespace logical::csp {
         std::uint64_t best_size {d.size(best)};
         std::int64_t  best_min  {d.min(best)};
         std::int64_t  best_max  {d.max(best)};
-        double        best_act  {var_activity_[best]};
+        double        best_act  {uses_activity_ ? var_activity_[best] : 1.0};
         if (g.variables == variable_selection::first_fail && best_size == 2U) {
           return best;
         }
         for (std::size_t i {pos + 1U}; i < g.vars.size(); ++i) {
           const std::uint32_t x {g.vars[i]};
           if (d.fixed(x)) {
-            saved_val_[x]     = d.min(x);
-            has_saved_val_[x] = 1;
+            if (uses_activity_) {
+              saved_val_[x]     = d.min(x);
+              has_saved_val_[x] = 1;
+            }
             continue;
           }
           if (is_better(x, best, best_size, best_min, best_max, best_act, g.variables, false)) {
@@ -634,13 +649,20 @@ namespace logical::csp {
             best_size = d.size(x);
             best_min  = d.min(x);
             best_max  = d.max(x);
-            best_act  = var_activity_[x];
+            best_act  = uses_activity_ ? var_activity_[x] : 1.0;
             if (g.variables == variable_selection::first_fail && best_size == 2U) {
               return best;
             }
           }
         }
         return best;
+      }
+
+      [[nodiscard]] constexpr bool should_use_phase(variable_selection vars,
+                                                    value_selection    vals) const noexcept
+      {
+        return learning_ && vars == variable_selection::dom_wdeg && vals != value_selection::random
+               && vals != value_selection::split;
       }
 
       [[nodiscard]] constexpr std::uint32_t select(value_selection& val_sel,
@@ -651,16 +673,14 @@ namespace logical::csp {
           const std::uint32_t   x {select_from_group(g, group_pos_)};
           if (x != no_prop) {
             val_sel   = g.values;
-            use_phase = learning_ && g.variables == variable_selection::dom_wdeg
-                        && g.values != value_selection::random && g.values != value_selection::split;
+            use_phase = should_use_phase(g.variables, g.values);
             return x;
           }
           ++active_group_;
           group_pos_ = 0;
         }
         val_sel   = options_.values;
-        use_phase = learning_ && options_.variables == variable_selection::dom_wdeg
-                    && options_.values != value_selection::random && options_.values != value_selection::split;
+        use_phase = should_use_phase(options_.variables, options_.values);
         return select_from_pool(active_vars_, active_end_, options_.variables);
       }
 
@@ -712,6 +732,7 @@ namespace logical::csp {
       statistics                  stats_;
       std::uint64_t               since_restart_ {0};
       std::uint32_t               obj_level_     {0};
+      bool                        uses_activity_ {false};
       bool                        restarts_      {false};
       bool                        learning_      {false};
       bool                        started_       {false};

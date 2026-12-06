@@ -135,11 +135,44 @@ TEST(csp_domain_bounds_and_assign)
   EXPECT(d.restrict_min(w, 150) == change::fixed);
   EXPECT_EQ(d.size(w), 1);
   const auto z {d.add_interval(0, 300)};
+  EXPECT(d.assign(z, -1) == change::failed);
   EXPECT(d.assign(z, 301) == change::failed);
   EXPECT(d.assign(z, 150) == change::fixed);
   EXPECT_EQ(d.size(z), 1);
   EXPECT_EQ(d.min(z), 150);
   EXPECT(d.assign(z, 150) == change::none);
+  // Assigning a hole fails; assigning on a multi-word sparse domain skips already-empty middle words.
+  const auto sp {d.add_values({0, 3, 200})};
+  EXPECT(d.assign(sp, 2) == change::failed);
+  EXPECT(d.assign(sp, 200) == change::fixed);
+  EXPECT_EQ(d.size(sp), 1);
+  EXPECT_EQ(d.min(sp), 200);
+}
+
+TEST(csp_domain_disjoint_and_trail_had_value)
+{
+  domain_store d;
+  const auto   a {d.add_values({0, 4, 8})};
+  const auto   b {d.add_values({2, 6, 10})};
+  const auto   c {d.add_values({12, 14})};
+  const auto   e {d.add_values({4, 10})};
+  EXPECT(d.disjoint(a, c));  // intervals disjoint (a < c)
+  EXPECT(d.disjoint(c, a));  // intervals disjoint (c > a)
+  EXPECT(d.disjoint(a, b));  // overlapping intervals, disjoint values (|a| == |b|, lo not in a)
+  EXPECT(d.disjoint(b, a));  // reversed order (b.min > a.min)
+  EXPECT(!d.disjoint(a, e)); // |e| < |a|, shared value 4
+  EXPECT(!d.disjoint(e, a)); // |e| < |a|, reversed order
+  EXPECT(!d.disjoint(b, e)); // shared value 10 at upper end
+
+  const auto st {d.add_state(1)};
+  const auto m0 {d.mark()};
+  d.set_state(st, 1U);
+  (void)d.remove(b, 6);
+  (void)d.remove(a, 4);
+  const auto m1 {d.mark()};
+  EXPECT(d.trail_had_value(m0, m1, a, 4));
+  EXPECT(!d.trail_had_value(m0, m1, a, 2)); // bit 2 was never set in a's saved word
+  EXPECT(!d.trail_had_value(m0, m1, c, 12));
 }
 
 TEST(csp_domain_trail)

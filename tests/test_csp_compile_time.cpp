@@ -143,6 +143,34 @@ namespace {
   constexpr auto frozen_queens {logical::freeze<[] { return queens_solution(6); }>()};
 
   static_assert(frozen_queens.size() == 6);
+
+  // Compile-time check of element_var, element with index_offset, domain-consistent linear_eq, and branch_group.
+  constexpr bool new_features_compile_time()
+  {
+    csp::model m;
+    const var  i  {m.int_var(1, 3)};
+    const var  a  {m.int_var({1, 3, 5})};
+    const var  b  {m.int_var({1, 3, 5})};
+    const var  c  {m.int_var(0, 6)};
+    const var  y  {m.int_var(0, 6)};
+    const var  z  {m.int_var(10, 30)};
+    m.add(a + b == 6, csp::consistency::domain);
+    m.element_var(i, {a, b, c}, y, 1);
+    m.element(i, {10, 20, 30}, z, 1);
+    m.add(y == 5);
+    m.add(z == 20);
+    m.add(c == 0);
+    csp::solve_options opts;
+    opts.branch_groups.push_back(csp::branch_group {
+      .vars      = {i, a, b},
+      .variables = csp::variable_selection::smallest,
+      .values    = csp::value_selection::median,
+    });
+    const csp::result r {csp::solve(m, opts)};
+    return r.status == csp::status::satisfiable && r.value(i) == 2 && r.value(b) == 5 && r.value(a) == 1;
+  }
+
+  static_assert(new_features_compile_time());
 } // namespace
 
 TEST(csp_compile_time_frozen_queens)
@@ -155,4 +183,5 @@ TEST(csp_compile_time_frozen_queens)
   EXPECT(send_more_money() == (std::vector<std::int64_t> {9, 5, 6, 7, 1, 0, 8, 2}));
   EXPECT_EQ(knapsack_optimum(), 24);
   EXPECT(sudoku_4x4());
+  EXPECT(new_features_compile_time());
 }

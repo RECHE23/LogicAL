@@ -98,14 +98,15 @@ namespace logical::csp {
       {
         check_bounds(lo, hi);
         const std::uint32_t x     {allocate(lo, hi)};
+        var_dom&            d     {doms_[x]};
         const auto          width {static_cast<std::size_t>(hi - lo) + 1};
         for (std::size_t k {0}; k < width / word_bits; ++k) {
-          words_[begin_[x] + k] = ~std::uint64_t {0};
+          words_[d.begin + k] = ~std::uint64_t {0};
         }
         if (width % word_bits != 0) {
-          words_[begin_[x] + (width / word_bits)] = (std::uint64_t {1} << (width % word_bits)) - 1;
+          words_[d.begin + (width / word_bits)] = (std::uint64_t {1} << (width % word_bits)) - 1;
         }
-        size_[x] = static_cast<std::uint32_t>(width);
+        d.size = static_cast<std::uint32_t>(width);
         return x;
       }
 
@@ -129,90 +130,95 @@ namespace logical::csp {
         }
         check_bounds(lo, hi);
         const std::uint32_t x     {allocate(lo, hi)};
+        var_dom&            d     {doms_[x]};
         std::uint32_t       count {0};
         for (const std::int64_t v : values) {
           const auto          bit  {static_cast<std::size_t>(v - lo)};
-          std::uint64_t&      w    {words_[begin_[x] + (bit / word_bits)]};
+          std::uint64_t&      w    {words_[d.begin + (bit / word_bits)]};
           const std::uint64_t mask {std::uint64_t {1} << (bit % word_bits)};
           count += (w & mask) == 0 ? 1U : 0U;
           w     |= mask;
         }
-        size_[x] = count;
+        d.size = count;
         return x;
       }
 
       //! \brief The number of variables.
       [[nodiscard]] constexpr std::size_t var_count() const noexcept
       {
-        return min_.size();
+        return doms_.size();
       }
 
       //! \brief The smallest value of `x`'s domain.
       [[nodiscard]] constexpr std::int64_t min(std::uint32_t x) const noexcept
       {
-        return min_[x];
+        return doms_[x].min;
       }
 
       //! \brief The largest value of `x`'s domain.
       [[nodiscard]] constexpr std::int64_t max(std::uint32_t x) const noexcept
       {
-        return max_[x];
+        return doms_[x].max;
       }
 
       //! \brief The number of values in `x`'s domain.
       [[nodiscard]] constexpr std::uint32_t size(std::uint32_t x) const noexcept
       {
-        return size_[x];
+        return doms_[x].size;
       }
 
       //! \brief Whether `x`'s domain holds one value.
       [[nodiscard]] constexpr bool fixed(std::uint32_t x) const noexcept
       {
-        return size_[x] == 1;
+        return doms_[x].size == 1;
       }
 
       //! \brief Whether `v` is in `x`'s domain.
       [[nodiscard]] constexpr bool contains(std::uint32_t x,
                                             std::int64_t  v) const noexcept
       {
-        if (v < min_[x] || v > max_[x]) {
+        const var_dom& d {doms_[x]};
+        if (v < d.min || v > d.max) {
           return false;
         }
-        const auto bit {static_cast<std::size_t>(v - offset_[x])};
-        return ((words_[begin_[x] + (bit / word_bits)] >> (bit % word_bits)) & 1U) != 0;
+        const auto bit {static_cast<std::size_t>(v - d.offset)};
+        return ((words_[d.begin + (bit / word_bits)] >> (bit % word_bits)) & 1U) != 0;
       }
 
       //! \brief The smallest value of `x`'s domain above `v`, or `max(x) + 1` if there is none.
       [[nodiscard]] constexpr std::int64_t next(std::uint32_t x,
                                                 std::int64_t  v) const noexcept
       {
-        if (v >= max_[x]) {
-          return max_[x] + 1;
+        const var_dom& d {doms_[x]};
+        if (v >= d.max) {
+          return d.max + 1;
         }
-        if (v < min_[x]) {
-          return min_[x];
+        if (v < d.min) {
+          return d.min;
         }
-        return offset_[x] + static_cast<std::int64_t>(scan_up(x, static_cast<std::size_t>(v - offset_[x]) + 1));
+        return d.offset + static_cast<std::int64_t>(scan_up(d, static_cast<std::size_t>(v - d.offset) + 1));
       }
 
       //! \brief The largest value of `x`'s domain below `v`, or `min(x) - 1` if there is none.
       [[nodiscard]] constexpr std::int64_t prev(std::uint32_t x,
                                                 std::int64_t  v) const noexcept
       {
-        if (v <= min_[x]) {
-          return min_[x] - 1;
+        const var_dom& d {doms_[x]};
+        if (v <= d.min) {
+          return d.min - 1;
         }
-        if (v > max_[x]) {
-          return max_[x];
+        if (v > d.max) {
+          return d.max;
         }
-        return offset_[x] + static_cast<std::int64_t>(scan_down(x, static_cast<std::size_t>(v - offset_[x]) - 1));
+        return d.offset + static_cast<std::int64_t>(scan_down(d, static_cast<std::size_t>(v - d.offset) - 1));
       }
 
       //! \brief The `k`-th smallest value of `x`'s domain, `k` below `size(x)`.
       [[nodiscard]] constexpr std::int64_t nth(std::uint32_t x,
                                                std::uint32_t k) const noexcept
       {
-        std::size_t w {begin_[x]};
+        const var_dom& d {doms_[x]};
+        std::size_t    w {d.begin};
         while (true) {
           const auto ones {static_cast<std::uint32_t>(std::popcount(words_[w]))};
           if (k < ones) {
@@ -225,7 +231,7 @@ namespace logical::csp {
         for (; k > 0; --k) {
           word &= word - 1;
         }
-        return offset_[x] + static_cast<std::int64_t>(((w - begin_[x]) * word_bits) + static_cast<std::size_t>(std::countr_zero(word)));
+        return d.offset + static_cast<std::int64_t>(((w - d.begin) * word_bits) + static_cast<std::size_t>(std::countr_zero(word)));
       }
 
       //! \brief The values of `x`'s domain, in increasing order.
@@ -241,11 +247,12 @@ namespace logical::csp {
                                    std::int64_t               shift,
                                    std::vector<std::int64_t>& out) const
       {
-        const auto first {static_cast<std::size_t>(min_[x] - offset_[x]) / word_bits};
-        const auto last  {static_cast<std::size_t>(max_[x] - offset_[x]) / word_bits};
+        const var_dom& d     {doms_[x]};
+        const auto     first {static_cast<std::size_t>(d.min - d.offset) / word_bits};
+        const auto     last  {static_cast<std::size_t>(d.max - d.offset) / word_bits};
         for (std::size_t w {first}; w <= last; ++w) {
-          std::uint64_t      word {words_[begin_[x] + w]};
-          const std::int64_t base {offset_[x] + shift + static_cast<std::int64_t>(w * word_bits)};
+          std::uint64_t      word {words_[d.begin + w]};
+          const std::int64_t base {d.offset + shift + static_cast<std::int64_t>(w * word_bits)};
           while (word != 0) {
             out.push_back(base + static_cast<std::int64_t>(std::countr_zero(word)));
             word &= word - 1;
@@ -257,12 +264,14 @@ namespace logical::csp {
       [[nodiscard]] constexpr bool disjoint(std::uint32_t x,
                                             std::uint32_t y) const noexcept
       {
-        const std::int64_t lo {min_[x] > min_[y] ? min_[x] : min_[y]};
-        const std::int64_t hi {max_[x] < max_[y] ? max_[x] : max_[y]};
+        const var_dom& dx {doms_[x]};
+        const var_dom& dy {doms_[y]};
+        const std::int64_t lo {dx.min > dy.min ? dx.min : dy.min};
+        const std::int64_t hi {dx.max < dy.max ? dx.max : dy.max};
         if (lo > hi) {
           return true;
         }
-        const std::uint32_t a {size_[x] <= size_[y] ? x : y};
+        const std::uint32_t a {dx.size <= dy.size ? x : y};
         const std::uint32_t b {a == x ? y : x};
         for (std::int64_t v {contains(a, lo) ? lo : next(a, lo)}; v <= hi; v = next(a, v)) {
           if (contains(b, v)) {
@@ -276,85 +285,99 @@ namespace logical::csp {
       constexpr change remove(std::uint32_t x,
                               std::int64_t  v)
       {
-        if (!contains(x, v)) {
+        var_dom& d {doms_[x]};
+        if (v < d.min || v > d.max) {
           return change::none;
         }
-        if (size_[x] == 1) {
+        const auto          bit  {static_cast<std::size_t>(v - d.offset)};
+        const std::size_t   w    {d.begin + (bit / word_bits)};
+        const std::uint64_t mask {std::uint64_t {1} << (bit % word_bits)};
+        std::uint64_t&      word {words_[w]};
+        if ((word & mask) == 0U) {
+          return change::none;
+        }
+        if (d.size == 1) {
           return change::failed;
         }
-        const auto        bit {static_cast<std::size_t>(v - offset_[x])};
-        const std::size_t w   {begin_[x] + (bit / word_bits)};
-        save_word(x, w);
-        words_[w] &= ~(std::uint64_t {1} << (bit % word_bits));
-        --size_[x];
-        if (v == min_[x]) {
-          min_[x] = offset_[x] + static_cast<std::int64_t>(scan_up(x, bit + 1));
+        save_word(x, d, w, word);
+        word &= ~mask;
+        --d.size;
+        if (v == d.min) {
+          d.min = d.offset + static_cast<std::int64_t>(scan_up(d, bit + 1));
         }
-        else if (v == max_[x]) {
-          max_[x] = offset_[x] + static_cast<std::int64_t>(scan_down(x, bit - 1));
+        else if (v == d.max) {
+          d.max = d.offset + static_cast<std::int64_t>(scan_down(d, bit - 1));
         }
         else {
           return change::domain;
         }
-        return size_[x] == 1 ? change::fixed : change::bounds;
+        return d.size == 1 ? change::fixed : change::bounds;
       }
 
       //! \brief Removes from `x`'s domain every value below `lo`.
       constexpr change restrict_min(std::uint32_t x,
                                     std::int64_t  lo)
       {
-        if (lo <= min_[x]) {
+        var_dom& d {doms_[x]};
+        if (lo <= d.min) {
           return change::none;
         }
-        if (lo > max_[x]) {
+        if (lo > d.max) {
           return change::failed;
         }
-        const auto bit {static_cast<std::size_t>(lo - offset_[x])};
-        clear_range(x, static_cast<std::size_t>(min_[x] - offset_[x]), bit);
-        min_[x] = offset_[x] + static_cast<std::int64_t>(scan_up(x, bit));
-        return size_[x] == 1 ? change::fixed : change::bounds;
+        const auto bit {static_cast<std::size_t>(lo - d.offset)};
+        clear_range(x, d, static_cast<std::size_t>(d.min - d.offset), bit);
+        d.min = d.offset + static_cast<std::int64_t>(scan_up(d, bit));
+        return d.size == 1 ? change::fixed : change::bounds;
       }
 
       //! \brief Removes from `x`'s domain every value above `hi`.
       constexpr change restrict_max(std::uint32_t x,
                                     std::int64_t  hi)
       {
-        if (hi >= max_[x]) {
+        var_dom& d {doms_[x]};
+        if (hi >= d.max) {
           return change::none;
         }
-        if (hi < min_[x]) {
+        if (hi < d.min) {
           return change::failed;
         }
-        const auto bit {static_cast<std::size_t>(hi - offset_[x])};
-        clear_range(x, bit + 1, static_cast<std::size_t>(max_[x] - offset_[x]) + 1);
-        max_[x] = offset_[x] + static_cast<std::int64_t>(scan_down(x, bit));
-        return size_[x] == 1 ? change::fixed : change::bounds;
+        const auto bit {static_cast<std::size_t>(hi - d.offset)};
+        clear_range(x, d, bit + 1, static_cast<std::size_t>(d.max - d.offset) + 1);
+        d.max = d.offset + static_cast<std::int64_t>(scan_down(d, bit));
+        return d.size == 1 ? change::fixed : change::bounds;
       }
 
       //! \brief Reduces `x`'s domain to `{v}`.
       constexpr change assign(std::uint32_t x,
                               std::int64_t  v)
       {
-        if (!contains(x, v)) {
+        var_dom& d {doms_[x]};
+        if (v < d.min || v > d.max) {
           return change::failed;
         }
-        if (size_[x] == 1) {
+        const auto          bit  {static_cast<std::size_t>(v - d.offset)};
+        const std::size_t   keep {d.begin + (bit / word_bits)};
+        const std::uint64_t mask {std::uint64_t {1} << (bit % word_bits)};
+        if ((words_[keep] & mask) == 0U) {
+          return change::failed;
+        }
+        if (d.size == 1) {
           return change::none;
         }
-        const auto        bit   {static_cast<std::size_t>(v - offset_[x])};
-        const std::size_t keep  {begin_[x] + (bit / word_bits)};
-        const std::size_t first {begin_[x] + (static_cast<std::size_t>(min_[x] - offset_[x]) / word_bits)};
-        const std::size_t last  {begin_[x] + (static_cast<std::size_t>(max_[x] - offset_[x]) / word_bits)};
+        const std::size_t first {d.begin + (static_cast<std::size_t>(d.min - d.offset) / word_bits)};
+        const std::size_t last  {d.begin + (static_cast<std::size_t>(d.max - d.offset) / word_bits)};
         for (std::size_t w {first}; w <= last; ++w) {
-          const std::uint64_t next_word {w == keep ? (std::uint64_t {1} << (bit % word_bits)) : std::uint64_t {0}};
-          if (words_[w] != next_word) {
-            save_word(x, w);
-            words_[w] = next_word;
+          const std::uint64_t next_word {w == keep ? mask : std::uint64_t {0}};
+          std::uint64_t&      word      {words_[w]};
+          if (word != next_word) {
+            save_word(x, d, w, word);
+            word = next_word;
           }
         }
-        size_[x] = 1;
-        min_[x]  = v;
-        max_[x]  = v;
+        d.size = 1;
+        d.min  = v;
+        d.max  = v;
         return change::fixed;
       }
 
@@ -391,13 +414,13 @@ namespace logical::csp {
       //! \brief The initial lower bound (bit 0 value) of `x`.
       [[nodiscard]] constexpr std::int64_t offset(std::uint32_t x) const noexcept
       {
-        return offset_[x];
+        return doms_[x].offset;
       }
 
       //! \brief The first word index in `words_` for `x`.
       [[nodiscard]] constexpr std::size_t word_begin(std::uint32_t x) const noexcept
       {
-        return begin_[x];
+        return doms_[x].begin;
       }
 
       //! \brief Trail entry `i` (`i < mark()`).
@@ -406,27 +429,17 @@ namespace logical::csp {
         return trail_[i];
       }
 
-      //! \brief The word index in `words_` holding value `v` of `x`'s initial span (`v` at or above `offset`).
-      [[nodiscard]] constexpr std::size_t word_index(std::uint32_t x,
-                                                     std::int64_t  v) const noexcept
+      //! \brief Whether any domain trail entry in `[from, to)` saved `x`'s word with value `v`'s bit set (meaning the
+      //!        operation recorded in `[from, to)` cleared `v` from `x`).
+      [[nodiscard]] constexpr bool trail_had_value(std::size_t   from,
+                                                   std::size_t   to,
+                                                   std::uint32_t x,
+                                                   std::int64_t  v) const noexcept
       {
-        return begin_[x] + (static_cast<std::size_t>(v - offset_[x]) / word_bits);
-      }
-
-      //! \brief The bit mask within its word for value `v` of `x`'s initial span (`v` at or above `offset`).
-      [[nodiscard]] constexpr std::uint64_t bit_mask(std::uint32_t x,
-                                                     std::int64_t  v) const noexcept
-      {
-        return std::uint64_t {1} << (static_cast<std::size_t>(v - offset_[x]) % word_bits);
-      }
-
-      //! \brief Whether any domain trail entry in `[from, to)` saved `word_idx` with `mask` set (meaning the operation
-      //!        recorded in `[from, to)` cleared that bit).
-      [[nodiscard]] constexpr bool trail_had_bit(std::size_t   from,
-                                                 std::size_t   to,
-                                                 std::size_t   word_idx,
-                                                 std::uint64_t mask) const noexcept
-      {
+        const var_dom&      d        {doms_[x]};
+        const auto          bit      {static_cast<std::size_t>(v - d.offset)};
+        const std::size_t   word_idx {d.begin + (bit / word_bits)};
+        const std::uint64_t mask     {std::uint64_t {1} << (bit % word_bits)};
         for (std::size_t i {from}; i < to; ++i) {
           const trail_entry& e {trail_[i]};
           if (e.tag == trail_tag::domain_word && e.index == word_idx && (e.word & mask) != 0U) {
@@ -439,22 +452,32 @@ namespace logical::csp {
       //! \brief Restores every domain and state word to what it was when the trail stood at `position`.
       constexpr void undo(std::size_t position) noexcept
       {
-        while (trail_.size() > position) {
-          const trail_entry& e {trail_.back()};
+        for (std::size_t i {trail_.size()}; i > position; --i) {
+          const trail_entry& e {trail_[i - 1U]};
           if (e.tag == trail_tag::state_word) {
             state_[e.index] = e.word;
           }
           else {
             words_[e.index] = e.word;
-            min_[e.var]     = e.min;
-            max_[e.var]     = e.max;
-            size_[e.var]    = e.size;
+            var_dom& d {doms_[e.var]};
+            d.min  = e.min;
+            d.max  = e.max;
+            d.size = e.size;
           }
-          trail_.pop_back();
         }
+        trail_.resize(position);
       }
 
     private:
+
+      struct var_dom
+      {
+        std::int64_t  offset {0};
+        std::int64_t  min    {0};
+        std::int64_t  max    {0};
+        std::uint32_t size   {0};
+        std::size_t   begin  {0};
+      };
 
       static constexpr void check_bounds(std::int64_t lo,
                                          std::int64_t hi)
@@ -474,71 +497,67 @@ namespace logical::csp {
       constexpr std::uint32_t allocate(std::int64_t lo,
                                        std::int64_t hi)
       {
-        const auto x {static_cast<std::uint32_t>(min_.size())};
-        offset_.push_back(lo);
-        min_.push_back(lo);
-        max_.push_back(hi);
-        size_.push_back(0);
-        begin_.push_back(words_.size());
+        const auto x {static_cast<std::uint32_t>(doms_.size())};
+        doms_.push_back(var_dom {.offset = lo, .min = lo, .max = hi, .size = 0, .begin = words_.size()});
         words_.resize(words_.size() + ((static_cast<std::size_t>(hi - lo) / word_bits) + 1), 0);
         return x;
       }
 
       // The lowest set bit of x's domain at or above `bit`; one exists, below the bit of max(x).
-      [[nodiscard]] constexpr std::size_t scan_up(std::uint32_t x,
-                                                  std::size_t   bit) const noexcept
+      [[nodiscard]] constexpr std::size_t scan_up(const var_dom& d,
+                                                  std::size_t    bit) const noexcept
       {
-        std::size_t   w    {begin_[x] + (bit / word_bits)};
+        std::size_t   w    {d.begin + (bit / word_bits)};
         std::uint64_t word {words_[w] & (~std::uint64_t {0} << (bit % word_bits))};
         while (word == 0) {
           word = words_[++w];
         }
-        return ((w - begin_[x]) * word_bits) + static_cast<std::size_t>(std::countr_zero(word));
+        return ((w - d.begin) * word_bits) + static_cast<std::size_t>(std::countr_zero(word));
       }
 
       // The highest set bit of x's domain at or below `bit`; one exists, above the bit of min(x).
-      [[nodiscard]] constexpr std::size_t scan_down(std::uint32_t x,
-                                                    std::size_t   bit) const noexcept
+      [[nodiscard]] constexpr std::size_t scan_down(const var_dom& d,
+                                                    std::size_t    bit) const noexcept
       {
-        std::size_t   w    {begin_[x] + (bit / word_bits)};
+        std::size_t   w    {d.begin + (bit / word_bits)};
         std::uint64_t word {words_[w] & (~std::uint64_t {0} >> (word_bits - 1 - (bit % word_bits)))};
         while (word == 0) {
           word = words_[--w];
         }
-        return ((w - begin_[x]) * word_bits) + word_bits - 1 - static_cast<std::size_t>(std::countl_zero(word));
+        return ((w - d.begin) * word_bits) + word_bits - 1 - static_cast<std::size_t>(std::countl_zero(word));
       }
 
-      constexpr void save_word(std::uint32_t x,
-                               std::size_t   w)
+      constexpr void save_word(std::uint32_t  x,
+                               const var_dom& d,
+                               std::size_t    w,
+                               std::uint64_t  word)
       {
-        trail_.push_back({trail_tag::domain_word, x, size_[x], w, words_[w], min_[x], max_[x]});
+        trail_.push_back({trail_tag::domain_word, x, d.size, w, word, d.min, d.max});
       }
 
       // Clears the bits [from, to) of x's domain, word by word, and updates its size (not its bounds).
       constexpr void clear_range(std::uint32_t x,
+                                 var_dom&      d,
                                  std::size_t   from,
                                  std::size_t   to)
       {
         while (from < to) {
-          const std::size_t   w    {begin_[x] + (from / word_bits)};
+          const std::size_t   w    {d.begin + (from / word_bits)};
           const std::size_t   low  {from % word_bits};
           const std::size_t   span {(to - from) < (word_bits - low) ? (to - from) : (word_bits - low)};
           const std::uint64_t mask {(span == word_bits ? ~std::uint64_t {0} : ((std::uint64_t {1} << span) - 1)) << low};
-          const std::uint64_t hit  {words_[w] & mask};
+          std::uint64_t&      word {words_[w]};
+          const std::uint64_t hit  {word & mask};
           if (hit != 0) {
-            save_word(x, w);
-            words_[w] &= ~mask;
-            size_[x]  -= static_cast<std::uint32_t>(std::popcount(hit));
+            save_word(x, d, w, word);
+            word   &= ~mask;
+            d.size -= static_cast<std::uint32_t>(std::popcount(hit));
           }
           from += span;
         }
       }
 
-      std::vector<std::int64_t>  offset_;
-      std::vector<std::int64_t>  min_;
-      std::vector<std::int64_t>  max_;
-      std::vector<std::uint32_t> size_;
-      std::vector<std::size_t>   begin_;
+      std::vector<var_dom>       doms_;
       std::vector<std::uint64_t> words_;
       std::vector<std::uint64_t> state_;
       std::vector<trail_entry>   trail_;

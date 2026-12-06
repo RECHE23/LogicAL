@@ -60,6 +60,11 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - **Minimum spanning tree and Dijkstra** (`logical::graph`): Kruskal sorts the edges with a stable radix sort on
   their integer weights, and Dijkstra uses a radix heap; same results. On the SNAP graphs MST is 3.7–8.4x faster than
   LEMON, the faster of Boost and LEMON, and Dijkstra 1.3–2.2x.
+- **Constraint solver** (`logical::csp`): lazy clause generation (1-UIP conflict analysis with clause
+  minimisation, activity-based search with phase saving, learnt-clause reduction), compact-table, native
+  `var_element`, Hall-set pruning in `all_different`, domain-consistent binary linear equalities; the FlatZinc
+  front-end follows `int_search`/`bool_search`/`seq_search` annotations (`-f` for free search). MiniZinc Challenge
+  instances: 24 of 25 proved (19 before), geomean 0.98x the best of Gecode, Chuffed and CP-SAT (2.25x before).
 - **SLD resolution** (`logical::logic`): clauses and queries are compiled to a WAM-style bytecode run by an
   iterative, `constexpr`-capable machine (tagged-word heap, argument indexing, last-call optimisation, environment
   trimming, shallow backtracking), instead of renaming whole clause terms at each call; same API and answers. On the

@@ -38,7 +38,8 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 | Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 0.52x | 0 |
 | Prolog: 6 held-out programs of the same suite (chat_parser, browse, boyer, nand, fib, perfect) | 6 | SWI-Prolog 9.2.9 | 0.70x | 0 |
 | Datalog: transitive closure, same generation on SNAP; Soufflé examples | 10 | Soufflé 2.5 (interpreted and compiled) | 0.71x | 0 |
-| CSP: MiniZinc Challenge 2022–2025, 25 instances of 19 problems | 25 | Gecode 6.6, Chuffed 0.14, OR-Tools CP-SAT 9.15 | 2.25x (19 solved) | 0 |
+| CSP: MiniZinc Challenge 2022–2025, 25 instances of 19 problems | 25 | Gecode 6.6, Chuffed 0.14, OR-Tools CP-SAT 9.15 | 0.98x (24 solved) | 0 |
+| CSP: 16 held-out MiniZinc Challenge instances (first 4 other problems of each year) | 16 | the same | 0.63x (4 solved; Gecode 4, Chuffed 6, CP-SAT 6) | 0 |
 
 Below 1 LogicAL is faster than the best competitor. What the numbers say:
 
@@ -66,12 +67,15 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
   builtin (functor/arg, tabling, dynamic), it is 0.70x SWI, level on nand (1.07x) and faster on the five others.
 - **Datalog:** faster than compiled Soufflé on 8 of 10 programs (0.39–0.92x), level on one (1.0x), behind on one
   (family, 1.1x), and 1.4–3.5x faster than interpreted Soufflé.
-- **Constraints (MiniZinc Challenge):** through the FlatZinc front-end (`minizinc --solver logical`). LogicAL proves
-  19 of 25 instances, Gecode 25, Chuffed 24, CP-SAT 23. On the instances LogicAL solves, against each solver alone
-  (geomean): 0.57x Gecode, 0.98x Chuffed, 0.43x CP-SAT; far ahead on table-layout (0.03x), roster, sudoku and
-  word-eq. Behind on search-heavy optimisation where lazy clause generation (Chuffed) or LP/SAT relaxations
-  (CP-SAT) prune what plain propagation cannot (hitori, mrcpsp, kidney-exchange, pennies-opt n7), and on models
-  that rely on their search annotations, which LogicAL ignores (portal, rotating workforce).
+- **Constraints (MiniZinc Challenge):** through the FlatZinc front-end (`minizinc --solver logical`). Since
+  2026-12-06 (lazy clause generation with 1-UIP learning and activity-based search, compact-table, Hall-set pruning
+  in all_different, domain-consistent binary linear equalities, FlatZinc search annotations), LogicAL proves 24 of
+  25 instances (19 before), Gecode 25, Chuffed 24, CP-SAT 23. On the instances both solve, against each solver alone
+  (geomean): 0.27x Gecode, 0.46x Chuffed, 0.13x CP-SAT. It finds but does not prove the optimum of peacable_queens
+  n7, and stays behind the best on pennies-opt n7 (12x), mondoku 10-10-6 (10x) and rotating workforce (6.7x).
+  On 16 held-out instances, picked by a fixed rule before that work, it proves 4 (2 before; Gecode 4, Chuffed 6,
+  CP-SAT 6), among them one no other solver proves in 60 s (evm-super-compilation), and has the best objective of
+  the four at the time limit on 6 that none proves; 4 are still refused, their domains wider than LogicAL's limits.
 
 ## Satisfiability
 

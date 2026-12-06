@@ -229,9 +229,9 @@ namespace logical::graph {
                            ra = rb;
                            rb = swap;
                          }
-                         uf[rb]      = ra;
+                         uf[rb]       = ra;
                          uf_size[ra] += uf_size[rb];
-                         base[ra]    = to;
+                         base[ra]     = to;
                        };
     // Contracts `x`'s side of the blossom the edge {`x`, `y`} closes, up to the nearest common base `nca`: the ears
     // on the path to the base are flipped towards the cycle, and the odd vertices the path meets turn even and join

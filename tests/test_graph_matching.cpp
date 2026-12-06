@@ -179,6 +179,19 @@ TEST(graph_maximum_matching_nested_blossoms)
   EXPECT_EQ(logical::graph::maximum_matching(path).size, 2);
 }
 
+TEST(graph_maximum_matching_blossom_in_blossom)
+{
+  // A blossom inside a blossom. The search from 14 contracts {10, 9, 8, 7, 6} on its base 10, then the edge 0 - 21
+  // closes a cycle whose path to the root passes through 8, deep inside the first blossom: contracting it flips 11
+  // even, and only then can the augmenting path from 14 to 15 thread both blossoms (11 - 10 - 9 - 8 - 3 - ...).
+  const graph g(24, {{14, 13}, {13, 12}, {12, 11}, {11, 10}, {10, 9}, {9, 8}, {10, 7}, {7, 6}, {6, 8}, {8, 3},
+                  {3, 2}, {2, 1}, {1, 0}, {4, 5}, {12, 16}, {16, 17}, {17, 18}, {18, 19}, {19, 20}, {20, 21},
+                  {21, 22}, {22, 23}, {0, 21}, {11, 15}});
+  const auto  m     {logical::graph::maximum_matching(g)};
+  EXPECT_EQ(m.size, 12);
+  EXPECT(valid_general(g, m));
+}
+
 TEST(graph_matching_random)
 {
   for (std::uint64_t seed {0}; seed < 400; ++seed) {

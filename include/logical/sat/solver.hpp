@@ -8,9 +8,9 @@
  *        a `static_assert` and in a program. The search follows the modern solvers: unit propagation with dedicated
  *        binary watch lists and blocking literals, 1-UIP conflict analysis with recursive clause minimisation, EVSIDS
  *        branching with phase saving, and an alternation of a focused mode (Glucose-style LBD moving-average restarts
- *        with blocking) and a stable mode (reluctant-doubling restarts, best-phase and target-phase records with
- *        periodic rephasing, and bounded vivification of the low-LBD learnt clauses at each entry); Luby restarts keep
- *        a single mode. The learnt clauses are reduced in three tiers: the glue core (LBD ≤ 2, kept, demoted to tier 2
+ *        with blocking) and a stable mode (the same LBD trigger without blocking, a reluctant-doubling backstop,
+ *        best-phase and target-phase records with periodic rephasing, and bounded vivification of the low-LBD learnt
+ *        clauses at each entry); Luby restarts keep a single mode. The learnt clauses are reduced in three tiers: the glue core (LBD ≤ 2, kept, demoted to tier 2
  *        once idle), tier 2 (kept while used in conflict analysis) and the local tier, reduced by activity; a flat
  *        LBD-and-activity reduction remains available (`solver_options::tiers`). Assumptions, incremental clause
  *        addition, a conflict budget, the failed-assumption core and a DRAT proof make it a building block for the

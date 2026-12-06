@@ -522,26 +522,33 @@ TEST(stable_mode_vivification_can_close_a_query)
   gadget.add_clause({literal::positive(u), literal::positive(t), literal::negative(w)});
   sat::solver_options options;
   options.mode_interval = 8;
+  options.record_proof  = true;
   sat::solver                solver      {gadget, options};
   const std::vector<literal> assumptions {literal::negative(u), literal::negative(t)};
   EXPECT(solver.solve(assumptions) == sat::status::unsatisfiable);
   EXPECT(solver.stats().conflicts <= 2U);
+  sat::cnf mirror {gadget};
+  auto     add_both {[&](std::span<const literal> c) {
+                       mirror.add_clause(c);
+                       return solver.add_clause(c);
+                     }};
   const sat::cnf php {sat::pigeonhole(8, 7)};
   for (const auto& c : php.clauses()) {
     std::vector<literal> shifted;
     for (const literal l : c) {
       shifted.push_back(literal::make(l.var() + 6U, l.sign()));
     }
-    EXPECT(solver.add_clause(shifted));
+    EXPECT(add_both(shifted));
   }
   EXPECT(solver.solve({}, 8) == sat::status::unknown);
-  EXPECT(solver.add_clause({literal::positive(u), literal::positive(w2)}));
-  EXPECT(solver.add_clause({literal::positive(u), literal::negative(w2)}));
-  EXPECT(solver.add_clause({literal::negative(u), literal::positive(w3)}));
-  EXPECT(solver.add_clause({literal::negative(u), literal::negative(w3)}));
+  EXPECT(add_both(std::vector<literal> {literal::positive(u), literal::positive(w2)}));
+  EXPECT(add_both(std::vector<literal> {literal::positive(u), literal::negative(w2)}));
+  EXPECT(add_both(std::vector<literal> {literal::negative(u), literal::positive(w3)}));
+  EXPECT(add_both(std::vector<literal> {literal::negative(u), literal::negative(w3)}));
   EXPECT(solver.solve() == sat::status::unsatisfiable);
   EXPECT(solver.stats().mode_switches >= 1U);
   EXPECT(solver.stats().conflicts <= 20U);
+  EXPECT(sat::check_rup_proof(mirror, solver.proof()));
 }
 
 TEST(stable_mode_vivification_skips_wide_low_lbd_clauses)

@@ -11,7 +11,8 @@ units, duplicates, tautologies and empty clauses — then a mode:
 - incremental: solves interleaved with clause additions, the oracle following the same sequence;
 - proof: one solve recording a DRAT proof; an UNSAT answer's proof is replayed by an independent RUP checker;
 - budget: a conflict budget; UNKNOWN is accepted, any other answer is checked as above;
-- any mode may switch on the opt-in simplification (`preprocess`, `inprocess`, or both) in half the cases;
+- any mode may switch on the opt-in simplification (`preprocess`, `inprocess`, or both) in half the cases, and the
+  opt-in focused/stable `modes` and learnt-clause `tiers`, each in half the cases;
 - encoding: cardinality encodings written into an empty sink (the solver, or a `cnf` added afterwards), solved under
   full assignments of their variables and without assumptions, against the counts computed directly.
 
@@ -341,6 +342,10 @@ def make_case(rng):
     # The opt-in simplification, in half the cases: before the first solve, during search, or both.
     if rng.random() < 0.5:
         case["options"] += rng.choice([["preprocess"], ["inprocess"], ["preprocess", "inprocess"]])
+    # The opt-in focused/stable modes and tiered learnt clauses, each in half the cases.
+    for option in ("modes", "tiers"):
+        if rng.random() < 0.5:
+            case["options"].append(option)
     if mode == "proof":
         case["options"].append("proof")
         case["commands"].append(("s", []))

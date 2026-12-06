@@ -28,6 +28,8 @@ namespace {
     // A tiny first mode segment makes the focused/stable switch, the phase records, a stable-mode restart and the
     // learnt-clause vivification pass all run during the compilation.
     sat::solver_options options;
+    options.modes         = true;
+    options.tiers         = true;
     options.mode_interval = 4;
     sat::solver solver {sat::pigeonhole(5, 4), options};
     return solver.solve() == sat::status::unsatisfiable && solver.stats().mode_switches > 0;

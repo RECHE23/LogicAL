@@ -4,7 +4,7 @@
 //
 // Usage:
 //   sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]
-//                        [--no-modes] [--no-tiers] [--no-vivify]
+//                        [--modes] [--tiers] [--no-vivify]
 #include "common.hpp"
 
 #include <logical/sat/sat.hpp>
@@ -64,11 +64,11 @@ int main(int    argc,
     else if (arg == "--luby") {
       options.restarts = sat::restart_policy::luby;
     }
-    else if (arg == "--no-modes") {
-      options.modes = false;
+    else if (arg == "--modes") {
+      options.modes = true;
     }
-    else if (arg == "--no-tiers") {
-      options.tiers = false;
+    else if (arg == "--tiers") {
+      options.tiers = true;
     }
     else if (arg == "--simplify") {
       options.preprocess = true;

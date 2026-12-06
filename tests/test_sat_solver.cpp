@@ -457,7 +457,9 @@ TEST(focused_stable_modes_switch_rephase_and_keep_answers)
   // PHP(8, 7) crosses the first two mode segments: both switch directions and both rephase kinds (best phases,
   // then target phases) occur, and the answer is unchanged. With modes off, or under Luby restarts, the mode
   // machinery stays out of the way and no switch is counted.
-  sat::solver php {sat::pigeonhole(8, 7)};
+  sat::solver_options on;
+  on.modes = true;
+  sat::solver php {sat::pigeonhole(8, 7), on};
   EXPECT(php.solve() == sat::status::unsatisfiable);
   EXPECT(php.stats().mode_switches >= 2U);
   EXPECT(php.stats().rephases >= 2U);
@@ -476,13 +478,14 @@ TEST(focused_stable_modes_switch_rephase_and_keep_answers)
   EXPECT_EQ(luby_solver.stats().mode_switches, 0U);
   // A stable-mode entry with vivification off simply restarts.
   sat::solver_options no_vivify;
+  no_vivify.modes  = true;
   no_vivify.vivify = false;
   sat::solver no_vivify_solver {sat::pigeonhole(8, 7), no_vivify};
   EXPECT(no_vivify_solver.solve() == sat::status::unsatisfiable);
   EXPECT(no_vivify_solver.stats().mode_switches >= 1U);
   for (std::uint64_t seed {0}; seed < 6; ++seed) {
     const sat::cnf    formula    {sat::random_k_cnf(120, 500, 3, seed)};
-    sat::solver       with_modes {formula};
+    sat::solver       with_modes {formula, on};
     sat::solver       without    {formula, off};
     const sat::status answer     {with_modes.solve()};
     EXPECT(answer == without.solve());
@@ -495,9 +498,11 @@ TEST(focused_stable_modes_switch_rephase_and_keep_answers)
 
 TEST(three_tier_reduction_keeps_answers)
 {
-  // The tiered reduction (core / tier-2 / local, the default) and the legacy flat LBD sort both refute PHP(9, 8),
+  // The tiered reduction (core / tier-2 / local, opt-in) and the flat LBD sort (the default) both refute PHP(9, 8),
   // with reductions on the way.
-  sat::solver tiered {sat::pigeonhole(9, 8)};
+  sat::solver_options tiers_on;
+  tiers_on.tiers = true;
+  sat::solver tiered {sat::pigeonhole(9, 8), tiers_on};
   EXPECT(tiered.solve() == sat::status::unsatisfiable);
   EXPECT(tiered.stats().reductions > 0U);
   sat::solver_options flat;
@@ -525,6 +530,8 @@ TEST(stable_mode_vivification_can_close_a_query)
   gadget.add_clause({literal::positive(u), literal::positive(t), literal::positive(w)});
   gadget.add_clause({literal::positive(u), literal::positive(t), literal::negative(w)});
   sat::solver_options options;
+  options.modes         = true;
+  options.tiers         = true;
   options.mode_interval = 8;
   options.record_proof  = true;
   sat::solver                solver      {gadget, options};
@@ -581,6 +588,8 @@ TEST(stable_mode_vivification_skips_wide_low_lbd_clauses)
   wide.back() = literal::negative(88);
   gadget.add_clause(wide);
   sat::solver_options options;
+  options.modes         = true;
+  options.tiers         = true;
   options.mode_interval = 8;
   sat::solver              solver {gadget, options};
   std::vector<literal>     assumptions;

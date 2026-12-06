@@ -217,6 +217,13 @@ int main()
       else if (option == "inprocess") {
         current.options.inprocess = true;
       }
+      else if (option == "modes") {
+        current.options.modes         = true;
+        current.options.mode_interval = 16; // short segments, so that the small fuzz formulas switch modes
+      }
+      else if (option == "tiers") {
+        current.options.tiers = true;
+      }
       else if (option == "via-cnf") {
         current.via_cnf = true;
       }

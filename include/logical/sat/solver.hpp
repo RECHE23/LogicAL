@@ -5,16 +5,17 @@
  *
  *        Its one key idea: every structure a modern CDCL solver needs — two watched literals per clause, a clause
  *        arena, an activity heap, the trail — is built on `std::vector` alone, so the same solver decides a formula in
- *        a `static_assert` and in a program. The search follows the modern solvers: unit propagation with dedicated
- *        binary watch lists and blocking literals, 1-UIP conflict analysis with recursive clause minimisation, EVSIDS
- *        branching with phase saving, and an alternation of a focused mode (Glucose-style LBD moving-average restarts
- *        with blocking) and a stable mode (the same LBD trigger without blocking, a reluctant-doubling backstop,
- *        best-phase and target-phase records with periodic rephasing, and bounded vivification of the low-LBD learnt
- *        clauses at each entry); Luby restarts keep a single mode. The learnt clauses are reduced in three tiers: the glue core (LBD ≤ 2, kept, demoted to tier 2
- *        once idle), tier 2 (kept while used in conflict analysis) and the local tier, reduced by activity; a flat
- *        LBD-and-activity reduction remains available (`solver_options::tiers`). Assumptions, incremental clause
- *        addition, a conflict budget, the failed-assumption core and a DRAT proof make it a building block for the
- *        layers above.
+ *        a `static_assert` and in a program. The search is the classical one: unit propagation with dedicated binary
+ *        watch lists and blocking literals, 1-UIP conflict analysis with recursive clause minimisation, EVSIDS
+ *        branching with phase saving, Glucose-style (LBD moving-average) or Luby restarts, and periodic reduction of
+ *        the learnt clauses by literal block distance with glue-clause aging. Opt-in (`solver_options::modes`,
+ *        `solver_options::tiers`), it follows the modern solvers further: an alternation of a focused mode (Glucose
+ *        restarts with blocking) and a stable mode (the same LBD trigger without blocking, a reluctant-doubling
+ *        backstop, best-phase and target-phase records with periodic rephasing, and bounded vivification of the
+ *        low-LBD learnt clauses at each entry), and learnt clauses reduced in three tiers (the glue core, LBD ≤ 2,
+ *        kept and demoted to tier 2 once idle; tier 2, kept while used in conflict analysis; and the local tier,
+ *        reduced by activity). Assumptions, incremental clause addition, a conflict budget, the failed-assumption core
+ *        and a DRAT proof make it a building block for the layers above.
  */
 #ifndef LOGICAL_SAT_SOLVER_HPP
 #define LOGICAL_SAT_SOLVER_HPP
@@ -67,12 +68,13 @@ namespace logical::sat {
     std::uint32_t  reduce_increment {300};                     //!< Growth of the learnt-clause cap per reduction.
     std::uint64_t  blocking_after   {10000};                   //!< Conflicts before Glucose's restart blocking engages.
     bool           record_proof     {false};                   //!< Whether to record a DRAT proof (`solver::proof()`).
-    bool           modes            {true};                    //!< Whether to alternate focused and stable modes
-                                                               //!< (Glucose restarts only).
+    bool           modes            {false};                   //!< Whether to alternate focused and stable modes
+                                                               //!< (Glucose restarts only; off by default).
     std::uint64_t  mode_interval    {1024};                    //!< Conflicts of the first mode segment; the segment
                                                                //!< length doubles at every switch.
-    bool           tiers            {true};                    //!< Whether to reduce the learnt clauses by tiers
-                                                               //!< (core / tier-2 / local) rather than one LBD sort.
+    bool           tiers            {false};                   //!< Whether to reduce the learnt clauses by tiers
+                                                               //!< (core / tier-2 / local) rather than one LBD sort
+                                                               //!< (off by default).
     bool           preprocess       {false};                   //!< Whether to simplify before the first solve (off by default).
     bool           inprocess        {false};                   //!< Whether to simplify during search (off by default).
     bool           probe            {true};                    //!< Whether to run failed-literal probing.

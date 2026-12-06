@@ -8,6 +8,15 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 ## Unreleased
 
 ### Added
+
+- **Opt-in focused/stable modes and tiered learnt clauses in `logical::sat::solver`**: `solver_options::modes`
+  alternates a focused mode (Glucose restarts with blocking) and a stable mode (reluctant-doubling restarts, best and
+  target phases with rephasing, vivification of low-LBD learnt clauses at each entry); `solver_options::tiers`
+  reduces the learnt clauses in three tiers (core, tier 2, local). Both are off by default, and the default search
+  is unchanged. Measured on the lab box against the default (120 s timeout): SAT Competition group 13 → 13 solved
+  (one gained, FmlaEquivChain; one lost, an Ascon instance), PAR-2 −2%; graph-isomorphism and velev instances 3–10x
+  faster; the main SATLIB group 25% slower in total (random 3-SAT and sgen), the held-out group unchanged. `sat_runner`
+  takes `--modes` and `--tiers`.
 - **Arithmetic and aggregates in `logical::logic::datalog`**: `X is Expr` binds the value of an arithmetic
   expression over integers and already-bound variables (`+`, `-`, `*`, `//` truncating, `mod` floored, `min`,
   `max`, `abs`, unary minus; 64-bit checked, overflow and division or modulus by zero throw

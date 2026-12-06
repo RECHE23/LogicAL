@@ -2316,3 +2316,121 @@ TEST(csp_learning_direct_engine_explanations)
     }
   }
 }
+
+TEST(csp_learning_remaining_engine_branches)
+{
+  using csp::detail::atom;
+  using csp::detail::atom_op;
+  using csp::detail::engine;
+
+  // 1. for_each_prop_var in settle(): reified_linear fails directly under dom_wdeg solve_all.
+  {
+    csp::model m;
+    const var  b {m.bool_var()};
+    const var  x {m.int_var(0, 2)};
+    const var  y {m.int_var(0, 2)};
+    m.imply(b, x == 1);
+    m.reify(b, x + y == 0);
+    csp::solve_options opts;
+    opts.variables = csp::variable_selection::dom_wdeg;
+    opts.values    = csp::value_selection::max;
+    const auto all {csp::solve_all(m, opts)};
+    EXPECT_EQ(all.solutions.size(), 8U);
+  }
+
+  // 2. Clause minimization with mixed int+bool `prev_atoms_` and a Boolean propagated by a mixed int+bool learnt
+  //    clause (covers `is_bool_ == 0` in `minimize_conflict_atoms` and `is_bool_lit_redundant`).
+  {
+    csp::model m;
+    const var  x  {m.int_var(0, 5)};
+    const var  y  {m.int_var(0, 5)};
+    const var  z  {m.int_var(0, 5)};
+    const var  u  {m.int_var(0, 5)};
+    const var  v  {m.int_var(0, 5)};
+    const var  b  {m.bool_var()};
+    const var  p  {m.bool_var()};
+    const var  q  {m.bool_var()};
+    const var  r  {m.bool_var()};
+    const var  s1 {m.bool_var()};
+    const var  s2 {m.bool_var()};
+    m.add(x + y + z <= 5);
+    m.clause({b, p}, {});
+    m.clause({b, q}, {});
+    m.imply(p, y >= 2);
+    m.imply(q, z >= 2);
+    m.add(x + 2 * b + u + v <= 7);
+    m.clause({s1}, {r});
+    m.clause({s2}, {r});
+    m.imply(s1, u >= 2);
+    m.imply(s2, v >= 2);
+    engine e {m};
+    EXPECT(e.propagate());
+    e.finish_root(true);
+    e.set_level(1);
+    e.decide(atom {.var = x.id, .op = atom_op::ge, .val = 2});
+    EXPECT(e.propagate());
+    const std::size_t m1 {e.mark()};
+    const std::size_t p1 {e.prop_trail_mark()};
+    e.set_level(2);
+    e.decide(atom {.var = b.id, .op = atom_op::eq, .val = 0});
+    EXPECT(!e.propagate());
+    const auto ca1 {e.analyze_conflict()};
+    EXPECT(!ca1.unsat);
+    EXPECT_EQ(ca1.backjump_level, 1U);
+    e.undo_to(m1, p1, 1);
+    EXPECT(e.assert_learnt(ca1.clause_id, ca1.assert_atom));
+    EXPECT(e.propagate());
+    e.set_level(2);
+    e.decide(atom {.var = r.id, .op = atom_op::eq, .val = 1});
+    EXPECT(!e.propagate());
+    const auto ca2 {e.analyze_conflict()};
+    EXPECT(!ca2.unsat);
+  }
+
+  // 3. sync_equal: both domains > 64 values, and > 64 paired with <= 64 failing in the second loop.
+  {
+    csp::model m;
+    const var  i  {m.bool_var()};
+    const var  x0 {m.int_var(0, 80)};
+    const var  x1 {m.int_var(0, 80)};
+    const var  y  {m.int_var(0, 80)};
+    m.element_var(i, {x0, x1}, y);
+    m.add(i == 0);
+    EXPECT(csp::solve(m).status == csp::status::satisfiable);
+  }
+  {
+    csp::model m;
+    const var  d {m.bool_var()};
+    const var  i {m.bool_var()};
+    values     y_vals;
+    for (std::int64_t val {0}; val <= 100; ++val) {
+      if (val != 1 && val != 99) {
+        y_vals.push_back(val);
+      }
+    }
+    const var x0 {m.int_var(0, 100)};
+    const var x1 {m.int_var(values {1, 50, 99})};
+    const var y  {m.int_var(y_vals)};
+    m.imply(d, y != 50);
+    m.imply(d, i == 1);
+    m.element_var(i, {x0, x1}, y);
+    engine e {m};
+    EXPECT(e.propagate());
+    e.finish_root(true);
+    e.set_level(1);
+    e.decide(atom {.var = d.id, .op = atom_op::eq, .val = 1});
+    EXPECT(!e.propagate());
+    const auto ca {e.analyze_conflict()};
+    EXPECT(!ca.unsat);
+  }
+
+  // 4. product_factor: `!restrict_min(x, x_min, 0)` reached when z is aliased with x (`x == x * y`).
+  {
+    csp::model m;
+    const var  x {m.int_var(-2, -1)};
+    const var  y {m.int_var(1, 2)};
+    m.times(x, x, y);
+    m.add(y == 2);
+    EXPECT(csp::solve(m).status == csp::status::unsatisfiable);
+  }
+}

@@ -305,6 +305,9 @@ def cp_solve(model, with_objective=True):
         (m.Minimize if model["obj"][0] == "minimize" else m.Maximize)(expr)
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 1
+    # CP-SAT 9.15's dual presolve reductions can certify a wrong optimum (google/or-tools#5552, fixed after 9.15;
+    # seed 2718 hit it); keeping every feasible solution in presolve turns them off.
+    solver.parameters.keep_all_feasible_solutions_in_presolve = True
     solver.parameters.max_time_in_seconds = 30
     st = solver.Solve(m)
     if st == cp_model.INFEASIBLE:

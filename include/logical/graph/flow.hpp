@@ -29,8 +29,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
-#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -136,12 +134,16 @@ namespace logical::graph {
         return high || excess_lo[v] > cap ? cap : excess_lo[v];
       }
 
-      constexpr void check_sink_overflow() const
+      [[nodiscard]] constexpr std::int64_t check_sink_value() const
       {
-        constexpr std::uint64_t ceiling {static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())};
-        if ((!excess_hi.empty() && excess_hi[sink] != 0) || excess_lo[sink] > ceiling) {
-          throw std::out_of_range("logical::graph::max_flow: the flow's value exceeds std::int64_t");
+        const char* const msg {"logical::graph::max_flow: the flow's value exceeds std::int64_t"};
+        if (!excess_hi.empty() && excess_hi[sink] != 0) {
+          throw std::out_of_range(msg);
         }
+        const std::uint64_t third {excess_lo[sink] / std::uint64_t {3}};
+        const auto          part  {static_cast<std::int64_t>(third)};
+        const auto          rem   {static_cast<std::int64_t>(excess_lo[sink] - (std::uint64_t {2} *third))};
+        return checked_add(part, checked_add(part, rem, msg), msg);
       }
 
       constexpr void enqueue_active(std::uint32_t w)
@@ -823,6 +825,7 @@ namespace logical::graph {
       }
     }
 
+    std::int64_t flow_value {0};
     if (solver.init_relabel()) {
       // Saturate every outgoing arc of `source` that leads to a vertex able to reach `sink`.
       const auto nbrs {g.neighbors(source)};
@@ -848,7 +851,7 @@ namespace logical::graph {
         }
       }
       solver.run_phase1();
-      solver.check_sink_overflow();
+      flow_value = solver.check_sink_value();
       solver.run_phase2();
     }
 
@@ -908,7 +911,7 @@ namespace logical::graph {
     }
 
     flow_result result;
-    result.value = static_cast<std::int64_t>(solver.excess_lo[sink]);
+    result.value = flow_value;
     result.flow  = std::move(solver.flow);
     result.source_side.reserve(solver.queue.size());
     for (std::uint32_t v {0}; v < solver.n; ++v) {

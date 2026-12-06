@@ -1,24 +1,17 @@
 /*!
  * \file engine.hpp
  * \brief The propagation engine of the constraint solver: the model's constraints compiled into propagators, woken by
- *        domain events and run to a fixed point.
+ *        domain events and run to a fixed point, with lazy clause generation (1-UIP conflict analysis, learnt atom
+ *        nogoods on two watched atoms, and backtrackable propagation trail).
  *
  *        Its one key idea: a propagator is a plain record (a kind, its variables and integers in shared pools)
  *        dispatched by a `switch`, with no virtual call or function object, so that the whole engine is a literal
- *        type the compiler can run. Equivalent variables (`x == y`) are unified at compile time, Boolean clauses run on
- *        dedicated watched-literal lists with blocking literals, each remaining variable lists the propagators to wake
- *        and the event each waits for, and the queue has four priority bands, cheap propagators first.
- *
- *        Filtering strength, per constraint kind: linear `<=`, `==` bounds consistency, `!=` forward checking;
- *        reified linear: the constraint or its negation once `b` is fixed, `b` fixed once the constraint is entailed or
- *        disentailed by the bounds (or domain for unary/binary equalities); `all_different`: domain consistency
- *        (Régin: value elimination, `|D| > k` skip, Hopcroft-Karp matching, free-value reachability and Tarjan SCC),
- *        bounds consistency (Hall intervals) or value elimination; `element`, `table` (compact-table with sparse active
- *        words and residues), `abs`: domain consistency; `var_element`: bounds and small-domain consistency; `clause`:
- *        unit propagation on two watched literals; `minimum`, `maximum`, `times`: bounds consistency.
- *        The domain-consistency claims hold for a constraint over distinct variables. A variable in several
- *        positions is filtered soundly but through a relaxation (each position taken as its own variable), and its
- *        propagator is then rerun until nothing changes rather than trusted to be its own fixed point.
+ *        type the compiler can run. Equivalent variables (`x == y`) are unified at compile time, Boolean clauses and
+ *        learnt atom nogoods run on dedicated watched-literal lists with blocking literals, each remaining variable
+ *        lists the propagators to wake and the event each waits for, and the queue has four priority bands, cheap
+ *        propagators first. During conflict-driven solving, domain changes record lazy reasons on the propagation
+ *        trail and conflict analysis walks backward undoing the trail to the exact state of each inference, computing
+ *        a 1-UIP asserting nogood clause.
  */
 #ifndef LOGICAL_CSP_ENGINE_HPP
 #define LOGICAL_CSP_ENGINE_HPP
@@ -70,6 +63,82 @@ namespace logical::csp::detail {
   //! \brief No propagator.
   inline constexpr std::uint32_t no_prop {~std::uint32_t {0}};
 
+  //! \brief Atomic domain relation used in lazy clause generation.
+  enum class atom_op : std::uint8_t
+  {
+    ge, //!< `var >= val`.
+    le, //!< `var <= val`.
+    eq, //!< `var == val`.
+    ne, //!< `var != val`.
+  };
+
+  //! \brief An atomic constraint on one canonical variable.
+  struct atom
+  {
+    std::uint32_t var {0};
+    atom_op       op  {atom_op::eq};
+    std::int64_t  val {0};
+
+    [[nodiscard]] constexpr bool operator==(const atom& o) const noexcept
+    {
+      return var == o.var && op == o.op && val == o.val;
+    }
+  };
+
+  //! \brief What produced a domain reduction on the propagation trail.
+  enum class reason_kind : std::uint8_t
+  {
+    decision,      //!< A branching decision.
+    propagator,    //!< A model propagator in `props_`.
+    learnt_clause, //!< A learnt nogood clause in `learnts_`.
+  };
+
+  //! \brief One recorded domain reduction on the propagation trail for lazy conflict explanation.
+  struct trail_event
+  {
+    std::uint32_t var            {0};
+    atom_op       op             {atom_op::eq};
+    std::int64_t  val            {0};
+    std::uint32_t level          {0};
+    reason_kind   rkind          {reason_kind::decision};
+    std::uint32_t reason_id      {no_prop};
+    std::uint32_t aux            {0};
+    std::size_t   store_before   {0};
+    std::size_t   store_after    {0};
+    std::int64_t  old_min        {0};
+    std::int64_t  old_max        {0};
+    std::uint32_t old_size       {0};
+    std::uint32_t prev_var_event {no_prop};
+  };
+
+  //! \brief Header of one learnt disjunctive nogood clause whose literals live in `learnt_pool_[begin, begin + size)`.
+  struct learnt_header
+  {
+    std::size_t   begin    {0};
+    std::uint32_t size     {0};
+    std::uint32_t lbd      {0};
+    double        activity {0.0};
+    bool          deleted  {false};
+  };
+
+  //! \brief Watcher for an integer or Boolean atom inside a learnt clause.
+  struct atom_watch
+  {
+    std::uint32_t clause_id {0};
+    bool          is_binary {false};
+    atom          watched   {};
+    atom          blocker   {};
+  };
+
+  //! \brief Result of 1-UIP conflict analysis.
+  struct conflict_analysis
+  {
+    bool          unsat          {false}; //!< True if conflict resolved to level 0 (problem unsatisfiable).
+    std::uint32_t backjump_level {0};     //!< Target decision level to backjump to.
+    std::uint32_t clause_id      {no_prop}; //!< Learnt clause index (`no_prop` for a root unit).
+    atom          assert_atom    {};      //!< The asserting UIP literal to enforce at `backjump_level`.
+  };
+
   //! \brief One propagator: its kind and the ranges of its variables and integers in the engine's pools.
   struct propagator
   {
@@ -105,32 +174,32 @@ namespace logical::csp::detail {
   //! \brief Column mapping from domain values to support-bitset row indices in a compact-table propagator.
   struct table_column
   {
-    bool                       dense {true}; //!< Direct table lookup when true, sorted binary search otherwise.
-    std::int64_t               low   {0};    //!< Lowest indexed value (dense mode).
-    std::int64_t               high  {0};    //!< Highest indexed value (dense mode).
-    std::vector<std::uint32_t> dense_rows;   //!< `value - low -> row` (`no_prop` when unsupported).
-    std::vector<std::int64_t>  sparse_vals;  //!< Sorted supported values (sparse mode).
-    std::vector<std::uint32_t> sparse_rows;  //!< Parallel row indices (sparse mode).
+    bool                       dense {true};
+    std::int64_t               low   {0};
+    std::int64_t               high  {0};
+    std::vector<std::uint32_t> dense_rows;
+    std::vector<std::int64_t>  sparse_vals;
+    std::vector<std::uint32_t> sparse_rows;
   };
 
-  //! \brief The data of a compact-table propagator: compressed value-to-row maps, support bitsets, sparse active
-  //!        words and per-row support residues.
+  //! \brief The data of a compact-table propagator.
   struct table_data
   {
-    std::size_t                words           {0}; //!< Words per bitset of tuples.
-    std::size_t                live_begin      {0}; //!< The live tuples' first word in the backtrackable state.
-    std::size_t                limit_state     {0}; //!< State word holding the active non-zero word count.
-    std::size_t                last_size_begin {0}; //!< First state word holding each column's last domain size.
-    std::vector<table_column>  cols;                //!< Per-column value-to-row lookup.
-    std::vector<std::uint64_t> supports;            //!< The support bitsets, `words` per row.
-    std::vector<std::size_t>   active;              //!< Permutation of word indices; `[0, limit)` are non-zero.
-    std::vector<std::size_t>   residue;             //!< Per-row last supporting word hint (not trailed).
+    std::size_t                words           {0};
+    std::size_t                kept            {0};
+    std::size_t                live_begin      {0};
+    std::size_t                limit_state     {0};
+    std::size_t                last_size_begin {0};
+    std::vector<table_column>  cols;
+    std::vector<std::uint64_t> supports;
+    std::vector<std::size_t>   active;
+    std::vector<std::size_t>   residue;
   };
 
-  //! \brief Pre-sorted `(value, 0-based index)` pairs for an `element` propagator, avoiding per-run sorting.
+  //! \brief Pre-sorted `(value, 0-based index)` pairs for an `element` propagator.
   struct element_data
   {
-    std::vector<std::pair<std::int64_t, std::int64_t>> pairs; //!< `(values[i], i)` sorted by value then index.
+    std::vector<std::pair<std::int64_t, std::int64_t>> pairs;
   };
 
   //! \brief Whether a constraint holds, fails or is open under the current domains.
@@ -142,7 +211,8 @@ namespace logical::csp::detail {
   };
 
   /*!
-   * \brief The domains of a model's variables and its constraints as propagators, with the queue that runs them.
+   * \brief The domains of a model's variables and its constraints as propagators, with the queue that runs them and
+   *        optional lazy clause generation.
    */
   class engine
   {
@@ -150,12 +220,21 @@ namespace logical::csp::detail {
 
     //! \brief Compiles \p m: unifies equivalent variables, compiles each constraint into a propagator, and queues all.
     constexpr explicit engine(const model& m)
-      : store_ {m.domains()}, watches_(m.var_count()), lit_watches_(m.var_count() * 2U), rep_(m.var_count())
+      : store_ {m.domains()}, watches_(m.var_count()), lit_watches_(m.var_count() * 2U),
+        learnt_bool_watches_(m.var_count() * 2U), learnt_int_watches_(m.var_count()),
+        learnt_int_queued_(m.var_count(), 0), rep_(m.var_count()), is_bool_(m.var_count(), 0),
+        var_event_head_(m.var_count(), no_prop), root_min_(m.var_count(), 0), root_max_(m.var_count(), 0),
+        conflict_var_mark_(m.var_count(), 0), in_conflict_mark_(m.var_count(), 0)
     {
       for (std::uint32_t x {0}; x < m.var_count(); ++x) {
         rep_[x] = x;
       }
       unify_equivalences(m);
+      for (std::uint32_t x {0}; x < m.var_count(); ++x) {
+        if (rep_[x] == x && store_.min(x) >= 0 && store_.max(x) <= 1) {
+          is_bool_[x] = 1;
+        }
+      }
       for (const constraint& c : m.constraints()) {
         compile(c);
       }
@@ -172,7 +251,7 @@ namespace logical::csp::detail {
         objective_ = add_prop(remapped, prop_kind::linear_le, 1, true);
         watch_all(objective_, on_bounds);
       }
-      queued_ = dynamic_bitset(props_.size(), true);
+      queued_.assign(props_.size(), 1);
     }
 
     //! \brief The domains.
@@ -225,6 +304,12 @@ namespace logical::csp::detail {
       }
     }
 
+    //! \brief The variables touched during the most recent conflict analysis.
+    [[nodiscard]] constexpr const std::vector<std::uint32_t>& conflict_vars() const noexcept
+    {
+      return conflict_vars_;
+    }
+
     //! \brief The objective's propagator (`Σ c·x <= bound`), or `no_prop`.
     [[nodiscard]] constexpr std::uint32_t objective() const noexcept
     {
@@ -238,16 +323,72 @@ namespace logical::csp::detail {
       enqueue(objective_);
     }
 
+    //! \brief Snapshots root bounds after initial propagation and enables lazy clause recording when `enable` is true.
+    constexpr void finish_root(bool enable_learning) noexcept
+    {
+      for (std::uint32_t x {0}; x < store_.var_count(); ++x) {
+        if (rep_[x] == x) {
+          root_min_[x] = store_.min(x);
+          root_max_[x] = store_.max(x);
+        }
+      }
+      recording_ = enable_learning;
+    }
+
+    //! \brief Sets the current search decision level.
+    constexpr void set_level(std::uint32_t level) noexcept
+    {
+      decision_level_ = level;
+    }
+
+    //! \brief The current position of the propagation trail.
+    [[nodiscard]] constexpr std::size_t prop_trail_mark() const noexcept
+    {
+      return prop_trail_.size();
+    }
+
+    //! \brief Records and applies a branching decision atom at the current decision level.
+    constexpr void decide(atom a)
+    {
+      cur_rkind_ = reason_kind::decision;
+      cur_rid_   = no_prop;
+      (void)enforce_atom(a, 0);
+    }
+
+    //! \brief Enforces the asserting literal of a newly learnt clause (or root unit when `cid == no_prop`).
+    constexpr bool assert_learnt(std::uint32_t cid,
+                                 atom          a)
+    {
+      cur_rkind_ = cid == no_prop ? reason_kind::decision : reason_kind::learnt_clause;
+      cur_rid_   = cid;
+      return enforce_atom(a, 0);
+    }
+
+    //! \brief Undoes the propagation trail back to `prop_pos` and the domain store back to `store_pos`, setting level.
+    constexpr void undo_to(std::size_t   store_pos,
+                           std::size_t   prop_pos,
+                           std::uint32_t level) noexcept
+    {
+      while (prop_trail_.size() > prop_pos) {
+        const trail_event& e {prop_trail_.back()};
+        var_event_head_[e.var] = e.prev_var_event;
+        prop_trail_.pop_back();
+      }
+      store_.undo(store_pos);
+      decision_level_ = level;
+      clear_queues();
+    }
+
     //! \brief Queues propagator `p` unless it is queued already.
     constexpr void enqueue(std::uint32_t p)
     {
-      if (!queued_.test(p)) {
-        queued_.set(p);
+      if (queued_[p] == 0U) {
+        queued_[p] = 1;
         queue_[props_[p].band].push_back(p);
       }
     }
 
-    //! \brief Runs the queued propagators to a fixed point; false on a failure (the queue is then emptied).
+    //! \brief Runs the queued propagators and watched clauses to a fixed point; false on failure.
     constexpr bool propagate()
     {
       if (root_unsat_) {
@@ -257,6 +398,13 @@ namespace logical::csp::detail {
       while (true) {
         if (clause_head_ < clause_queue_.size()) {
           if (!propagate_clauses()) {
+            clear_queues();
+            return false;
+          }
+          continue;
+        }
+        if (learnt_bool_head_ < learnt_bool_queue_.size() || learnt_int_head_ < learnt_int_queue_.size()) {
+          if (!propagate_learnts()) {
             clear_queues();
             return false;
           }
@@ -274,45 +422,306 @@ namespace logical::csp::detail {
           queue_[band].clear();
           head_[band] = 0;
         }
-        queued_.reset(p);
-        current_ = p;
+        queued_[p]     = 0;
+        current_       = p;
+        cur_rkind_     = reason_kind::propagator;
+        cur_rid_       = p;
+        fail_has_atom_ = false;
         ++propagations_;
         const bool ok {run(props_[p])};
         current_ = no_prop;
         if (!ok) {
           failed_ = p;
+          if (!fail_has_atom_) {
+            fail_rkind_ = reason_kind::propagator;
+            fail_rid_   = p;
+          }
           clear_queues();
           return false;
         }
       }
     }
 
+    //! \brief Performs 1-UIP conflict analysis on the current conflict, learns the resulting nogood clause, and
+    //!        returns the backjump level and asserting atom (or `unsat` when resolved to level 0).
+    [[nodiscard]] constexpr conflict_analysis analyze_conflict()
+    {
+      conflict_vars_.clear();
+      ++conflict_stamp_;
+      if (conflict_stamp_ == 0U) {
+        std::ranges::fill(conflict_var_mark_, 0);
+        std::ranges::fill(in_conflict_mark_, 0);
+        conflict_stamp_ = 1;
+      }
+      cur_atoms_.clear();
+      prev_atoms_.clear();
+      std::uint32_t analyze_level {decision_level_};
+
+      // Extract initial conflict antecedents (all currently TRUE in `store_`).
+      raw_lits_.clear();
+      if (fail_has_atom_) {
+        raw_lits_.push_back(negate_canon(fail_atom_));
+        explain_reason(fail_rkind_, fail_rid_, fail_aux_, fail_atom_, fail_atom_, raw_lits_);
+      }
+      else {
+        explain_direct_conflict(fail_rkind_, fail_rid_, fail_aux_, raw_lits_);
+      }
+      if (fail_rkind_ == reason_kind::learnt_clause) {
+        bump_learnt_activity(fail_rid_);
+      }
+      for (const atom a : raw_lits_) {
+        add_conflict_atom(a, analyze_level);
+      }
+
+      // Walk backward along `prop_trail_`, undoing each event before explaining it so `store_` matches the exact
+      // state when the event was inferred.
+      while (true) {
+        if (cur_atoms_.empty()) {
+          if (prev_atoms_.empty()) {
+            return conflict_analysis {.unsat = true};
+          }
+          std::uint32_t max_lvl {0};
+          for (const prev_atom& pa : prev_atoms_) {
+            max_lvl = std::max(max_lvl, pa.level);
+          }
+          analyze_level = max_lvl;
+          std::size_t write {0};
+          for (std::size_t i {0}; i < prev_atoms_.size(); ++i) {
+            if (prev_atoms_[i].level == analyze_level) {
+              cur_atoms_.push_back(prev_atoms_[i].a);
+            }
+            else {
+              prev_atoms_[write++] = prev_atoms_[i];
+            }
+          }
+          prev_atoms_.resize(write);
+          while (!prop_trail_.empty() && prop_trail_.back().level > analyze_level) {
+            undo_one_event();
+          }
+        }
+        if (cur_atoms_.size() == 1U) {
+          break;
+        }
+        const trail_event e {prop_trail_.back()};
+        if (e.rkind == reason_kind::decision) {
+          undo_one_event();
+          raw_lits_.clear();
+          for (const atom trig : cur_atoms_) {
+            if (trig.op == atom_op::eq && e.op != atom_op::eq) {
+              const atom g {.var = trig.var, .op = atom_op::ge, .val = trig.val};
+              const atom l {.var = trig.var, .op = atom_op::le, .val = trig.val};
+              if (atom_truth(g) == truth::holds) {
+                raw_lits_.push_back(g);
+              }
+              else {
+                bridge_event_to_atom(e, g, raw_lits_);
+              }
+              if (atom_truth(l) == truth::holds) {
+                raw_lits_.push_back(l);
+              }
+              else {
+                bridge_event_to_atom(e, l, raw_lits_);
+              }
+            }
+            else {
+              bridge_event_to_atom(e, trig, raw_lits_);
+            }
+          }
+          cur_atoms_.clear();
+          for (const atom b : raw_lits_) {
+            add_conflict_atom(b, analyze_level);
+          }
+          cur_atoms_.push_back(canon_atom(atom {.var = e.var, .op = e.op, .val = e.val}));
+          break;
+        }
+        undo_one_event();
+
+        triggered_.clear();
+        std::size_t keep {0};
+        for (std::size_t i {0}; i < cur_atoms_.size(); ++i) {
+          const atom a {cur_atoms_[i]};
+          if (a.var == e.var && atom_truth(a) != truth::holds) {
+            triggered_.push_back(a);
+          }
+          else {
+            cur_atoms_[keep++] = a;
+          }
+        }
+        cur_atoms_.resize(keep);
+        if (triggered_.empty()) {
+          continue;
+        }
+        if (is_bool_[e.var] != 0U) {
+          in_conflict_mark_[e.var] = 0;
+        }
+
+        if (e.rkind == reason_kind::learnt_clause) {
+          bump_learnt_activity(e.reason_id);
+        }
+        mark_conflict_var(e.var);
+
+        raw_lits_.clear();
+        bool        need_explain  {false};
+        std::size_t matched_count {0};
+        atom        target_for_e  {.var = e.var, .op = e.op, .val = e.val};
+        for (const atom trig : triggered_) {
+          if (trig.op == atom_op::eq && e.op != atom_op::eq) {
+            const atom g {.var = trig.var, .op = atom_op::ge, .val = trig.val};
+            const atom l {.var = trig.var, .op = atom_op::le, .val = trig.val};
+            if (atom_truth(g) == truth::holds) {
+              raw_lits_.push_back(g);
+            }
+            else {
+              bridge_event_to_atom(e, g, raw_lits_);
+              need_explain = true;
+              ++matched_count;
+              target_for_e = g;
+            }
+            if (atom_truth(l) == truth::holds) {
+              raw_lits_.push_back(l);
+            }
+            else {
+              bridge_event_to_atom(e, l, raw_lits_);
+              need_explain = true;
+              ++matched_count;
+              target_for_e = l;
+            }
+          }
+          else {
+            bridge_event_to_atom(e, trig, raw_lits_);
+            need_explain = true;
+            ++matched_count;
+            target_for_e = trig;
+          }
+        }
+        if (need_explain) {
+          const atom e_atom {.var = e.var, .op = e.op, .val = e.val};
+          const bool can_lift {matched_count == 1U && target_for_e.op == e.op
+                               && ((e.op == atom_op::ge && target_for_e.val <= e.val)
+                                   || (e.op == atom_op::le && target_for_e.val >= e.val))};
+          explain_reason(e.rkind, e.reason_id, e.aux, e_atom, can_lift ? target_for_e : e_atom, raw_lits_);
+        }
+        for (const atom b : raw_lits_) {
+          add_conflict_atom(b, analyze_level);
+        }
+      }
+
+      const atom uip         {cur_atoms_[0]};
+      const atom assert_lit  {negate_canon(uip)};
+      mark_conflict_var(uip.var);
+
+      if (prev_atoms_.empty()) {
+        decay_learnt_activity();
+        return conflict_analysis {.unsat = false, .backjump_level = 0, .clause_id = no_prop, .assert_atom = assert_lit};
+      }
+
+      // Find the second-highest decision level (`bj_level`) and place one of its literals in slot 1.
+      std::uint32_t bj_level {0};
+      std::size_t   bj_idx   {0};
+      for (std::size_t i {0}; i < prev_atoms_.size(); ++i) {
+        if (prev_atoms_[i].level > bj_level) {
+          bj_level = prev_atoms_[i].level;
+          bj_idx   = i;
+        }
+      }
+      if (bj_idx != 0U) {
+        std::swap(prev_atoms_[0], prev_atoms_[bj_idx]);
+      }
+
+      // Compute LBD (distinct decision levels in the learnt clause).
+      lbd_levels_.clear();
+      lbd_levels_.push_back(analyze_level);
+      for (const prev_atom& pa : prev_atoms_) {
+        lbd_levels_.push_back(pa.level);
+      }
+      std::ranges::sort(lbd_levels_);
+      const auto uniq_end {std::ranges::unique(lbd_levels_)};
+      const auto lbd      {static_cast<std::uint32_t>(uniq_end.begin() - lbd_levels_.begin())};
+
+      if (active_learnts_ >= reduce_limit_) {
+        reduce_learnts();
+      }
+      const std::size_t   pool_begin {learnt_pool_.size()};
+      const auto          sz         {static_cast<std::uint32_t>(1U + prev_atoms_.size())};
+      learnt_pool_.push_back(assert_lit);
+      for (const prev_atom& pa : prev_atoms_) {
+        learnt_pool_.push_back(negate_canon(pa.a));
+      }
+      const auto cid {static_cast<std::uint32_t>(learnts_.size())};
+      learnts_.push_back(learnt_header {
+        .begin    = pool_begin,
+        .size     = sz,
+        .lbd      = lbd,
+        .activity = clause_inc_,
+        .deleted  = false,
+      });
+      ++active_learnts_;
+      const bool bin {sz == 2U};
+      attach_learnt_watch(cid, bin, learnt_pool_[pool_begin], learnt_pool_[pool_begin + 1U]);
+      attach_learnt_watch(cid, bin, learnt_pool_[pool_begin + 1U], learnt_pool_[pool_begin]);
+
+      decay_learnt_activity();
+      return conflict_analysis {.unsat = false, .backjump_level = bj_level, .clause_id = cid, .assert_atom = assert_lit};
+    }
+
     //! \brief Removes `v` from `x`'s domain, waking its watchers; false if the domain would empty.
     constexpr bool remove(std::uint32_t x,
-                          std::int64_t  v)
+                          std::int64_t  v,
+                          std::uint32_t aux = 0)
     {
-      return note(x, store_.remove(x, v));
+      if (!store_.contains(x, v)) {
+        return true;
+      }
+      const std::size_t   mb       {store_.mark()};
+      const std::int64_t  old_min  {store_.min(x)};
+      const std::int64_t  old_max  {store_.max(x)};
+      const std::uint32_t old_size {store_.size(x)};
+      return finish_change(x, atom_op::ne, v, aux, mb, old_min, old_max, old_size, store_.remove(x, v));
     }
 
     //! \brief Removes from `x`'s domain every value below `lo`; false if the domain would empty.
     constexpr bool restrict_min(std::uint32_t x,
-                                std::int64_t  lo)
+                                std::int64_t  lo,
+                                std::uint32_t aux = 0)
     {
-      return note(x, store_.restrict_min(x, lo));
+      if (lo <= store_.min(x)) {
+        return true;
+      }
+      const std::size_t   mb       {store_.mark()};
+      const std::int64_t  old_min  {store_.min(x)};
+      const std::int64_t  old_max  {store_.max(x)};
+      const std::uint32_t old_size {store_.size(x)};
+      return finish_change(x, atom_op::ge, lo, aux, mb, old_min, old_max, old_size, store_.restrict_min(x, lo));
     }
 
     //! \brief Removes from `x`'s domain every value above `hi`; false if the domain would empty.
     constexpr bool restrict_max(std::uint32_t x,
-                                std::int64_t  hi)
+                                std::int64_t  hi,
+                                std::uint32_t aux = 0)
     {
-      return note(x, store_.restrict_max(x, hi));
+      if (hi >= store_.max(x)) {
+        return true;
+      }
+      const std::size_t   mb       {store_.mark()};
+      const std::int64_t  old_min  {store_.min(x)};
+      const std::int64_t  old_max  {store_.max(x)};
+      const std::uint32_t old_size {store_.size(x)};
+      return finish_change(x, atom_op::le, hi, aux, mb, old_min, old_max, old_size, store_.restrict_max(x, hi));
     }
 
     //! \brief Reduces `x`'s domain to `{v}`; false if `v` is not in it.
     constexpr bool assign(std::uint32_t x,
-                          std::int64_t  v)
+                          std::int64_t  v,
+                          std::uint32_t aux = 0)
     {
-      return note(x, store_.assign(x, v));
+      if (store_.fixed(x) && store_.min(x) == v) {
+        return true;
+      }
+      const std::size_t   mb       {store_.mark()};
+      const std::int64_t  old_min  {store_.min(x)};
+      const std::int64_t  old_max  {store_.max(x)};
+      const std::uint32_t old_size {store_.size(x)};
+      return finish_change(x, atom_op::eq, v, aux, mb, old_min, old_max, old_size, store_.assign(x, v));
     }
 
     //! \brief The current position of the trail.
@@ -328,6 +737,1374 @@ namespace logical::csp::detail {
     }
 
   private:
+
+    struct prev_atom
+    {
+      atom          a     {};
+      std::uint32_t level {0};
+    };
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Atomic helpers
+    // ---------------------------------------------------------------------------------------------------------------
+
+    [[nodiscard]] constexpr atom canon_atom(atom a) const noexcept
+    {
+      if (is_bool_[a.var] != 0U) {
+        if (a.op == atom_op::ge && a.val == 1) {
+          return atom {.var = a.var, .op = atom_op::eq, .val = 1};
+        }
+        if (a.op == atom_op::le && a.val == 0) {
+          return atom {.var = a.var, .op = atom_op::eq, .val = 0};
+        }
+        if (a.op == atom_op::ne && a.val == 0) {
+          return atom {.var = a.var, .op = atom_op::eq, .val = 1};
+        }
+        if (a.op == atom_op::ne && a.val == 1) {
+          return atom {.var = a.var, .op = atom_op::eq, .val = 0};
+        }
+      }
+      return a;
+    }
+
+    [[nodiscard]] constexpr atom negate_canon(atom a) const noexcept
+    {
+      switch (a.op) {
+        case atom_op::ge:
+          return canon_atom(atom {.var = a.var, .op = atom_op::le, .val = a.val - 1});
+        case atom_op::le:
+          return canon_atom(atom {.var = a.var, .op = atom_op::ge, .val = a.val + 1});
+        case atom_op::eq:
+          return canon_atom(atom {.var = a.var, .op = atom_op::ne, .val = a.val});
+        default: // atom_op::ne
+          return canon_atom(atom {.var = a.var, .op = atom_op::eq, .val = a.val});
+      }
+    }
+
+    [[nodiscard]] constexpr truth atom_truth(atom a) const noexcept
+    {
+      switch (a.op) {
+        case atom_op::ge:
+          if (store_.min(a.var) >= a.val) {
+            return truth::holds;
+          }
+          return store_.max(a.var) < a.val ? truth::fails : truth::open;
+        case atom_op::le:
+          if (store_.max(a.var) <= a.val) {
+            return truth::holds;
+          }
+          return store_.min(a.var) > a.val ? truth::fails : truth::open;
+        case atom_op::eq:
+          if (store_.fixed(a.var) && store_.min(a.var) == a.val) {
+            return truth::holds;
+          }
+          return !store_.contains(a.var, a.val) ? truth::fails : truth::open;
+        default: // atom_op::ne
+          if (!store_.contains(a.var, a.val)) {
+            return truth::holds;
+          }
+          return store_.fixed(a.var) && store_.min(a.var) == a.val ? truth::fails : truth::open;
+      }
+    }
+
+    constexpr bool enforce_atom(atom          a,
+                                std::uint32_t aux)
+    {
+      switch (a.op) {
+        case atom_op::ge:
+          return restrict_min(a.var, a.val, aux);
+        case atom_op::le:
+          return restrict_max(a.var, a.val, aux);
+        case atom_op::eq:
+          return assign(a.var, a.val, aux);
+        default: // atom_op::ne
+          return remove(a.var, a.val, aux);
+      }
+    }
+
+    // Whether atom `strong` logically implies atom `weak` on the same variable.
+    [[nodiscard]] static constexpr bool atom_implies(atom strong,
+                                                     atom weak) noexcept
+    {
+      if (strong.var != weak.var) {
+        return false;
+      }
+      if (strong == weak) {
+        return true;
+      }
+      if (strong.op == atom_op::eq) {
+        if (weak.op == atom_op::ge) {
+          return strong.val >= weak.val;
+        }
+        if (weak.op == atom_op::le) {
+          return strong.val <= weak.val;
+        }
+        return weak.op == atom_op::ne && strong.val != weak.val;
+      }
+      if (strong.op == atom_op::ge) {
+        if (weak.op == atom_op::ge) {
+          return strong.val >= weak.val;
+        }
+        return weak.op == atom_op::ne && weak.val < strong.val;
+      }
+      if (strong.op == atom_op::le) {
+        if (weak.op == atom_op::le) {
+          return strong.val <= weak.val;
+        }
+        return weak.op == atom_op::ne && weak.val > strong.val;
+      }
+      return false;
+    }
+
+    // Exact decision level at which an atom (currently TRUE in `store_`) became true (0 if already true at root).
+    [[nodiscard]] constexpr std::uint32_t level_of_atom(atom a) const noexcept
+    {
+      if (a.op == atom_op::eq) {
+        const std::uint32_t head {var_event_head_[a.var]};
+        return head == no_prop ? 0U : prop_trail_[head].level;
+      }
+      if (a.op == atom_op::ge) {
+        std::uint32_t idx {var_event_head_[a.var]};
+        while (idx != no_prop) {
+          const trail_event& e {prop_trail_[idx]};
+          if (e.old_min < a.val) {
+            return e.level;
+          }
+          idx = e.prev_var_event;
+        }
+        return 0U;
+      }
+      if (a.op == atom_op::le) {
+        std::uint32_t idx {var_event_head_[a.var]};
+        while (idx != no_prop) {
+          const trail_event& e {prop_trail_[idx]};
+          if (e.old_max > a.val) {
+            return e.level;
+          }
+          idx = e.prev_var_event;
+        }
+        return 0U;
+      }
+      // atom_op::ne
+      if (a.val < root_min_[a.var] || a.val > root_max_[a.var]) {
+        return 0U;
+      }
+      const std::size_t   widx {store_.word_index(a.var, a.val)};
+      const std::uint64_t mask {store_.bit_mask(a.var, a.val)};
+      std::uint32_t       idx  {var_event_head_[a.var]};
+      while (idx != no_prop) {
+        const trail_event& e {prop_trail_[idx]};
+        if (store_.trail_had_bit(e.store_before, e.store_after, widx, mask)) {
+          return e.level;
+        }
+        idx = e.prev_var_event;
+      }
+      return 0U;
+    }
+
+    constexpr void undo_one_event() noexcept
+    {
+      const trail_event& e {prop_trail_.back()};
+      var_event_head_[e.var] = e.prev_var_event;
+      store_.undo(e.store_before);
+      prop_trail_.pop_back();
+    }
+
+    constexpr void mark_conflict_var(std::uint32_t x)
+    {
+      if (conflict_var_mark_[x] != conflict_stamp_) {
+        conflict_var_mark_[x] = conflict_stamp_;
+        conflict_vars_.push_back(x);
+      }
+    }
+
+    // Inserts a TRUE antecedent atom into the conflict conjunction (O(1) fast path when variable is fresh or Boolean).
+    constexpr void add_conflict_atom(atom          raw,
+                                     std::uint32_t analyze_level)
+    {
+      const atom          a   {canon_atom(raw)};
+      const std::uint32_t lvl {level_of_atom(a)};
+      if (lvl == 0U) {
+        return;
+      }
+      mark_conflict_var(a.var);
+      if (in_conflict_mark_[a.var] != conflict_stamp_) {
+        in_conflict_mark_[a.var] = conflict_stamp_;
+        if (lvl == analyze_level) {
+          cur_atoms_.push_back(a);
+        }
+        else {
+          prev_atoms_.push_back(prev_atom {.a = a, .level = lvl});
+        }
+        return;
+      }
+      if (is_bool_[a.var] != 0U) {
+        return;
+      }
+      for (const atom cur : cur_atoms_) {
+        if (atom_implies(cur, a)) {
+          return;
+        }
+      }
+      for (const prev_atom& pa : prev_atoms_) {
+        if (atom_implies(pa.a, a)) {
+          return;
+        }
+      }
+      std::size_t cw {0};
+      for (std::size_t i {0}; i < cur_atoms_.size(); ++i) {
+        if (!atom_implies(a, cur_atoms_[i])) {
+          cur_atoms_[cw++] = cur_atoms_[i];
+        }
+      }
+      cur_atoms_.resize(cw);
+      std::size_t pw {0};
+      for (std::size_t i {0}; i < prev_atoms_.size(); ++i) {
+        if (!atom_implies(a, prev_atoms_[i].a)) {
+          prev_atoms_[pw++] = prev_atoms_[i];
+        }
+      }
+      prev_atoms_.resize(pw);
+      if (lvl == analyze_level) {
+        cur_atoms_.push_back(a);
+      }
+      else {
+        prev_atoms_.push_back(prev_atom {.a = a, .level = lvl});
+      }
+    }
+
+    // Collects every value in `[lo, hi)` that was removed from `x` at decision level > 0 (fast bitset scan over `x`'s
+    // active trail entries; skips root holes in O(1)).
+    constexpr void collect_removed_in_range(std::uint32_t      x,
+                                            std::int64_t       lo,
+                                            std::int64_t       hi,
+                                            std::vector<atom>& out) const
+    {
+      if (lo >= hi) {
+        return;
+      }
+      const std::int64_t eff_lo {std::max(lo, root_min_[x])};
+      const std::int64_t eff_hi {std::min(hi, root_max_[x] + 1)};
+      if (eff_lo >= eff_hi) {
+        return;
+      }
+      const std::int64_t off  {store_.offset(x)};
+      const std::size_t  w0   {store_.word_begin(x)};
+      std::uint32_t      idx  {var_event_head_[x]};
+      while (idx != no_prop) {
+        const trail_event& ev {prop_trail_[idx]};
+        for (std::size_t ti {ev.store_before}; ti < ev.store_after; ++ti) {
+          const trail_entry& te {store_.trail_at(ti)};
+          if (te.tag != trail_tag::domain_word) {
+            continue;
+          }
+          const std::int64_t word_base {off + static_cast<std::int64_t>((te.index - w0) * domain_store::word_bits)};
+          const std::int64_t w_lo      {std::max(eff_lo, word_base)};
+          const std::int64_t w_hi      {std::min(eff_hi, word_base + static_cast<std::int64_t>(domain_store::word_bits))};
+          if (w_lo >= w_hi) {
+            continue;
+          }
+          const auto          low_bit  {static_cast<std::size_t>(w_lo - word_base)};
+          const auto          span     {static_cast<std::size_t>(w_hi - w_lo)};
+          const std::uint64_t mask     {(span == 64U ? ~std::uint64_t {0} : ((std::uint64_t {1} << span) - 1U)) << low_bit};
+          std::uint64_t       bits     {te.word & mask};
+          while (bits != 0U) {
+            const std::int64_t v {word_base + static_cast<std::int64_t>(std::countr_zero(bits))};
+            if (!store_.contains(x, v)) {
+              out.push_back(atom {.var = x, .op = atom_op::ne, .val = v});
+            }
+            bits &= bits - 1U;
+          }
+        }
+        idx = ev.prev_var_event;
+      }
+    }
+
+    // Adds any bridging antecedents needed so `e.atom ∧ bridge => trig` in the state BEFORE `e` (`store_`).
+    constexpr void bridge_event_to_atom(const trail_event& e,
+                                        atom               trig,
+                                        std::vector<atom>& out) const
+    {
+      if (trig.op == atom_op::ge) {
+        if (e.op == atom_op::ge) {
+          if (e.val < trig.val) {
+            collect_removed_in_range(e.var, e.val, trig.val, out);
+          }
+        }
+        else if (e.op == atom_op::ne) {
+          out.push_back(atom {.var = e.var, .op = atom_op::ge, .val = e.val});
+          collect_removed_in_range(e.var, e.val + 1, trig.val, out);
+        }
+      }
+      else if (trig.op == atom_op::le) {
+        if (e.op == atom_op::le) {
+          if (e.val > trig.val) {
+            collect_removed_in_range(e.var, trig.val + 1, e.val + 1, out);
+          }
+        }
+        else if (e.op == atom_op::ne) {
+          out.push_back(atom {.var = e.var, .op = atom_op::le, .val = e.val});
+          collect_removed_in_range(e.var, trig.val + 1, e.val, out);
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Learnt clause management & propagation
+    // ---------------------------------------------------------------------------------------------------------------
+
+    constexpr void attach_learnt_watch(std::uint32_t cid,
+                                       bool          is_binary,
+                                       atom          watched,
+                                       atom          blocker)
+    {
+      if (is_bool_[watched.var] != 0U) {
+        learnt_bool_watches_[encode_lit(watched.var, watched.val)].push_back(
+          atom_watch {.clause_id = cid, .is_binary = is_binary, .watched = watched, .blocker = blocker});
+      }
+      else {
+        learnt_int_watches_[watched.var].push_back(
+          atom_watch {.clause_id = cid, .is_binary = is_binary, .watched = watched, .blocker = blocker});
+      }
+    }
+
+    constexpr void bump_learnt_activity(std::uint32_t cid) noexcept
+    {
+      learnts_[cid].activity += clause_inc_;
+      if (learnts_[cid].activity > 1e100) {
+        for (learnt_header& lc : learnts_) {
+          lc.activity *= 1e-100;
+        }
+        clause_inc_ *= 1e-100;
+      }
+    }
+
+    constexpr void decay_learnt_activity() noexcept
+    {
+      clause_inc_ *= (1.0 / 0.999);
+    }
+
+    constexpr void reduce_learnts()
+    {
+      reduce_limit_ += 300U;
+      locked_learnts_.assign(learnts_.size(), 0);
+      for (const trail_event& e : prop_trail_) {
+        if (e.rkind == reason_kind::learnt_clause && e.reason_id < locked_learnts_.size()) {
+          locked_learnts_[e.reason_id] = 1;
+        }
+      }
+      reduce_candidates_.clear();
+      for (std::uint32_t cid {0}; cid < learnts_.size(); ++cid) {
+        const learnt_header& lc {learnts_[cid]};
+        if (!lc.deleted && locked_learnts_[cid] == 0U && lc.size > 2U && (lc.lbd > 2U || lc.size > 10U)) {
+          reduce_candidates_.push_back(cid);
+        }
+      }
+      if (reduce_candidates_.size() < 2U) {
+        return;
+      }
+      std::ranges::sort(reduce_candidates_, [&](std::uint32_t a, std::uint32_t b) {
+        return learnts_[a].lbd != learnts_[b].lbd ? learnts_[a].lbd > learnts_[b].lbd
+                                                  : learnts_[a].activity < learnts_[b].activity;
+      });
+      const std::size_t drop_count {reduce_candidates_.size() / 2U};
+      for (std::size_t i {0}; i < drop_count; ++i) {
+        learnt_header& lc {learnts_[reduce_candidates_[i]]};
+        lc.deleted  = true;
+        dead_lits_ += lc.size;
+        lc.size     = 0;
+        --active_learnts_;
+      }
+      for (std::vector<atom_watch>& list : learnt_bool_watches_) {
+        std::size_t w {0};
+        for (std::size_t i {0}; i < list.size(); ++i) {
+          if (!learnts_[list[i].clause_id].deleted) {
+            list[w++] = list[i];
+          }
+        }
+        list.resize(w);
+      }
+      for (std::vector<atom_watch>& list : learnt_int_watches_) {
+        std::size_t w {0};
+        for (std::size_t i {0}; i < list.size(); ++i) {
+          if (!learnts_[list[i].clause_id].deleted) {
+            list[w++] = list[i];
+          }
+        }
+        list.resize(w);
+      }
+      if (learnt_pool_.size() > 65536U && dead_lits_ * 2U > learnt_pool_.size()) {
+        std::size_t dst {0};
+        for (learnt_header& lc : learnts_) {
+          if (!lc.deleted) {
+            const std::size_t src {lc.begin};
+            lc.begin = dst;
+            for (std::uint32_t k {0}; k < lc.size; ++k) {
+              learnt_pool_[dst++] = learnt_pool_[src + k];
+            }
+          }
+        }
+        learnt_pool_.resize(dst);
+        dead_lits_ = 0;
+      }
+    }
+
+    constexpr bool propagate_learnt_list(std::vector<atom_watch>& list,
+                                         bool                     is_int_list,
+                                         std::uint32_t            owner_var)
+    {
+      std::size_t write {0};
+      std::size_t read  {0};
+      while (read < list.size()) {
+        atom_watch w {list[read++]};
+        if (is_int_list && atom_truth(w.watched) != truth::fails) {
+          list[write++] = w;
+          continue;
+        }
+        const truth blk_st {atom_truth(w.blocker)};
+        if (blk_st == truth::holds) {
+          list[write++] = w;
+          continue;
+        }
+        if (w.is_binary) {
+          list[write++] = w;
+          ++propagations_;
+          if (blk_st == truth::fails) {
+            while (read < list.size()) {
+              list[write++] = list[read++];
+            }
+            list.resize(write);
+            fail_has_atom_ = false;
+            fail_rkind_    = reason_kind::learnt_clause;
+            fail_rid_      = w.clause_id;
+            return false;
+          }
+          cur_rkind_ = reason_kind::learnt_clause;
+          cur_rid_   = w.clause_id;
+          if (!enforce_atom(w.blocker, 0)) {
+            while (read < list.size()) {
+              list[write++] = list[read++];
+            }
+            list.resize(write);
+            return false;
+          }
+          continue;
+        }
+        const learnt_header& lc {learnts_[w.clause_id]};
+        if (lc.deleted) {
+          continue;
+        }
+        ++propagations_;
+        const std::size_t base {lc.begin};
+        if (learnt_pool_[base] != w.watched) {
+          std::swap(learnt_pool_[base], learnt_pool_[base + 1U]);
+        }
+        const atom  other    {learnt_pool_[base + 1U]};
+        const truth other_st {atom_truth(other)};
+        if (other_st == truth::holds) {
+          w.blocker     = other;
+          list[write++] = w;
+          continue;
+        }
+        bool moved {false};
+        for (std::uint32_t k {2}; k < lc.size; ++k) {
+          if (atom_truth(learnt_pool_[base + k]) != truth::fails) {
+            std::swap(learnt_pool_[base], learnt_pool_[base + k]);
+            const atom new_w {learnt_pool_[base]};
+            if (is_int_list && is_bool_[new_w.var] == 0U && new_w.var == owner_var) {
+              list[write++] = atom_watch {.clause_id = w.clause_id, .is_binary = false, .watched = new_w, .blocker = other};
+            }
+            else {
+              attach_learnt_watch(w.clause_id, false, new_w, other);
+            }
+            moved = true;
+            break;
+          }
+        }
+        if (moved) {
+          continue;
+        }
+        list[write++] = w;
+        if (other_st == truth::fails) {
+          while (read < list.size()) {
+            list[write++] = list[read++];
+          }
+          list.resize(write);
+          fail_has_atom_ = false;
+          fail_rkind_    = reason_kind::learnt_clause;
+          fail_rid_      = w.clause_id;
+          return false;
+        }
+        cur_rkind_ = reason_kind::learnt_clause;
+        cur_rid_   = w.clause_id;
+        if (!enforce_atom(other, 0)) {
+          while (read < list.size()) {
+            list[write++] = list[read++];
+          }
+          list.resize(write);
+          return false;
+        }
+      }
+      list.resize(write);
+      return true;
+    }
+
+    constexpr bool propagate_learnts()
+    {
+      while (learnt_bool_head_ < learnt_bool_queue_.size() || learnt_int_head_ < learnt_int_queue_.size()) {
+        if (learnt_bool_head_ < learnt_bool_queue_.size()) {
+          const std::uint32_t false_lit {learnt_bool_queue_[learnt_bool_head_++]};
+          if (!propagate_learnt_list(learnt_bool_watches_[false_lit], false, false_lit >> 1U)) {
+            return false;
+          }
+        }
+        else {
+          const std::uint32_t x {learnt_int_queue_[learnt_int_head_++]};
+          learnt_int_queued_[x] = 0;
+          if (!propagate_learnt_list(learnt_int_watches_[x], true, x)) {
+            return false;
+          }
+        }
+      }
+      learnt_bool_queue_.clear();
+      learnt_bool_head_ = 0;
+      learnt_int_queue_.clear();
+      learnt_int_head_ = 0;
+      return true;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Lazy propagator explanations
+    // ---------------------------------------------------------------------------------------------------------------
+
+    constexpr void explain_linear_le_conflict(const propagator&  p,
+                                              std::int64_t       sign,
+                                              std::int64_t       c,
+                                              std::vector<atom>& out) const
+    {
+      const std::size_t n {arity(p)};
+      std::int64_t      low {0};
+      for (std::size_t i {0}; i < n; ++i) {
+        const std::int64_t k {sign * data_at(p, i)};
+        low += k * (k > 0 ? store_.min(var_at(p, i)) : store_.max(var_at(p, i)));
+      }
+      std::int64_t excess {low - c - 1};
+      for (std::size_t i {0}; i < n; ++i) {
+        const std::uint32_t x {var_at(p, i)};
+        const std::int64_t  k {sign * data_at(p, i)};
+        if (k > 0) {
+          const std::int64_t lo    {store_.min(x)};
+          const std::int64_t rlo   {root_min_[x]};
+          const std::int64_t slack {lo > rlo && excess > 0 ? std::min(lo - rlo, excess / k) : 0};
+          excess -= slack * k;
+          if (lo - slack > rlo) {
+            out.push_back(atom {.var = x, .op = atom_op::ge, .val = lo - slack});
+          }
+        }
+        else {
+          const std::int64_t m     {-k};
+          const std::int64_t hi    {store_.max(x)};
+          const std::int64_t rhi   {root_max_[x]};
+          const std::int64_t slack {hi < rhi && excess > 0 ? std::min(rhi - hi, excess / m) : 0};
+          excess -= slack * m;
+          if (hi + slack < rhi) {
+            out.push_back(atom {.var = x, .op = atom_op::le, .val = hi + slack});
+          }
+        }
+      }
+    }
+
+    constexpr void explain_linear_le_prop(const propagator&  p,
+                                          std::int64_t       sign,
+                                          std::int64_t       c,
+                                          atom               target,
+                                          std::vector<atom>& out) const
+    {
+      const std::size_t n {arity(p)};
+      std::int64_t      low_other {0};
+      std::int64_t      k_target  {0};
+      for (std::size_t i {0}; i < n; ++i) {
+        const std::uint32_t x {var_at(p, i)};
+        const std::int64_t  k {sign * data_at(p, i)};
+        if (x == target.var) {
+          k_target = k;
+        }
+        else {
+          low_other += k * (k > 0 ? store_.min(x) : store_.max(x));
+        }
+      }
+      // `k_target > 0` proves `x <= req`; `k_target < 0` proves `x >= req`.
+      std::int64_t excess {0};
+      if (k_target > 0) {
+        excess = low_other + (k_target * (target.val + 1)) - c - 1;
+      }
+      else {
+        excess = low_other + (k_target * (target.val - 1)) - c - 1;
+      }
+      for (std::size_t i {0}; i < n; ++i) {
+        const std::uint32_t x {var_at(p, i)};
+        if (x == target.var) {
+          continue;
+        }
+        const std::int64_t k {sign * data_at(p, i)};
+        if (k > 0) {
+          const std::int64_t lo    {store_.min(x)};
+          const std::int64_t rlo   {root_min_[x]};
+          const std::int64_t slack {lo > rlo && excess > 0 ? std::min(lo - rlo, excess / k) : 0};
+          excess -= slack * k;
+          if (lo - slack > rlo) {
+            out.push_back(atom {.var = x, .op = atom_op::ge, .val = lo - slack});
+          }
+        }
+        else {
+          const std::int64_t m     {-k};
+          const std::int64_t hi    {store_.max(x)};
+          const std::int64_t rhi   {root_max_[x]};
+          const std::int64_t slack {hi < rhi && excess > 0 ? std::min(rhi - hi, excess / m) : 0};
+          excess -= slack * m;
+          if (hi + slack < rhi) {
+            out.push_back(atom {.var = x, .op = atom_op::le, .val = hi + slack});
+          }
+        }
+      }
+    }
+
+    constexpr void explain_disjoint(std::uint32_t      x,
+                                    std::uint32_t      y,
+                                    std::vector<atom>& out) const
+    {
+      if (store_.max(x) < store_.min(y)) {
+        out.push_back(atom {.var = x, .op = atom_op::le, .val = store_.max(x)});
+        out.push_back(atom {.var = y, .op = atom_op::ge, .val = store_.max(x) + 1});
+        return;
+      }
+      if (store_.max(y) < store_.min(x)) {
+        out.push_back(atom {.var = y, .op = atom_op::le, .val = store_.max(y)});
+        out.push_back(atom {.var = x, .op = atom_op::ge, .val = store_.max(y) + 1});
+        return;
+      }
+      const std::int64_t lo {std::max(store_.min(x), store_.min(y))};
+      const std::int64_t hi {std::min(store_.max(x), store_.max(y))};
+      out.push_back(atom {.var = x, .op = atom_op::ge, .val = store_.min(x)});
+      out.push_back(atom {.var = x, .op = atom_op::le, .val = store_.max(x)});
+      out.push_back(atom {.var = y, .op = atom_op::ge, .val = store_.min(y)});
+      out.push_back(atom {.var = y, .op = atom_op::le, .val = store_.max(y)});
+      for (std::int64_t v {lo}; v <= hi; ++v) {
+        if (store_.contains(x, v)) {
+          out.push_back(atom {.var = y, .op = atom_op::ne, .val = v});
+        }
+        else {
+          out.push_back(atom {.var = x, .op = atom_op::ne, .val = v});
+        }
+      }
+    }
+
+    constexpr void explain_reified_truth(const propagator&  p,
+                                         bool               b_val,
+                                         std::vector<atom>& out) const
+    {
+      const std::size_t n {arity(p)};
+      if (p.rel == relation::less_equal) {
+        if (!b_val) {
+          explain_linear_le_conflict(p, 1, p.rhs, out);
+        }
+        else {
+          explain_linear_le_conflict(p, -1, -p.rhs - 1, out);
+        }
+        return;
+      }
+      // `eq_holds` true means we need to explain why `Σ a·x == rhs` holds; false means why it fails.
+      const bool eq_holds {(p.rel == relation::equal) == b_val};
+      if (eq_holds) {
+        for (std::size_t i {0}; i < n; ++i) {
+          const std::uint32_t x {var_at(p, i)};
+          out.push_back(atom {.var = x, .op = atom_op::eq, .val = store_.min(x)});
+        }
+        return;
+      }
+      if (n == 1U) {
+        const std::int64_t a {data_at(p, 0)};
+        if (p.rhs % a == 0) {
+          out.push_back(atom {.var = var_at(p, 0), .op = atom_op::ne, .val = p.rhs / a});
+        }
+        return;
+      }
+      if (n == 2U && p.rhs == 0
+          && ((data_at(p, 0) == 1 && data_at(p, 1) == -1) || (data_at(p, 0) == -1 && data_at(p, 1) == 1))) {
+        explain_disjoint(var_at(p, 0), var_at(p, 1), out);
+        return;
+      }
+      std::int64_t low        {0};
+      std::int64_t high       {0};
+      std::int64_t fixed_sum  {0};
+      std::size_t  free_count {0};
+      std::size_t  last       {0};
+      for (std::size_t i {0}; i < n; ++i) {
+        const std::uint32_t x {var_at(p, i)};
+        const std::int64_t  a {data_at(p, i)};
+        low  += a * (a > 0 ? store_.min(x) : store_.max(x));
+        high += a * (a > 0 ? store_.max(x) : store_.min(x));
+        if (store_.fixed(x)) {
+          fixed_sum += a * store_.min(x);
+        }
+        else {
+          ++free_count;
+          last = i;
+        }
+      }
+      if (p.rhs < low) {
+        explain_linear_le_conflict(p, 1, p.rhs, out);
+      }
+      else if (p.rhs > high) {
+        explain_linear_le_conflict(p, -1, -p.rhs, out);
+      }
+      else {
+        for (std::size_t i {0}; i < n; ++i) {
+          if (store_.fixed(var_at(p, i))) {
+            out.push_back(atom {.var = var_at(p, i), .op = atom_op::eq, .val = store_.min(var_at(p, i))});
+          }
+        }
+        if (free_count == 1U) {
+          const std::int64_t rest {p.rhs - fixed_sum};
+          const std::int64_t a    {data_at(p, last)};
+          if (rest % a == 0) {
+            out.push_back(atom {.var = var_at(p, last), .op = atom_op::ne, .val = rest / a});
+          }
+        }
+      }
+    }
+
+    constexpr void explain_all_different_bounds(const propagator&  p,
+                                                bool               is_conflict,
+                                                std::uint32_t      pos,
+                                                atom               e_atom,
+                                                std::vector<atom>& out)
+    {
+      const std::size_t n {arity(p)};
+      low_bounds_.resize(n);
+      high_bounds_.resize(n);
+      order_.resize(n);
+      for (std::size_t i {0}; i < n; ++i) {
+        low_bounds_[i]  = store_.min(var_at(p, i)) + data_at(p, i);
+        high_bounds_[i] = store_.max(var_at(p, i)) + data_at(p, i);
+        order_[i]       = static_cast<std::uint32_t>(i);
+      }
+      std::ranges::sort(order_, [&](std::uint32_t a, std::uint32_t b) { return high_bounds_[a] < high_bounds_[b]; });
+      if (is_conflict) {
+        for (std::size_t s {0}; s < n; ++s) {
+          const std::int64_t a      {low_bounds_[s]};
+          std::int64_t       inside {0};
+          for (const std::uint32_t j : order_) {
+            if (low_bounds_[j] < a) {
+              continue;
+            }
+            ++inside;
+            const std::int64_t b {high_bounds_[j]};
+            if (inside > b - a + 1) {
+              for (std::size_t i {0}; i < n; ++i) {
+                if (low_bounds_[i] >= a && high_bounds_[i] <= b) {
+                  const std::uint32_t x {var_at(p, i)};
+                  const std::int64_t  o {data_at(p, i)};
+                  out.push_back(atom {.var = x, .op = atom_op::ge, .val = a - o});
+                  out.push_back(atom {.var = x, .op = atom_op::le, .val = b - o});
+                }
+              }
+              return;
+            }
+          }
+        }
+        return;
+      }
+      // Bound move on position `pos`: find a Hall interval [a, b] forcing `e_atom`.
+      const std::int64_t o_pos {data_at(p, pos)};
+      if (e_atom.op == atom_op::ge) {
+        const std::int64_t b  {e_atom.val - 1 + o_pos};
+        const std::int64_t lo {low_bounds_[pos]};
+        for (std::size_t s {0}; s < n; ++s) {
+          const std::int64_t a {low_bounds_[s]};
+          if (a > lo) {
+            continue;
+          }
+          std::int64_t inside {0};
+          for (std::size_t i {0}; i < n; ++i) {
+            if (i != pos && low_bounds_[i] >= a && high_bounds_[i] <= b) {
+              ++inside;
+            }
+          }
+          if (inside >= b - a + 1) {
+            out.push_back(atom {.var = e_atom.var, .op = atom_op::ge, .val = a - o_pos});
+            for (std::size_t i {0}; i < n; ++i) {
+              if (i != pos && low_bounds_[i] >= a && high_bounds_[i] <= b) {
+                const std::uint32_t x {var_at(p, i)};
+                const std::int64_t  o {data_at(p, i)};
+                out.push_back(atom {.var = x, .op = atom_op::ge, .val = a - o});
+                out.push_back(atom {.var = x, .op = atom_op::le, .val = b - o});
+              }
+            }
+            return;
+          }
+        }
+      }
+      else {
+        const std::int64_t a  {e_atom.val + 1 + o_pos};
+        const std::int64_t hi {high_bounds_[pos]};
+        for (std::size_t s {0}; s < n; ++s) {
+          const std::int64_t b {high_bounds_[s]};
+          if (b < hi) {
+            continue;
+          }
+          std::int64_t inside {0};
+          for (std::size_t i {0}; i < n; ++i) {
+            if (i != pos && low_bounds_[i] >= a && high_bounds_[i] <= b) {
+              ++inside;
+            }
+          }
+          if (inside >= b - a + 1) {
+            out.push_back(atom {.var = e_atom.var, .op = atom_op::le, .val = b - o_pos});
+            for (std::size_t i {0}; i < n; ++i) {
+              if (i != pos && low_bounds_[i] >= a && high_bounds_[i] <= b) {
+                const std::uint32_t x {var_at(p, i)};
+                const std::int64_t  o {data_at(p, i)};
+                out.push_back(atom {.var = x, .op = atom_op::ge, .val = a - o});
+                out.push_back(atom {.var = x, .op = atom_op::le, .val = b - o});
+              }
+            }
+            return;
+          }
+        }
+      }
+    }
+
+    // Minimal Hall-set explanation for Régin's `all_different_domain` (matching failure or non-peel value removal).
+    constexpr void explain_all_different_domain(const propagator&  p,
+                                                bool               is_conflict,
+                                                std::uint32_t      pos,
+                                                std::int64_t       removed_val,
+                                                std::vector<atom>& out)
+    {
+      const std::size_t n {arity(p)};
+      cells_.clear();
+      adjacency_begin_.assign(n + 1U, 0);
+      for (std::size_t i {0}; i < n; ++i) {
+        store_.append_values(var_at(p, i), data_at(p, i), cells_);
+        adjacency_begin_[i + 1U] = cells_.size();
+      }
+      index_values(n);
+      const std::size_t m {values_.size()};
+      left_mate_.assign(n, graph::no_vertex);
+      rows_.resize(n);
+      for (std::size_t i {0}; i < n; ++i) {
+        rows_[i].assign(adjacency_.begin() + static_cast<std::ptrdiff_t>(adjacency_begin_[i]),
+                        adjacency_.begin() + static_cast<std::ptrdiff_t>(adjacency_begin_[i + 1U]));
+      }
+      const graph::bipartite_matching matching {graph::hopcroft_karp(n, m, rows_, left_mate_)};
+      std::uint32_t start_pos {graph::no_vertex};
+      if (matching.size < n) {
+        for (std::size_t i {0}; i < n; ++i) {
+          if (matching.left_mate[i] == graph::no_vertex) {
+            start_pos = static_cast<std::uint32_t>(i);
+            break;
+          }
+        }
+      }
+      else if (!is_conflict) {
+        const std::int64_t  sv {removed_val + data_at(p, pos)};
+        const std::uint32_t j  {value_index(sv)};
+        start_pos = matching.right_mate[j];
+      }
+      // BFS from `start_pos` through `pos -> D(pos)+o_pos -> right_mate[val]` finds the minimal Hall set (S, H).
+      peeled_.assign(n, 0);
+      reached_.assign(m, 0);
+      stack_.clear();
+      peeled_[start_pos] = 1;
+      stack_.push_back(start_pos);
+      while (!stack_.empty()) {
+        const std::uint32_t u {stack_.back()};
+        stack_.pop_back();
+        for (std::size_t e {adjacency_begin_[u]}; e < adjacency_begin_[u + 1U]; ++e) {
+          const std::uint32_t j {adjacency_[e]};
+          if (reached_[j] == 0U) {
+            reached_[j] = 1;
+            const std::uint32_t nxt {matching.right_mate[j]};
+            if (nxt != graph::no_vertex && peeled_[nxt] == 0U) {
+              peeled_[nxt] = 1;
+              stack_.push_back(nxt);
+            }
+          }
+        }
+      }
+      for (std::size_t i {0}; i < n; ++i) {
+        if (peeled_[i] == 0U) {
+          continue;
+        }
+        const std::uint32_t x  {var_at(p, i)};
+        const std::int64_t  lo {store_.min(x)};
+        const std::int64_t  hi {store_.max(x)};
+        out.push_back(atom {.var = x, .op = atom_op::ge, .val = lo});
+        out.push_back(atom {.var = x, .op = atom_op::le, .val = hi});
+        collect_removed_in_range(x, lo, hi + 1, out);
+      }
+    }
+
+    // Greedily covers all killed tuples of a `table` propagator using bounds and holes of other columns.
+    constexpr void explain_table(const propagator&  p,
+                                 bool               is_conflict,
+                                 std::size_t        skip_col,
+                                 std::int64_t       removed_val,
+                                 std::vector<atom>& out)
+    {
+      const table_data& d {tables_[p.aux]};
+      if (d.words == 0U) {
+        return;
+      }
+      explain_rem_.assign(d.words, 0);
+      if (is_conflict) {
+        for (std::size_t w {0}; w < d.words; ++w) {
+          const std::size_t left {d.kept - (w * 64U)};
+          explain_rem_[w] = left >= 64U ? ~std::uint64_t {0} : (std::uint64_t {1} << left) - 1U;
+        }
+      }
+      else {
+        const std::uint32_t row {table_row(d.cols[skip_col], removed_val)};
+        if (row == no_prop) {
+          return;
+        }
+        const std::size_t base {static_cast<std::size_t>(row) * d.words};
+        for (std::size_t w {0}; w < d.words; ++w) {
+          explain_rem_[w] = d.supports[base + w];
+        }
+      }
+      explain_alive_.assign(d.words, 0);
+      for (std::size_t k {0}; k < arity(p); ++k) {
+        if (!is_conflict && k == skip_col) {
+          continue;
+        }
+        bool any_rem {false};
+        for (std::size_t w {0}; w < d.words; ++w) {
+          if (explain_rem_[w] != 0U) {
+            any_rem = true;
+            break;
+          }
+        }
+        if (!any_rem) {
+          break;
+        }
+        const std::uint32_t x {var_at(p, k)};
+        std::ranges::fill(explain_alive_, 0);
+        for (std::int64_t v {store_.min(x)}; v <= store_.max(x); v = store_.next(x, v)) {
+          const std::uint32_t row {table_row(d.cols[k], v)};
+          if (row == no_prop) {
+            continue;
+          }
+          const std::size_t base {static_cast<std::size_t>(row) * d.words};
+          for (std::size_t w {0}; w < d.words; ++w) {
+            explain_alive_[w] |= d.supports[base + w];
+          }
+        }
+        bool kills_any {false};
+        for (std::size_t w {0}; w < d.words; ++w) {
+          if ((explain_rem_[w] & ~explain_alive_[w]) != 0U) {
+            kills_any = true;
+            break;
+          }
+        }
+        if (!kills_any) {
+          continue;
+        }
+        const std::int64_t lo {store_.min(x)};
+        const std::int64_t hi {store_.max(x)};
+        bool               used_lo {false};
+        bool               used_hi {false};
+        const auto         visit_val = [&](std::int64_t v, std::uint32_t row) {
+                                         if (store_.contains(x, v)) {
+                                           return;
+                                         }
+                                         const std::size_t base {static_cast<std::size_t>(row) * d.words};
+                                         bool              hits {false};
+                                         for (std::size_t w {0}; w < d.words; ++w) {
+                                           if ((explain_rem_[w] & d.supports[base + w]) != 0U) {
+                                             hits = true;
+                                             explain_rem_[w] &= ~d.supports[base + w];
+                                           }
+                                         }
+                                         if (!hits) {
+                                           return;
+                                         }
+                                         if (v < lo) {
+                                           used_lo = true;
+                                         }
+                                         else if (v > hi) {
+                                           used_hi = true;
+                                         }
+                                         else {
+                                           out.push_back(atom {.var = x, .op = atom_op::ne, .val = v});
+                                         }
+                                       };
+        const table_column& col {d.cols[k]};
+        if (col.dense) {
+          for (std::size_t i {0}; i < col.dense_rows.size(); ++i) {
+            if (col.dense_rows[i] != no_prop) {
+              visit_val(col.low + static_cast<std::int64_t>(i), col.dense_rows[i]);
+            }
+          }
+        }
+        else {
+          for (std::size_t i {0}; i < col.sparse_vals.size(); ++i) {
+            visit_val(col.sparse_vals[i], col.sparse_rows[i]);
+          }
+        }
+        if (used_lo) {
+          out.push_back(atom {.var = x, .op = atom_op::ge, .val = lo});
+        }
+        if (used_hi) {
+          out.push_back(atom {.var = x, .op = atom_op::le, .val = hi});
+        }
+      }
+    }
+
+    constexpr void explain_reason(reason_kind        rkind,
+                                  std::uint32_t      rid,
+                                  std::uint32_t      aux,
+                                  atom               e_atom,
+                                  atom               target,
+                                  std::vector<atom>& out)
+    {
+      if (rkind == reason_kind::learnt_clause) {
+        const learnt_header& lc {learnts_[rid]};
+        for (std::uint32_t k {0}; k < lc.size; ++k) {
+          const atom lit {learnt_pool_[lc.begin + k]};
+          if (atom_truth(lit) == truth::fails) {
+            out.push_back(negate_canon(lit));
+          }
+        }
+        return;
+      }
+      const propagator& p {props_[rid]};
+      switch (p.kind) {
+        case prop_kind::clause:
+          for (std::size_t k {0}; k < arity(p); ++k) {
+            const std::uint32_t x   {var_at(p, k)};
+            const std::int64_t  pol {data_at(p, k)};
+            if (lit_truth(encode_lit(x, pol)) == truth::fails) {
+              out.push_back(atom {.var = x, .op = atom_op::eq, .val = 1 - pol});
+            }
+          }
+          return;
+        case prop_kind::linear_le:
+          explain_linear_le_prop(p, 1, p.rhs, target, out);
+          return;
+        case prop_kind::linear_eq:
+          explain_linear_le_prop(p, aux == 0U ? 1 : -1, aux == 0U ? p.rhs : -p.rhs, target, out);
+          return;
+        case prop_kind::linear_ne:
+          for (std::size_t i {0}; i < arity(p); ++i) {
+            const std::uint32_t x {var_at(p, i)};
+            if (x != e_atom.var) {
+              out.push_back(atom {.var = x, .op = atom_op::eq, .val = store_.min(x)});
+            }
+          }
+          return;
+        case prop_kind::reified_linear: {
+          if (aux == 4U) {
+            explain_reified_truth(p, e_atom.val != 0, out);
+            return;
+          }
+          const bool neg {aux >= 2U};
+          out.push_back(atom {.var = p.b, .op = atom_op::eq, .val = neg ? 0 : 1});
+          relation eff_rel {p.rel};
+          if (neg) {
+            if (eff_rel == relation::less_equal) {
+              explain_linear_le_prop(p, -1, -p.rhs - 1, target, out);
+              return;
+            }
+            eff_rel = eff_rel == relation::equal ? relation::not_equal : relation::equal;
+          }
+          if (eff_rel == relation::less_equal) {
+            explain_linear_le_prop(p, 1, p.rhs, target, out);
+          }
+          else if (eff_rel == relation::equal) {
+            if (arity(p) == 2U && p.rhs == 0
+                && ((data_at(p, 0) == 1 && data_at(p, 1) == -1) || (data_at(p, 0) == -1 && data_at(p, 1) == 1))) {
+              const std::uint32_t other {e_atom.var == var_at(p, 0) ? var_at(p, 1) : var_at(p, 0)};
+              out.push_back(atom {.var = other, .op = e_atom.op, .val = e_atom.val});
+            }
+            else {
+              const std::int64_t sign {(aux & 1U) == 0U ? 1 : -1};
+              explain_linear_le_prop(p, sign, sign * p.rhs, target, out);
+            }
+          }
+          else {
+            for (std::size_t i {0}; i < arity(p); ++i) {
+              const std::uint32_t x {var_at(p, i)};
+              if (x != e_atom.var) {
+                out.push_back(atom {.var = x, .op = atom_op::eq, .val = store_.min(x)});
+              }
+            }
+          }
+          return;
+        }
+        case prop_kind::all_different_value:
+          out.push_back(atom {.var = var_at(p, aux), .op = atom_op::eq, .val = store_.min(var_at(p, aux))});
+          return;
+        case prop_kind::all_different_domain: {
+          const std::size_t n {arity(p)};
+          if (aux < n) {
+            out.push_back(atom {.var = var_at(p, aux), .op = atom_op::eq, .val = store_.min(var_at(p, aux))});
+          }
+          else {
+            explain_all_different_domain(p, false, static_cast<std::uint32_t>(aux - n), e_atom.val, out);
+          }
+          return;
+        }
+        case prop_kind::all_different_bounds:
+          explain_all_different_bounds(p, false, aux, e_atom, out);
+          return;
+        case prop_kind::element: {
+          if (aux == 0U) {
+            return;
+          }
+          const std::uint32_t x {var_at(p, 0)};
+          const std::uint32_t y {var_at(p, 1)};
+          if (aux == 1U) {
+            out.push_back(atom {.var = x, .op = atom_op::eq, .val = store_.min(x)});
+          }
+          else if (aux == 2U) {
+            out.push_back(atom {.var = y, .op = atom_op::ne, .val = data_at(p, static_cast<std::size_t>(e_atom.val - p.rhs))});
+          }
+          else {
+            const auto& pairs {elements_[p.aux].pairs};
+            for (const auto& [val, idx] : pairs) {
+              if (val == e_atom.val) {
+                out.push_back(atom {.var = x, .op = atom_op::ne, .val = idx + p.rhs});
+              }
+            }
+          }
+          return;
+        }
+        case prop_kind::var_element: {
+          if (aux == 0U) {
+            return;
+          }
+          const std::uint32_t idx   {var_at(p, 0)};
+          const std::uint32_t y     {var_at(p, 1)};
+          const auto          count {static_cast<std::int64_t>(arity(p) - 2U)};
+          if (aux == 1U) {
+            const std::int64_t  i    {store_.min(idx)};
+            const std::uint32_t elem {var_at(p, 2U + static_cast<std::size_t>(i - p.rhs))};
+            out.push_back(atom {.var = idx, .op = atom_op::eq, .val = i});
+            const std::uint32_t other {e_atom.var == y ? elem : y};
+            out.push_back(atom {.var = other, .op = e_atom.op, .val = e_atom.val});
+          }
+          else if (aux == 2U) {
+            const std::uint32_t elem {var_at(p, 2U + static_cast<std::size_t>(e_atom.val - p.rhs))};
+            explain_disjoint(y, elem, out);
+          }
+          else {
+            const std::int64_t lo_idx {store_.min(idx)};
+            const std::int64_t hi_idx {store_.max(idx)};
+            out.push_back(atom {.var = idx, .op = atom_op::ge, .val = lo_idx});
+            out.push_back(atom {.var = idx, .op = atom_op::le, .val = hi_idx});
+            collect_removed_in_range(idx, lo_idx, hi_idx + 1, out);
+            const std::int64_t start_i {std::max(lo_idx, p.rhs)};
+            const std::int64_t end_i   {std::min(hi_idx, p.rhs + count - 1)};
+            for (std::int64_t i {start_i}; i <= end_i; ++i) {
+              if (!store_.contains(idx, i)) {
+                continue;
+              }
+              const std::uint32_t elem {var_at(p, 2U + static_cast<std::size_t>(i - p.rhs))};
+              if (aux == 3U) {
+                out.push_back(atom {.var = elem, .op = atom_op::ge, .val = e_atom.val});
+              }
+              else if (aux == 4U) {
+                out.push_back(atom {.var = elem, .op = atom_op::le, .val = e_atom.val});
+              }
+              else {
+                out.push_back(atom {.var = elem, .op = atom_op::ne, .val = e_atom.val});
+              }
+            }
+          }
+          return;
+        }
+        case prop_kind::table:
+          explain_table(p, false, aux, e_atom.val, out);
+          return;
+        case prop_kind::minimum:
+        case prop_kind::maximum: {
+          const bool          mirror {p.kind == prop_kind::maximum};
+          const std::uint32_t y      {var_at(p, 0)};
+          if (aux == 0U) {
+            for (std::size_t i {1}; i < arity(p); ++i) {
+              const std::uint32_t x {var_at(p, i)};
+              out.push_back(atom {.var = x, .op = mirror ? atom_op::le : atom_op::ge, .val = e_atom.val});
+            }
+          }
+          else if (aux == 1U) {
+            for (std::size_t i {1}; i < arity(p); ++i) {
+              const std::uint32_t x {var_at(p, i)};
+              if (mirror ? store_.min(x) >= e_atom.val : store_.max(x) <= e_atom.val) {
+                out.push_back(atom {.var = x, .op = mirror ? atom_op::ge : atom_op::le, .val = e_atom.val});
+                break;
+              }
+            }
+          }
+          else if (aux == 2U) {
+            out.push_back(atom {.var = y, .op = mirror ? atom_op::le : atom_op::ge, .val = e_atom.val});
+          }
+          else {
+            const std::int64_t y_lim {mirror ? store_.min(y) : store_.max(y)};
+            out.push_back(atom {.var = y, .op = mirror ? atom_op::ge : atom_op::le, .val = y_lim});
+            for (std::size_t i {1}; i < arity(p); ++i) {
+              const std::uint32_t x {var_at(p, i)};
+              if (x == e_atom.var) {
+                continue;
+              }
+              out.push_back(atom {.var = x, .op = mirror ? atom_op::le : atom_op::ge, .val = mirror ? y_lim - 1 : y_lim + 1});
+            }
+          }
+          return;
+        }
+        case prop_kind::abs: {
+          if (aux == 0U) {
+            return;
+          }
+          const std::uint32_t y {var_at(p, 0)};
+          const std::uint32_t x {var_at(p, 1)};
+          if (aux == 1U) {
+            out.push_back(atom {.var = x, .op = atom_op::ne, .val = e_atom.val});
+            if (e_atom.val != 0) {
+              out.push_back(atom {.var = x, .op = atom_op::ne, .val = -e_atom.val});
+            }
+          }
+          else {
+            out.push_back(atom {.var = y, .op = atom_op::ne, .val = e_atom.val < 0 ? -e_atom.val : e_atom.val});
+          }
+          return;
+        }
+        default: { // prop_kind::times
+          const std::uint32_t z {var_at(p, 0)};
+          const std::uint32_t x {var_at(p, 1)};
+          const std::uint32_t y {var_at(p, 2)};
+          if (aux != 0U) {
+            const std::uint32_t b_var {(aux & 3U) == 1U ? x : y};
+            const std::uint32_t v_var {(aux & 3U) == 1U ? y : x};
+            const std::uint32_t sub   {aux >> 2U};
+            if (sub == 0U) {
+              out.push_back(atom {.var = b_var, .op = atom_op::eq, .val = 0});
+            }
+            else if (sub == 1U) {
+              out.push_back(atom {.var = b_var, .op = atom_op::eq, .val = 1});
+              const std::uint32_t other {e_atom.var == z ? v_var : z};
+              out.push_back(atom {.var = other, .op = e_atom.op, .val = e_atom.val});
+            }
+            else if (sub == 2U) {
+              out.push_back(atom {.var = z, .op = atom_op::ne, .val = 0});
+            }
+            else if (sub == 3U) {
+              explain_disjoint(z, v_var, out);
+            }
+            else if (sub == 4U) {
+              out.push_back(atom {.var = v_var, .op = atom_op::ge, .val = store_.min(v_var)});
+            }
+            else {
+              out.push_back(atom {.var = v_var, .op = atom_op::le, .val = store_.max(v_var)});
+            }
+            return;
+          }
+          for (const std::uint32_t v : {z, x, y}) {
+            out.push_back(atom {.var = v, .op = atom_op::ge, .val = store_.min(v)});
+            out.push_back(atom {.var = v, .op = atom_op::le, .val = store_.max(v)});
+          }
+          return;
+        }
+      }
+    }
+
+    constexpr void explain_direct_conflict(reason_kind        rkind,
+                                           std::uint32_t      rid,
+                                           std::uint32_t      aux,
+                                           std::vector<atom>& out)
+    {
+      if (rkind == reason_kind::learnt_clause) {
+        const learnt_header& lc {learnts_[rid]};
+        for (std::uint32_t k {0}; k < lc.size; ++k) {
+          out.push_back(negate_canon(learnt_pool_[lc.begin + k]));
+        }
+        return;
+      }
+      const propagator& p {props_[rid]};
+      switch (p.kind) {
+        case prop_kind::clause:
+          for (std::size_t k {0}; k < arity(p); ++k) {
+            out.push_back(atom {.var = var_at(p, k), .op = atom_op::eq, .val = 1 - data_at(p, k)});
+          }
+          return;
+        case prop_kind::linear_le:
+          explain_linear_le_conflict(p, 1, p.rhs, out);
+          return;
+        case prop_kind::linear_eq:
+          explain_linear_le_conflict(p, aux == 0U ? 1 : -1, aux == 0U ? p.rhs : -p.rhs, out);
+          return;
+        case prop_kind::linear_ne:
+          for (std::size_t i {0}; i < arity(p); ++i) {
+            out.push_back(atom {.var = var_at(p, i), .op = atom_op::eq, .val = store_.min(var_at(p, i))});
+          }
+          return;
+        case prop_kind::reified_linear: {
+          const bool neg {aux >= 2U};
+          out.push_back(atom {.var = p.b, .op = atom_op::eq, .val = neg ? 0 : 1});
+          relation eff_rel {p.rel};
+          if (neg) {
+            if (eff_rel == relation::less_equal) {
+              explain_linear_le_conflict(p, -1, -p.rhs - 1, out);
+              return;
+            }
+            eff_rel = eff_rel == relation::equal ? relation::not_equal : relation::equal;
+          }
+          if (eff_rel == relation::less_equal) {
+            explain_linear_le_conflict(p, 1, p.rhs, out);
+          }
+          else if (eff_rel == relation::equal) {
+            const std::int64_t sign {(aux & 1U) == 0U ? 1 : -1};
+            explain_linear_le_conflict(p, sign, sign * p.rhs, out);
+          }
+          else {
+            for (std::size_t i {0}; i < arity(p); ++i) {
+              out.push_back(atom {.var = var_at(p, i), .op = atom_op::eq, .val = store_.min(var_at(p, i))});
+            }
+          }
+          return;
+        }
+        case prop_kind::all_different_bounds:
+          explain_all_different_bounds(p, true, 0, atom {}, out);
+          return;
+        case prop_kind::all_different_domain:
+          explain_all_different_domain(p, true, 0, 0, out);
+          return;
+        case prop_kind::table:
+          explain_table(p, true, 0, 0, out);
+          return;
+        case prop_kind::minimum:
+        case prop_kind::maximum: {
+          const bool          mirror {p.kind == prop_kind::maximum};
+          const std::uint32_t y      {var_at(p, 0)};
+          const std::int64_t  y_lim  {mirror ? store_.min(y) : store_.max(y)};
+          out.push_back(atom {.var = y, .op = mirror ? atom_op::ge : atom_op::le, .val = y_lim});
+          for (std::size_t i {1}; i < arity(p); ++i) {
+            out.push_back(atom {.var = var_at(p, i), .op = mirror ? atom_op::le : atom_op::ge,
+                                .val = mirror ? y_lim - 1 : y_lim + 1});
+          }
+          return;
+        }
+        default: { // prop_kind::times (`product_factor` direct failure)
+          for (std::size_t i {0}; i < 3U; ++i) {
+            const std::uint32_t v {var_at(p, i)};
+            out.push_back(atom {.var = v, .op = atom_op::ge, .val = store_.min(v)});
+            out.push_back(atom {.var = v, .op = atom_op::le, .val = store_.max(v)});
+          }
+          return;
+        }
+      }
+    }
 
     // ---------------------------------------------------------------------------------------------------------------
     // Equivalence unification & compilation
@@ -347,8 +2124,6 @@ namespace logical::csp::detail {
       return r;
     }
 
-    // Merges variables tied by `x == y` (`linear` equality with two unit opposing terms and zero rhs), intersecting
-    // their initial domains into the canonical representative.
     constexpr void unify_equivalences(const model& m)
     {
       for (const constraint& c : m.constraints()) {
@@ -381,7 +2156,6 @@ namespace logical::csp::detail {
       }
     }
 
-    // Rewrites a linear or reified-linear constraint through `rep_`, re-merging like terms.
     [[nodiscard]] constexpr constraint remap_linear(const constraint& c) const
     {
       constraint out {c};
@@ -445,8 +2219,6 @@ namespace logical::csp::detail {
       return id;
     }
 
-    // Whether a variable appears twice: filtering one position can then remove support from another, so one run of
-    // a domain-consistent propagator is no longer its own fixed point.
     [[nodiscard]] static constexpr bool aliased(std::vector<std::uint32_t> vars)
     {
       std::ranges::sort(vars);
@@ -473,7 +2245,7 @@ namespace logical::csp::detail {
         case constraint_kind::linear: {
           const constraint c {remap_linear(raw)};
           if (c.vars.empty() && c.rel == relation::equal && c.rhs == 0) {
-            return; // unified equivalence `x == y` already merged
+            return;
           }
           if (c.rel == relation::less_equal) {
             watch_all(add_prop(c, prop_kind::linear_le, 1, true), on_bounds);
@@ -533,9 +2305,9 @@ namespace logical::csp::detail {
           watch_all(add_prop(remap_vars(raw), prop_kind::abs, 1, true), on_domain);
           break;
         default: { // constraint_kind::times
-          const constraint    c {remap_vars(raw)};
-          const bool          has_bool {(store_.min(c.vars[1]) >= 0 && store_.max(c.vars[1]) <= 1)
-                                        || (store_.min(c.vars[2]) >= 0 && store_.max(c.vars[2]) <= 1)};
+          const constraint c {remap_vars(raw)};
+          const bool       has_bool {(store_.min(c.vars[1]) >= 0 && store_.max(c.vars[1]) <= 1)
+                                     || (store_.min(c.vars[2]) >= 0 && store_.max(c.vars[2]) <= 1)};
           watch_all(add_prop(c, prop_kind::times, 1, false), has_bool ? on_domain : on_bounds);
           break;
         }
@@ -556,8 +2328,6 @@ namespace logical::csp::detail {
       watch_all(p, on_domain);
     }
 
-    // Two watched literals in dedicated literal watch lists with blocking literals. Drops root-false and duplicate
-    // literals at compile time so both initial watches always sit on distinct open literals (when >= 2 remain).
     constexpr void compile_clause(const constraint& raw)
     {
       constraint c;
@@ -607,8 +2377,6 @@ namespace logical::csp::detail {
       }
     }
 
-    // Compact-table compilation: only tuples within initial domains become bits, and only values present in at least
-    // one valid tuple receive a support bitset row (dense lookup when compact, sorted lookup when sparse).
     constexpr void compile_table(const constraint& c)
     {
       const std::size_t arity {c.vars.size()};
@@ -624,6 +2392,7 @@ namespace logical::csp::detail {
       }
       table_data d;
       d.words = (kept + 63U) / 64U;
+      d.kept  = kept;
       d.cols.resize(arity);
       std::size_t total_rows {0};
       if (kept > 0U) {
@@ -717,34 +2486,84 @@ namespace logical::csp::detail {
     {
       clause_queue_.clear();
       clause_head_ = 0;
+      learnt_bool_queue_.clear();
+      learnt_bool_head_ = 0;
+      for (std::size_t i {learnt_int_head_}; i < learnt_int_queue_.size(); ++i) {
+        learnt_int_queued_[learnt_int_queue_[i]] = 0;
+      }
+      learnt_int_queue_.clear();
+      learnt_int_head_ = 0;
       for (std::size_t k {0}; k < queue_.size(); ++k) {
         for (std::size_t i {head_[k]}; i < queue_[k].size(); ++i) {
-          queued_.reset(queue_[k][i]);
+          queued_[queue_[k][i]] = 0;
         }
         queue_[k].clear();
         head_[k] = 0;
       }
     }
 
-    constexpr bool note(std::uint32_t x,
-                        change        c)
+    constexpr bool finish_change(std::uint32_t x,
+                                 atom_op       op,
+                                 std::int64_t  val,
+                                 std::uint32_t aux,
+                                 std::size_t   mark_before,
+                                 std::int64_t  old_min,
+                                 std::int64_t  old_max,
+                                 std::uint32_t old_size,
+                                 change        c)
     {
       if (c == change::failed) {
+        if (recording_ && decision_level_ > 0U) {
+          fail_has_atom_ = true;
+          fail_atom_     = atom {.var = x, .op = op, .val = val};
+          fail_rkind_    = cur_rkind_;
+          fail_rid_      = cur_rid_;
+          fail_aux_      = aux;
+        }
         return false;
       }
       if (c != change::none) {
+        if (recording_) {
+          if (decision_level_ == 0U) {
+            root_min_[x] = store_.min(x);
+            root_max_[x] = store_.max(x);
+          }
+          else {
+            const auto idx {static_cast<std::uint32_t>(prop_trail_.size())};
+            prop_trail_.push_back(trail_event {
+              .var            = x,
+              .op             = op,
+              .val            = val,
+              .level          = decision_level_,
+              .rkind          = cur_rkind_,
+              .reason_id      = cur_rid_,
+              .aux            = aux,
+              .store_before   = mark_before,
+              .store_after    = store_.mark(),
+              .old_min        = old_min,
+              .old_max        = old_max,
+              .old_size       = old_size,
+              .prev_var_event = var_event_head_[x],
+            });
+            var_event_head_[x] = idx;
+          }
+        }
         std::uint8_t mask {on_domain};
         if (c != change::domain) {
           mask = c == change::fixed ? fix_events : bound_events;
         }
-        if (c == change::fixed) {
-          const std::int64_t val {store_.min(x)};
-          if (val == 0 || val == 1) {
-            const std::uint32_t false_lit {encode_lit(x, val == 0 ? 1 : 0)};
-            if (!lit_watches_[false_lit].empty()) {
-              clause_queue_.push_back(false_lit);
-            }
+        if (c == change::fixed && is_bool_[x] != 0U) {
+          const std::uint32_t false_lit {encode_lit(x, store_.min(x) == 0 ? 1 : 0)};
+          if (!lit_watches_[false_lit].empty()) {
+            clause_queue_.push_back(false_lit);
           }
+          if (!learnt_bool_watches_[false_lit].empty()) {
+            learnt_bool_queue_.push_back(false_lit);
+          }
+        }
+        else if (!learnt_int_watches_[x].empty() && learnt_int_queued_[x] == 0U) {
+          learnt_int_queued_[x] = 1;
+          learnt_int_queue_.push_back(x);
         }
         for (const watch& w : watches_[x]) {
           if ((w.events & mask) != 0 && (w.prop != current_ || !props_[w.prop].idempotent)) {
@@ -781,14 +2600,13 @@ namespace logical::csp::detail {
       return store_.min(x) == static_cast<std::int64_t>(lit & 1U) ? truth::holds : truth::fails;
     }
 
-    // Drains falsified Boolean literals through dedicated two-watched-literal lists with blocking literals.
     constexpr bool propagate_clauses()
     {
       while (clause_head_ < clause_queue_.size()) {
-        const std::uint32_t false_lit {clause_queue_[clause_head_++]};
-        std::vector<lit_watch>& list {lit_watches_[false_lit]};
-        std::size_t write {0};
-        std::size_t read  {0};
+        const std::uint32_t     false_lit {clause_queue_[clause_head_++]};
+        std::vector<lit_watch>& list      {lit_watches_[false_lit]};
+        std::size_t             write     {0};
+        std::size_t             read      {0};
         while (read < list.size()) {
           lit_watch w {list[read++]};
           if (lit_truth(w.blocker) == truth::holds) {
@@ -811,7 +2629,7 @@ namespace logical::csp::detail {
             list[write++] = w;
             continue;
           }
-          const std::size_t n {arity(p)};
+          const std::size_t n     {arity(p)};
           bool              moved {false};
           for (std::size_t k {0}; k < n; ++k) {
             if (k != s0 && k != s1) {
@@ -833,10 +2651,15 @@ namespace logical::csp::detail {
               list[write++] = list[read++];
             }
             list.resize(write);
-            failed_ = w.prop;
+            failed_        = w.prop;
+            fail_has_atom_ = false;
+            fail_rkind_    = reason_kind::propagator;
+            fail_rid_      = w.prop;
             return false;
           }
-          (void)assign(other_lit >> 1U, static_cast<std::int64_t>(other_lit & 1U));
+          cur_rkind_ = reason_kind::propagator;
+          cur_rid_   = w.prop;
+          (void)assign(other_lit >> 1U, static_cast<std::int64_t>(other_lit & 1U), 0);
         }
         list.resize(write);
       }
@@ -849,11 +2672,11 @@ namespace logical::csp::detail {
     {
       switch (p.kind) {
         case prop_kind::linear_le:
-          return linear_le(p, 1, p.rhs);
+          return linear_le(p, 1, p.rhs, 0);
         case prop_kind::linear_eq:
-          return linear_eq(p, p.rhs);
+          return linear_eq(p, p.rhs, 0);
         case prop_kind::linear_ne:
-          return linear_ne(p);
+          return linear_ne(p, 0);
         case prop_kind::reified_linear:
           return reified(p);
         case prop_kind::all_different_value:
@@ -881,7 +2704,6 @@ namespace logical::csp::detail {
       }
     }
 
-    // Initial check of a clause at root (handles empty, unit, and already-falsified literals before watches fire).
     constexpr bool clause_initial(const propagator& p)
     {
       const std::size_t n {arity(p)};
@@ -904,15 +2726,15 @@ namespace logical::csp::detail {
         return false;
       }
       if (open_count == 1U) {
-        (void)assign(var_at(p, open_pos), data_at(p, open_pos));
+        (void)assign(var_at(p, open_pos), data_at(p, open_pos), 0);
       }
       return true;
     }
 
-    // sign · Σ a·x <= c, bounds consistency with slack early-exit. One pass is a fixed point.
     constexpr bool linear_le(const propagator& p,
                              std::int64_t      sign,
-                             std::int64_t      c)
+                             std::int64_t      c,
+                             std::uint32_t     aux)
     {
       const std::size_t n {arity(p)};
       std::int64_t      low      {0};
@@ -928,6 +2750,7 @@ namespace logical::csp::detail {
         max_span = span > max_span ? span : max_span;
       }
       if (low > c) {
+        fail_aux_ = aux;
         return false;
       }
       const std::int64_t total_slack {c - low};
@@ -945,18 +2768,18 @@ namespace logical::csp::detail {
         }
         const std::int64_t delta {ak == 1 ? total_slack : total_slack / ak};
         if (k > 0) {
-          (void)restrict_max(x, lo_x + delta);
+          (void)restrict_max(x, lo_x + delta, aux);
         }
         else {
-          (void)restrict_min(x, hi_x - delta);
+          (void)restrict_min(x, hi_x - delta, aux);
         }
       }
       return true;
     }
 
-    // Σ a·x == c, bounds consistency in a single range pass with slack early-exit for both directions.
     constexpr bool linear_eq(const propagator& p,
-                             std::int64_t      c)
+                             std::int64_t      c,
+                             std::uint32_t     aux_base)
     {
       const std::size_t n {arity(p)};
       std::int64_t      low      {0};
@@ -979,7 +2802,12 @@ namespace logical::csp::detail {
         }
         max_span = span > max_span ? span : max_span;
       }
-      if (low > c || high < c) {
+      if (low > c) {
+        fail_aux_ = aux_base;
+        return false;
+      }
+      if (high < c) {
+        fail_aux_ = aux_base + 1U;
         return false;
       }
       const std::int64_t slack_hi {c - low};
@@ -997,22 +2825,22 @@ namespace logical::csp::detail {
         if (slack_hi < span) {
           const std::int64_t delta {aa == 1 ? slack_hi : slack_hi / aa};
           if (a > 0) {
-            if (!restrict_max(x, lo_x + delta)) {
+            if (!restrict_max(x, lo_x + delta, aux_base)) {
               return false;
             }
           }
-          else if (!restrict_min(x, hi_x - delta)) {
+          else if (!restrict_min(x, hi_x - delta, aux_base)) {
             return false;
           }
         }
         if (slack_lo < span) {
           const std::int64_t delta {aa == 1 ? slack_lo : slack_lo / aa};
           if (a > 0) {
-            if (!restrict_min(x, hi_x - delta)) {
+            if (!restrict_min(x, hi_x - delta, aux_base + 1U)) {
               return false;
             }
           }
-          else if (!restrict_max(x, lo_x + delta)) {
+          else if (!restrict_max(x, lo_x + delta, aux_base + 1U)) {
             return false;
           }
         }
@@ -1020,8 +2848,8 @@ namespace logical::csp::detail {
       return true;
     }
 
-    // Σ a·x != c: forward checking with early exit once two variables are free.
-    constexpr bool linear_ne(const propagator& p)
+    constexpr bool linear_ne(const propagator& p,
+                             std::uint32_t     aux)
     {
       std::int64_t fixed_sum  {0};
       std::size_t  free_count {0};
@@ -1040,41 +2868,43 @@ namespace logical::csp::detail {
         }
       }
       if (free_count == 0U) {
-        return fixed_sum != p.rhs;
+        if (fixed_sum == p.rhs) {
+          fail_aux_ = aux;
+          return false;
+        }
+        return true;
       }
       const std::int64_t rest {p.rhs - fixed_sum};
       if (rest % data_at(p, last) == 0) {
-        (void)remove(var_at(p, last), rest / data_at(p, last));
+        (void)remove(var_at(p, last), rest / data_at(p, last), aux);
       }
       return true;
     }
 
-    // The constraint `Σ a·x rel rhs`, or its negation.
     constexpr bool enforce(const propagator& p,
                            relation          rel,
                            bool              negated)
     {
+      const std::uint32_t aux_base {negated ? 2U : 0U};
       if (negated) {
         if (rel == relation::less_equal) {
-          return linear_le(p, -1, -p.rhs - 1);
+          return linear_le(p, -1, -p.rhs - 1, aux_base);
         }
         rel = rel == relation::equal ? relation::not_equal : relation::equal;
       }
       if (rel == relation::less_equal) {
-        return linear_le(p, 1, p.rhs);
+        return linear_le(p, 1, p.rhs, aux_base);
       }
       if (rel == relation::equal) {
         if (arity(p) == 2U && p.rhs == 0
             && ((data_at(p, 0) == 1 && data_at(p, 1) == -1) || (data_at(p, 0) == -1 && data_at(p, 1) == 1))) {
-          return sync_equal(var_at(p, 0), var_at(p, 1));
+          return sync_equal(var_at(p, 0), var_at(p, 1), aux_base);
         }
-        return linear_eq(p, p.rhs);
+        return linear_eq(p, p.rhs, aux_base);
       }
-      return linear_ne(p);
+      return linear_ne(p, aux_base);
     }
 
-    // Whether `Σ a·x rel rhs` holds or fails whatever the free variables take, from the bounds (and domain for
-    // unary/binary equalities).
     [[nodiscard]] constexpr truth linear_truth(const propagator& p) const
     {
       const std::size_t n {arity(p)};
@@ -1164,32 +2994,32 @@ namespace logical::csp::detail {
       }
       const truth t {linear_truth(p)};
       if (t == truth::fails) {
-        (void)assign(p.b, 0);
+        (void)assign(p.b, 0, 4);
       }
       else if (t == truth::holds && p.mode == reification::equivalence) {
-        (void)assign(p.b, 1);
+        (void)assign(p.b, 1, 4);
       }
       return true;
     }
 
-    // Bounds (and small-domain) equality synchronization for `a == b`.
     constexpr bool sync_equal(std::uint32_t a,
-                              std::uint32_t b)
+                              std::uint32_t b,
+                              std::uint32_t aux)
     {
-      if (!restrict_min(a, store_.min(b)) || !restrict_max(a, store_.max(b)) || !restrict_min(b, store_.min(a))
-          || !restrict_max(b, store_.max(a))) {
+      if (!restrict_min(a, store_.min(b), aux) || !restrict_max(a, store_.max(b), aux)
+          || !restrict_min(b, store_.min(a), aux) || !restrict_max(b, store_.max(a), aux)) {
         return false;
       }
       if (store_.size(a) <= 64U) {
         for (std::int64_t v {store_.min(a)}; v <= store_.max(a); v = store_.next(a, v)) {
-          if (!store_.contains(b, v) && !remove(a, v)) {
+          if (!store_.contains(b, v) && !remove(a, v, aux)) {
             return false;
           }
         }
       }
       if (store_.size(b) <= 64U) {
         for (std::int64_t v {store_.min(b)}; v <= store_.max(b); v = store_.next(b, v)) {
-          if (!store_.contains(a, v) && !remove(b, v)) {
+          if (!store_.contains(a, v) && !remove(b, v, aux)) {
             return false;
           }
         }
@@ -1197,8 +3027,6 @@ namespace logical::csp::detail {
       return true;
     }
 
-    // Each fixed variable's value is removed from the others once per branch: the state's bit i records that
-    // variable i was handled, and the trail clears it on backtracking.
     constexpr bool all_different_value(const propagator& p)
     {
       for (std::size_t i {0}; i < arity(p); ++i) {
@@ -1211,7 +3039,7 @@ namespace logical::csp::detail {
         store_.set_state(word, store_.state(word) | bit);
         const std::int64_t v {store_.min(x) + data_at(p, i)};
         for (std::size_t j {0}; j < arity(p); ++j) {
-          if (j != i && !remove(var_at(p, j), v - data_at(p, j))) {
+          if (j != i && !remove(var_at(p, j), v - data_at(p, j), static_cast<std::uint32_t>(i))) {
             return false;
           }
         }
@@ -1219,9 +3047,6 @@ namespace logical::csp::detail {
       return true;
     }
 
-    // Régin's filtering: peels fixed positions first, skips matching/SCC when every remaining position has domain
-    // size > k (every position then touches a free value), runs free-value reachability before SCC and skips Tarjan
-    // when all matched values are reached.
     constexpr bool all_different_domain(const propagator& p)
     {
       const std::size_t n {arity(p)};
@@ -1242,7 +3067,7 @@ namespace logical::csp::detail {
             continue;
           }
           const std::uint32_t y {var_at(p, j)};
-          if (!remove(y, v - data_at(p, j))) {
+          if (!remove(y, v - data_at(p, j), i)) {
             return false;
           }
           if (peeled_[j] == 0U && store_.fixed(y)) {
@@ -1337,7 +3162,6 @@ namespace logical::csp::detail {
           }
         }
       }
-      // Free-value reachability first: skip Tarjan SCC entirely if every matched value is reached.
       reached_.assign(m, 0);
       stack_.clear();
       std::size_t reached_matched {0};
@@ -1368,7 +3192,7 @@ namespace logical::csp::detail {
         for (std::size_t e {adjacency_begin_[u]}; e < adjacency_begin_[u + 1U]; ++e) {
           const std::uint32_t j {adjacency_[e]};
           if (left_mate_[u] != j && reached_[j] == 0U && label_[u] != label_[k + j]
-              && !remove(var_at(p, pos), values_[j] - data_at(p, pos))) {
+              && !remove(var_at(p, pos), values_[j] - data_at(p, pos), static_cast<std::uint32_t>(n + pos))) {
             return false;
           }
         }
@@ -1376,7 +3200,6 @@ namespace logical::csp::detail {
       return true;
     }
 
-    // Tarjan's strongly connected components on the unreached portion of the residual graph (k positions, m values).
     constexpr void residual_components(std::size_t k,
                                        std::size_t m)
     {
@@ -1448,7 +3271,6 @@ namespace logical::csp::detail {
       }
     }
 
-    // Bounds consistency by Hall intervals.
     constexpr bool all_different_bounds(const propagator& p)
     {
       const std::size_t n {arity(p)};
@@ -1486,9 +3308,10 @@ namespace logical::csp::detail {
           if (lo >= a && hi <= b) {
             continue;
           }
-          const std::uint32_t x {var_at(p, k)};
-          if ((lo >= a && lo <= b && !restrict_min(x, b + 1 - data_at(p, k)))
-              || (hi >= a && hi <= b && !restrict_max(x, a - 1 - data_at(p, k)))) {
+          const std::uint32_t x   {var_at(p, k)};
+          const auto          pos {static_cast<std::uint32_t>(k)};
+          if ((lo >= a && lo <= b && !restrict_min(x, b + 1 - data_at(p, k), pos))
+              || (hi >= a && hi <= b && !restrict_max(x, a - 1 - data_at(p, k), pos))) {
             return false;
           }
         }
@@ -1496,8 +3319,6 @@ namespace logical::csp::detail {
       return true;
     }
 
-    // Numbers the distinct values of `cells_` in increasing order into `values_`, and sets `adjacency_` to each
-    // cell's number: through a table indexed by value when the values are dense, by sorting otherwise.
     constexpr void index_values(std::size_t n)
     {
       values_.clear();
@@ -1539,25 +3360,24 @@ namespace logical::csp::detail {
       return static_cast<std::uint32_t>(std::ranges::lower_bound(values_, v) - values_.begin());
     }
 
-    // y = values[x - rhs]: domain consistency via pre-sorted `(value, index)` pairs (no sorting per run).
     constexpr bool element(const propagator& p)
     {
       const std::uint32_t x     {var_at(p, 0)};
       const std::uint32_t y     {var_at(p, 1)};
       const auto          count {static_cast<std::int64_t>(p.data_end - p.data_begin)};
-      if (!restrict_min(x, p.rhs) || !restrict_max(x, p.rhs + count - 1)) {
+      if (!restrict_min(x, p.rhs, 0) || !restrict_max(x, p.rhs + count - 1, 0)) {
         return false;
       }
       if (store_.fixed(x)) {
-        return assign(y, data_at(p, static_cast<std::size_t>(store_.min(x) - p.rhs)));
+        return assign(y, data_at(p, static_cast<std::size_t>(store_.min(x) - p.rhs)), 1);
       }
       for (std::int64_t i {store_.min(x)}; i <= store_.max(x); i = store_.next(x, i)) {
-        if (!store_.contains(y, data_at(p, static_cast<std::size_t>(i - p.rhs))) && !remove(x, i)) {
+        if (!store_.contains(y, data_at(p, static_cast<std::size_t>(i - p.rhs))) && !remove(x, i, 2)) {
           return false;
         }
       }
       if (store_.fixed(x)) {
-        return assign(y, data_at(p, static_cast<std::size_t>(store_.min(x) - p.rhs)));
+        return assign(y, data_at(p, static_cast<std::size_t>(store_.min(x) - p.rhs)), 1);
       }
       const auto& pairs {elements_[p.aux].pairs};
       std::size_t pos   {0};
@@ -1573,34 +3393,32 @@ namespace logical::csp::detail {
           }
           ++pos;
         }
-        if (!supported && !remove(y, v)) {
+        if (!supported && !remove(y, v, 3)) {
           return false;
         }
       }
       return true;
     }
 
-    // y = xs[idx - rhs]: prunes incompatible indices, propagates bounds and small-domain supports to y, and
-    // synchronizes `y == xs[idx - rhs]` once `idx` is fixed.
     constexpr bool var_element(const propagator& p)
     {
       const std::uint32_t idx   {var_at(p, 0)};
       const std::uint32_t y     {var_at(p, 1)};
       const auto          count {static_cast<std::int64_t>(arity(p) - 2U)};
-      if (!restrict_min(idx, p.rhs) || !restrict_max(idx, p.rhs + count - 1)) {
+      if (!restrict_min(idx, p.rhs, 0) || !restrict_max(idx, p.rhs + count - 1, 0)) {
         return false;
       }
       if (store_.fixed(idx)) {
-        return sync_equal(y, var_at(p, 2U + static_cast<std::size_t>(store_.min(idx) - p.rhs)));
+        return sync_equal(y, var_at(p, 2U + static_cast<std::size_t>(store_.min(idx) - p.rhs)), 1);
       }
       for (std::int64_t i {store_.min(idx)}; i <= store_.max(idx); i = store_.next(idx, i)) {
         const std::uint32_t elem {var_at(p, 2U + static_cast<std::size_t>(i - p.rhs))};
-        if (store_.disjoint(y, elem) && !remove(idx, i)) {
+        if (store_.disjoint(y, elem) && !remove(idx, i, 2)) {
           return false;
         }
       }
       if (store_.fixed(idx)) {
-        return sync_equal(y, var_at(p, 2U + static_cast<std::size_t>(store_.min(idx) - p.rhs)));
+        return sync_equal(y, var_at(p, 2U + static_cast<std::size_t>(store_.min(idx) - p.rhs)), 1);
       }
       const std::int64_t  first_i {store_.min(idx)};
       const std::uint32_t first_e {var_at(p, 2U + static_cast<std::size_t>(first_i - p.rhs))};
@@ -1611,7 +3429,7 @@ namespace logical::csp::detail {
         lo = std::min(lo, store_.min(elem));
         hi = std::max(hi, store_.max(elem));
       }
-      if (!restrict_min(y, lo) || !restrict_max(y, hi)) {
+      if (!restrict_min(y, lo, 3) || !restrict_max(y, hi, 4)) {
         return false;
       }
       if (store_.size(y) <= 64U) {
@@ -1623,7 +3441,7 @@ namespace logical::csp::detail {
               break;
             }
           }
-          if (!supported && !remove(y, v)) {
+          if (!supported && !remove(y, v, 5)) {
             return false;
           }
         }
@@ -1631,7 +3449,6 @@ namespace logical::csp::detail {
       return true;
     }
 
-    // Compact-table with sparse active words, per-column delta skip, and per-row support residues.
     constexpr bool table(const propagator& p)
     {
       table_data& d {tables_[p.aux]};
@@ -1681,9 +3498,10 @@ namespace logical::csp::detail {
         }
       }
       for (std::size_t k {0}; k < arity(p); ++k) {
-        const std::uint32_t x {var_at(p, k)};
+        const std::uint32_t x   {var_at(p, k)};
+        const auto          col {static_cast<std::uint32_t>(k)};
         for (std::int64_t v {store_.min(x)}; v <= store_.max(x); v = store_.next(x, v)) {
-          const std::uint32_t row {table_row(d.cols[k], v)};
+          const std::uint32_t row       {table_row(d.cols[k], v)};
           bool                supported {false};
           if (row != no_prop) {
             const std::size_t base {static_cast<std::size_t>(row) * d.words};
@@ -1702,7 +3520,7 @@ namespace logical::csp::detail {
               }
             }
           }
-          if (!supported && !remove(x, v)) {
+          if (!supported && !remove(x, v, col)) {
             return false;
           }
         }
@@ -1711,14 +3529,17 @@ namespace logical::csp::detail {
       return true;
     }
 
-    // y = min(xs), or y = max(xs) read through the negated values (`mirror`): bounds consistency.
     constexpr bool extremum(const propagator& p,
                             bool              mirror)
     {
       const auto          lo = [&](std::uint32_t x) { return mirror ? -store_.max(x) : store_.min(x); };
       const auto          hi = [&](std::uint32_t x) { return mirror ? -store_.min(x) : store_.max(x); };
-      const auto          raise = [&](std::uint32_t x, std::int64_t v) { return mirror ? restrict_max(x, -v) : restrict_min(x, v); };
-      const auto          lower = [&](std::uint32_t x, std::int64_t v) { return mirror ? restrict_min(x, -v) : restrict_max(x, v); };
+      const auto          raise = [&](std::uint32_t x, std::int64_t v, std::uint32_t aux) {
+                                    return mirror ? restrict_max(x, -v, aux) : restrict_min(x, v, aux);
+                                  };
+      const auto          lower = [&](std::uint32_t x, std::int64_t v, std::uint32_t aux) {
+                                    return mirror ? restrict_min(x, -v, aux) : restrict_max(x, v, aux);
+                                  };
       const std::uint32_t y          {var_at(p, 0)};
       std::int64_t        least_low  {hi(var_at(p, 1))};
       std::int64_t        least_high {hi(var_at(p, 1))};
@@ -1726,47 +3547,45 @@ namespace logical::csp::detail {
         least_low  = std::min(least_low, lo(var_at(p, i)));
         least_high = std::min(least_high, hi(var_at(p, i)));
       }
-      if (!raise(y, least_low) || !lower(y, least_high)) {
+      if (!raise(y, least_low, 0) || !lower(y, least_high, 1)) {
         return false;
       }
       std::size_t candidates {0};
       std::size_t last       {0};
       for (std::size_t i {1}; i < arity(p); ++i) {
         const std::uint32_t x {var_at(p, i)};
-        (void)raise(x, lo(y));
+        (void)raise(x, lo(y), 2);
         if (lo(x) <= hi(y)) {
           ++candidates;
           last = i;
         }
       }
       if (candidates == 1U) {
-        (void)lower(var_at(p, last), hi(y));
+        (void)lower(var_at(p, last), hi(y), 3);
       }
       return candidates != 0U;
     }
 
-    // y = |x|: domain consistency.
     constexpr bool absolute(const propagator& p)
     {
       const std::uint32_t y {var_at(p, 0)};
       const std::uint32_t x {var_at(p, 1)};
-      if (!restrict_min(y, 0)) {
+      if (!restrict_min(y, 0, 0)) {
         return false;
       }
       for (std::int64_t v {store_.min(y)}; v <= store_.max(y); v = store_.next(y, v)) {
-        if (!store_.contains(x, v) && !store_.contains(x, -v) && !remove(y, v)) {
+        if (!store_.contains(x, v) && !store_.contains(x, -v) && !remove(y, v, 1)) {
           return false;
         }
       }
       for (std::int64_t u {store_.min(x)}; u <= store_.max(x); u = store_.next(x, u)) {
         if (!store_.contains(y, u < 0 ? -u : u)) {
-          (void)remove(x, u);
+          (void)remove(x, u, 2);
         }
       }
       return true;
     }
 
-    // Whether x = v has a support in z = x·y with y and z within their bounds.
     [[nodiscard]] constexpr bool product_support(std::int64_t  v,
                                                  std::uint32_t y,
                                                  std::uint32_t z) const noexcept
@@ -1781,7 +3600,6 @@ namespace logical::csp::detail {
       return std::max(lo, store_.min(y)) <= std::min(hi, store_.max(y));
     }
 
-    // Moves x's bounds inward to the nearest values with a support in z = x·y, jumping in O(1) when y has fixed sign.
     constexpr bool product_factor(std::uint32_t x,
                                   std::uint32_t y,
                                   std::uint32_t z)
@@ -1795,7 +3613,7 @@ namespace logical::csp::detail {
                                             ceil_div(z_hi, y_lo), ceil_div(z_hi, y_hi)})};
         const std::int64_t x_max {std::max({floor_div(z_lo, y_lo), floor_div(z_lo, y_hi),
                                             floor_div(z_hi, y_lo), floor_div(z_hi, y_hi)})};
-        if (!restrict_min(x, x_min) || !restrict_max(x, x_max)) {
+        if (!restrict_min(x, x_min, 0) || !restrict_max(x, x_max, 0)) {
           return false;
         }
       }
@@ -1810,71 +3628,112 @@ namespace logical::csp::detail {
       while (!product_support(hi, y, z)) {
         hi = store_.prev(x, hi);
       }
-      (void)restrict_min(x, lo);
-      (void)restrict_max(x, hi);
+      (void)restrict_min(x, lo, 0);
+      (void)restrict_max(x, hi, 0);
       return true;
     }
 
-    // Specialization for z = x·b with b in {0, 1}.
     constexpr bool times_bool(std::uint32_t z,
                               std::uint32_t x,
-                              std::uint32_t b)
+                              std::uint32_t b,
+                              std::uint32_t which_b)
     {
       if (store_.max(b) == 0) {
-        return assign(z, 0);
+        return assign(z, 0, which_b);
       }
       if (store_.min(b) == 1) {
-        return sync_equal(z, x);
+        return sync_equal(z, x, which_b | (1U << 2U));
       }
       if (!store_.contains(z, 0)) {
-        return assign(b, 1) && sync_equal(z, x);
+        return assign(b, 1, which_b | (2U << 2U)) && sync_equal(z, x, which_b | (1U << 2U));
       }
       if (store_.disjoint(z, x)) {
-        return assign(b, 0) && assign(z, 0);
+        return assign(b, 0, which_b | (3U << 2U)) && assign(z, 0, which_b);
       }
-      return restrict_min(z, std::min<std::int64_t>(0, store_.min(x)))
-             && restrict_max(z, std::max<std::int64_t>(0, store_.max(x)));
+      return restrict_min(z, std::min<std::int64_t>(0, store_.min(x)), which_b | (4U << 2U))
+             && restrict_max(z, std::max<std::int64_t>(0, store_.max(x)), which_b | (5U << 2U));
     }
 
-    // z = x·y: bounds consistency (with a fast path when one factor is Boolean).
     constexpr bool times(const propagator& p)
     {
       const std::uint32_t z {var_at(p, 0)};
       const std::uint32_t x {var_at(p, 1)};
       const std::uint32_t y {var_at(p, 2)};
-      if (store_.min(x) >= 0 && store_.max(x) <= 1) {
-        return times_bool(z, y, x);
+      if (is_bool_[x] != 0U) {
+        return times_bool(z, y, x, 1U);
       }
-      if (store_.min(y) >= 0 && store_.max(y) <= 1) {
-        return times_bool(z, x, y);
+      if (is_bool_[y] != 0U) {
+        return times_bool(z, x, y, 2U);
       }
       const std::int64_t a {store_.min(x) * store_.min(y)};
       const std::int64_t b {store_.min(x) * store_.max(y)};
       const std::int64_t c {store_.max(x) * store_.min(y)};
       const std::int64_t d {store_.max(x) * store_.max(y)};
-      return restrict_min(z, std::min({a, b, c, d})) && restrict_max(z, std::max({a, b, c, d}))
+      return restrict_min(z, std::min({a, b, c, d}), 0) && restrict_max(z, std::max({a, b, c, d}), 0)
              && product_factor(x, y, z) && product_factor(y, x, z);
     }
 
     domain_store                              store_;
     std::vector<std::vector<watch>>           watches_;
     std::vector<std::vector<lit_watch>>       lit_watches_;
+    std::vector<std::vector<atom_watch>>      learnt_bool_watches_;
+    std::vector<std::vector<atom_watch>>      learnt_int_watches_;
+    std::vector<std::uint8_t>                 learnt_int_queued_;
     std::vector<std::uint32_t>                rep_;
+    std::vector<std::uint8_t>                 is_bool_;
     std::vector<propagator>                   props_;
     std::vector<std::uint32_t>                vars_;
     std::vector<std::int64_t>                 data_;
     std::vector<table_data>                   tables_;
     std::vector<element_data>                 elements_;
     std::vector<std::uint32_t>                clause_queue_;
-    std::size_t                               clause_head_  {0};
-    std::array<std::vector<std::uint32_t>, 4> queue_        {};
-    std::array<std::size_t, 4>                head_         {};
-    dynamic_bitset                            queued_;
-    std::uint32_t                             current_      {no_prop};
-    std::uint32_t                             failed_       {no_prop};
-    std::uint32_t                             objective_    {no_prop};
-    std::uint64_t                             propagations_ {0};
-    bool                                      root_unsat_   {false};
+    std::size_t                               clause_head_       {0};
+    std::vector<std::uint32_t>                learnt_bool_queue_;
+    std::size_t                               learnt_bool_head_  {0};
+    std::vector<std::uint32_t>                learnt_int_queue_;
+    std::size_t                               learnt_int_head_   {0};
+    std::array<std::vector<std::uint32_t>, 4> queue_             {};
+    std::array<std::size_t, 4>                head_              {};
+    std::vector<std::uint8_t>                 queued_;
+    std::uint32_t                             current_           {no_prop};
+    std::uint32_t                             failed_            {no_prop};
+    std::uint32_t                             objective_         {no_prop};
+    std::uint64_t                             propagations_      {0};
+    bool                                      root_unsat_        {false};
+    // Lazy clause generation state.
+    bool                                      recording_         {false};
+    std::uint32_t                             decision_level_    {0};
+    reason_kind                               cur_rkind_         {reason_kind::decision};
+    std::uint32_t                             cur_rid_           {no_prop};
+    bool                                      fail_has_atom_     {false};
+    atom                                      fail_atom_         {};
+    reason_kind                               fail_rkind_        {reason_kind::propagator};
+    std::uint32_t                             fail_rid_          {no_prop};
+    std::uint32_t                             fail_aux_          {0};
+    std::vector<trail_event>                  prop_trail_;
+    std::vector<std::uint32_t>                var_event_head_;
+    std::vector<std::int64_t>                 root_min_;
+    std::vector<std::int64_t>                 root_max_;
+    std::vector<learnt_header>                learnts_;
+    std::vector<atom>                         learnt_pool_;
+    std::size_t                               active_learnts_    {0};
+    std::size_t                               dead_lits_         {0};
+    std::size_t                               reduce_limit_      {2000};
+    double                                    clause_inc_        {1.0};
+    std::vector<std::uint32_t>                conflict_var_mark_;
+    std::vector<std::uint32_t>                in_conflict_mark_;
+    std::uint32_t                             conflict_stamp_    {0};
+    std::vector<std::uint32_t>                conflict_vars_;
+    std::vector<atom>                         cur_atoms_;
+    std::vector<prev_atom>                    prev_atoms_;
+    std::vector<atom>                         raw_lits_;
+    std::vector<atom>                         triggered_;
+    std::vector<std::uint32_t>                lbd_levels_;
+    std::vector<std::uint8_t>                 locked_learnts_;
+    std::vector<std::uint32_t>                reduce_candidates_;
+    std::vector<std::uint64_t>                explain_rem_;
+    std::vector<std::uint64_t>                explain_alive_;
+    // Scratch buffers for propagators.
     std::vector<std::int64_t>                 values_;
     std::vector<std::size_t>                  clause_watch_;
     std::vector<std::int64_t>                 regin_mates_;

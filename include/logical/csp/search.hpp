@@ -148,7 +148,8 @@ namespace logical::csp {
       std::uint32_t var        {0};     //!< The variable.
       bool          split      {false}; //!< `x <= value` rather than `x = value`.
       std::int64_t  value      {0};     //!< The value.
-      std::size_t   mark       {0};     //!< The trail position before the decision.
+      std::size_t   mark       {0};     //!< The domain-store trail position before the decision.
+      std::size_t   prop_mark  {0};     //!< The propagation-trail position before the decision.
       std::size_t   active_end {0};     //!< Active unfixed variable count before the decision.
     };
 
@@ -173,7 +174,8 @@ namespace logical::csp {
                             const solve_options& options,
                             bool                 may_restart)
         : engine_ {m}, options_ {options}, random_ {options.seed},
-          var_weight_(engine_.domains().var_count(), 0), restarts_ {may_restart && options.restarts}
+          var_activity_(engine_.domains().var_count(), 0.0), restarts_ {may_restart && options.restarts},
+          learning_ {may_restart}
       {
         if (options.restart_scale == 0) {
           throw std::invalid_argument("logical::csp: restart_scale must be positive");
@@ -182,13 +184,13 @@ namespace logical::csp {
           std::uint64_t scope {0};
           engine_.for_each_prop_var(p, [&](std::uint32_t) { ++scope; });
           if (scope > 0U) {
-            const std::uint64_t inc {scope >= 64U ? 1U : 64U / scope};
-            engine_.for_each_prop_var(p, [&](std::uint32_t x) { var_weight_[x] += inc; });
+            const double inc {1.0 / static_cast<double>(scope)};
+            engine_.for_each_prop_var(p, [&](std::uint32_t x) { var_activity_[x] += inc; });
           }
         }
-        for (std::uint64_t& w : var_weight_) {
-          if (w == 0U) {
-            w = 1;
+        for (double& a : var_activity_) {
+          if (a == 0.0) {
+            a = 1.0 / 64.0;
           }
         }
       }
@@ -218,6 +220,7 @@ namespace logical::csp {
           if (!engine_.propagate()) {
             return step::exhausted;
           }
+          engine_.finish_root(learning_);
           const domain_store& d {engine_.domains()};
           active_vars_.reserve(d.var_count());
           for (std::uint32_t x {0}; x < d.var_count(); ++x) {
@@ -229,7 +232,14 @@ namespace logical::csp {
         }
         else if (at_solution_) { // leave the solution's leaf; after a pause, the search goes on from where it was
           at_solution_ = false;
-          if (!backtrack(false)) {
+          if (learning_) {
+            obj_level_ = static_cast<std::uint32_t>(frames_.size()) + 1U;
+            const step r {resolve_conflicts(false)};
+            if (r != step::paused) {
+              return r;
+            }
+          }
+          else if (!backtrack(false)) {
             return step::exhausted;
           }
         }
@@ -248,7 +258,9 @@ namespace logical::csp {
             }
           }
           if (restarts_ && since_restart_ >= options_.restart_scale * luby(stats_.restarts)) {
-            restart();
+            if (!restart()) {
+              return step::exhausted;
+            }
           }
           const std::uint32_t x {select()};
           if (x == no_prop) {
@@ -257,13 +269,24 @@ namespace logical::csp {
           }
           decision d {choose(x)};
           d.mark       = engine_.mark();
+          d.prop_mark  = engine_.prop_trail_mark();
           d.active_end = active_end_;
           frames_.push_back(d);
           ++stats_.nodes;
           stats_.max_depth = frames_.size() > stats_.max_depth ? frames_.size() : stats_.max_depth;
-          apply(d, false);
-          if (!settle() && !backtrack(true)) {
-            return step::exhausted;
+          if (learning_) {
+            engine_.set_level(static_cast<std::uint32_t>(frames_.size()));
+            engine_.decide(atom {.var = d.var, .op = d.split ? atom_op::le : atom_op::eq, .val = d.value});
+            const step r {resolve_conflicts(true)};
+            if (r != step::paused) {
+              return r;
+            }
+          }
+          else {
+            apply(d, false);
+            if (!settle() && !backtrack(true)) {
+              return step::exhausted;
+            }
           }
         }
       }
@@ -318,22 +341,50 @@ namespace logical::csp {
           }
         });
         const std::uint64_t denom {unfixed > 0U ? unfixed : (total > 0U ? total : 1U)};
-        const std::uint64_t inc   {denom >= 64U ? 1U : 64U / denom};
+        const double        inc   {1.0 / static_cast<double>(denom)};
         bool                rescale {false};
         engine_.for_each_prop_var(fp, [&](std::uint32_t x) {
           if (unfixed == 0U || !d.fixed(x)) {
-            var_weight_[x] += inc;
-            if (var_weight_[x] >= (std::uint64_t {1} << 36U)) {
+            var_activity_[x] += inc;
+            if (var_activity_[x] > 1e100) {
               rescale = true;
             }
           }
         });
         if (rescale) {
-          for (std::uint64_t& w : var_weight_) {
-            w = std::max<std::uint64_t>(1U, w >> 1U);
+          for (double& a : var_activity_) {
+            a *= 1e-100;
           }
         }
         return false;
+      }
+
+      // Propagates and resolves any conflicts by 1-UIP learning and backjumping. Returns `step::paused` once a
+      // consistent fixed point is reached, `step::exhausted` when proved unsatisfiable/optimal, or `step::limit`.
+      constexpr step resolve_conflicts(bool count_first_fail)
+      {
+        bool count_fail {count_first_fail};
+        while (!engine_.propagate()) {
+          if (count_fail) {
+            ++stats_.fails;
+            ++since_restart_;
+          }
+          count_fail = true;
+          if (frames_.empty()) {
+            return step::exhausted;
+          }
+          const conflict_analysis ca {engine_.analyze_conflict()};
+          bump_conflict_vars();
+          if (ca.unsat) {
+            return step::exhausted;
+          }
+          undo_to_level(ca.backjump_level);
+          (void)engine_.assert_learnt(ca.clause_id, ca.assert_atom);
+          if (stats_.fails >= options_.max_fails) {
+            return step::limit;
+          }
+        }
+        return step::paused;
       }
 
       // Pops frames, posting each one's refutation in its parent's state, until one holds; false when none is left.
@@ -361,17 +412,46 @@ namespace logical::csp {
         return false;
       }
 
-      // Back to the root, keeping the refutations posted there. The root state was a fixed point when the first
-      // decision left it; a tighter objective bound since is propagated with the next decision.
-      constexpr void restart()
+      constexpr void undo_to_level(std::uint32_t target_level)
+      {
+        if (frames_.size() > target_level) {
+          const decision& target {frames_[target_level]};
+          engine_.undo_to(target.mark, target.prop_mark, target_level);
+          active_end_ = target.active_end;
+          frames_.resize(target_level);
+        }
+        if (target_level < obj_level_ && engine_.objective() != no_prop) {
+          obj_level_ = target_level;
+          engine_.enqueue(engine_.objective());
+        }
+      }
+
+      constexpr void bump_conflict_vars() noexcept
+      {
+        const auto& vars {engine_.conflict_vars()};
+        bool        rescale {false};
+        for (const std::uint32_t x : vars) {
+          var_activity_[x] += var_inc_;
+          if (var_activity_[x] > 1e100) {
+            rescale = true;
+          }
+        }
+        var_inc_ *= (1.0 / 0.95);
+        if (rescale || var_inc_ > 1e100) {
+          for (double& a : var_activity_) {
+            a *= 1e-100;
+          }
+          var_inc_ *= 1e-100;
+        }
+      }
+
+      // Back to the root, keeping all learnt clauses and root propagations; false if root propagation proves unsat.
+      constexpr bool restart()
       {
         ++stats_.restarts;
         since_restart_ = 0;
-        if (!frames_.empty()) {
-          engine_.undo(frames_.front().mark);
-          active_end_ = frames_.front().active_end;
-          frames_.clear();
-        }
+        undo_to_level(0);
+        return engine_.propagate();
       }
 
       [[nodiscard]] constexpr std::uint32_t select() noexcept
@@ -379,7 +459,7 @@ namespace logical::csp {
         const domain_store& d         {engine_.domains()};
         std::uint32_t       best      {no_prop};
         std::uint64_t       best_size {0};
-        std::uint64_t       best_wdeg {1};
+        double              best_act  {1.0};
         for (std::size_t i {0}; i < active_end_;) {
           const std::uint32_t x {active_vars_[i]};
           if (d.fixed(x)) {
@@ -392,7 +472,7 @@ namespace logical::csp {
           if (best == no_prop) {
             best      = x;
             best_size = d.size(x);
-            best_wdeg = var_weight_[x];
+            best_act  = var_activity_[x];
             continue;
           }
           if (options_.variables == variable_selection::input_order) {
@@ -409,13 +489,13 @@ namespace logical::csp {
           }
           else {
             const std::uint64_t sz  {d.size(x)};
-            const std::uint64_t wd  {var_weight_[x]};
-            const std::uint64_t lhs {sz * best_wdeg};
-            const std::uint64_t rhs {best_size * wd};
+            const double        act {var_activity_[x]};
+            const double        lhs {static_cast<double>(sz) * best_act};
+            const double        rhs {static_cast<double>(best_size) * act};
             if (lhs < rhs || (lhs == rhs && x < best)) {
               best      = x;
               best_size = sz;
-              best_wdeg = wd;
+              best_act  = act;
             }
           }
         }
@@ -448,13 +528,16 @@ namespace logical::csp {
       detail::engine             engine_;
       solve_options              options_;
       splitmix64                 random_;
-      std::vector<std::uint64_t> var_weight_;
+      std::vector<double>        var_activity_;
+      double                     var_inc_       {1.0};
       std::vector<std::uint32_t> active_vars_;
       std::size_t                active_end_    {0};
       std::vector<decision>      frames_;
       statistics                 stats_;
       std::uint64_t              since_restart_ {0};
+      std::uint32_t              obj_level_     {0};
       bool                       restarts_      {false};
+      bool                       learning_      {false};
       bool                       started_       {false};
       bool                       at_solution_   {false};
     };

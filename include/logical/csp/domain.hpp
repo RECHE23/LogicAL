@@ -388,6 +388,54 @@ namespace logical::csp {
         return trail_.size();
       }
 
+      //! \brief The initial lower bound (bit 0 value) of `x`.
+      [[nodiscard]] constexpr std::int64_t offset(std::uint32_t x) const noexcept
+      {
+        return offset_[x];
+      }
+
+      //! \brief The first word index in `words_` for `x`.
+      [[nodiscard]] constexpr std::size_t word_begin(std::uint32_t x) const noexcept
+      {
+        return begin_[x];
+      }
+
+      //! \brief Trail entry `i` (`i < mark()`).
+      [[nodiscard]] constexpr const trail_entry& trail_at(std::size_t i) const noexcept
+      {
+        return trail_[i];
+      }
+
+      //! \brief The word index in `words_` holding value `v` of `x`'s initial span (`v` at or above `offset`).
+      [[nodiscard]] constexpr std::size_t word_index(std::uint32_t x,
+                                                     std::int64_t  v) const noexcept
+      {
+        return begin_[x] + (static_cast<std::size_t>(v - offset_[x]) / word_bits);
+      }
+
+      //! \brief The bit mask within its word for value `v` of `x`'s initial span (`v` at or above `offset`).
+      [[nodiscard]] constexpr std::uint64_t bit_mask(std::uint32_t x,
+                                                     std::int64_t  v) const noexcept
+      {
+        return std::uint64_t {1} << (static_cast<std::size_t>(v - offset_[x]) % word_bits);
+      }
+
+      //! \brief Whether any domain trail entry in `[from, to)` saved `word_idx` with `mask` set (meaning the operation
+      //!        recorded in `[from, to)` cleared that bit).
+      [[nodiscard]] constexpr bool trail_had_bit(std::size_t   from,
+                                                 std::size_t   to,
+                                                 std::size_t   word_idx,
+                                                 std::uint64_t mask) const noexcept
+      {
+        for (std::size_t i {from}; i < to; ++i) {
+          const trail_entry& e {trail_[i]};
+          if (e.tag == trail_tag::domain_word && e.index == word_idx && (e.word & mask) != 0U) {
+            return true;
+          }
+        }
+        return false;
+      }
+
       //! \brief Restores every domain and state word to what it was when the trail stood at `position`.
       constexpr void undo(std::size_t position) noexcept
       {

@@ -235,7 +235,8 @@ namespace logical::csp {
     linear,         //!< `Σ data[i]·vars[i] rel rhs`.
     reified_linear, //!< `b ↔ (Σ data[i]·vars[i] rel rhs)` or `b → (…)`, per `mode`.
     all_different,  //!< `vars[i] + data[i]` pairwise distinct.
-    element,        //!< `vars[1] = data[vars[0]]`.
+    element,        //!< `vars[1] = data[vars[0] - rhs]`.
+    var_element,    //!< `vars[1] = vars[2 + vars[0] - rhs]`.
     table,          //!< `(vars…)` is one of the tuples laid end to end in `data`.
     clause,         //!< `∨ (vars[i] == data[i])`, over Boolean variables.
     minimum,        //!< `vars[0] = min(vars[1…])`.
@@ -382,20 +383,60 @@ namespace logical::csp {
     }
 
     /*!
-     * \brief Posts `result = values[index]`, the index counted from 0.
+     * \brief Posts `result = values[index - index_offset]`, the array indexed from \p index_offset (default 0).
+     * \param index        The index variable.
+     * \param values       The constant array.
+     * \param result       The result variable.
+     * \param index_offset The index corresponding to `values[0]` (default `0`).
      * \throws std::invalid_argument if \p values is empty.
-     * \throws std::out_of_range     if a variable is not of this model.
+     * \throws std::out_of_range     if a variable is not of this model, or \p index_offset exceeds `value_limit` in
+     *                               magnitude.
      */
     constexpr void element(var                              index,
                            const std::vector<std::int64_t>& values,
-                           var                              result)
+                           var                              result,
+                           std::int64_t                     index_offset = 0)
     {
       if (values.empty()) {
         throw std::invalid_argument("logical::csp::model::element: the array is empty");
       }
+      if (index_offset < -value_limit || index_offset > value_limit) {
+        throw std::out_of_range("logical::csp::model::element: index_offset exceeds value_limit");
+      }
       constraint c {make(constraint_kind::element)};
+      c.rhs  = index_offset;
       c.vars = ids({index, result});
       c.data = values;
+      constraints_.push_back(std::move(c));
+    }
+
+    /*!
+     * \brief Posts `result = xs[index - index_offset]`, where \p xs is an array of variables indexed from
+     *        \p index_offset (default 0).
+     * \param index        The index variable.
+     * \param xs           The variable array.
+     * \param result       The result variable.
+     * \param index_offset The index corresponding to `xs[0]` (default `0`).
+     * \throws std::invalid_argument if \p xs is empty.
+     * \throws std::out_of_range     if a variable is not of this model, or \p index_offset exceeds `value_limit` in
+     *                               magnitude.
+     */
+    constexpr void element_var(var                     index,
+                               const std::vector<var>& xs,
+                               var                     result,
+                               std::int64_t            index_offset = 0)
+    {
+      if (xs.empty()) {
+        throw std::invalid_argument("logical::csp::model::element_var: the array is empty");
+      }
+      if (index_offset < -value_limit || index_offset > value_limit) {
+        throw std::out_of_range("logical::csp::model::element_var: index_offset exceeds value_limit");
+      }
+      constraint c {make(constraint_kind::var_element)};
+      c.rhs  = index_offset;
+      c.vars = ids({index, result});
+      const std::vector<std::uint32_t> elem_ids {ids(xs)};
+      c.vars.insert(c.vars.end(), elem_ids.begin(), elem_ids.end());
       constraints_.push_back(std::move(c));
     }
 

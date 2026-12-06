@@ -1558,9 +1558,16 @@ namespace logical::csp {
           mark_unsat();
           return;
         }
-        const var idx0 {problem_.model.int_var(0, static_cast<std::int64_t>(arr.size() - 1U))};
-        problem_.model.add(idx0 == to_linear(idx) - 1);
-        problem_.model.element(idx0, arr, materialize(res));
+        if (!idx.is_var) {
+          if (idx.constant < 1 || idx.constant > static_cast<std::int64_t>(arr.size())) {
+            mark_unsat();
+          }
+          else {
+            problem_.model.add(to_linear(res) == arr[static_cast<std::size_t>(idx.constant - 1)]);
+          }
+          return;
+        }
+        problem_.model.element(idx.variable, arr, materialize(res), 1);
       }
 
       constexpr void post_var_element(bool is_bool)
@@ -1574,23 +1581,21 @@ namespace logical::csp {
           mark_unsat();
           return;
         }
-        problem_.model.add(to_linear(idx) >= 1);
-        problem_.model.add(to_linear(idx) <= static_cast<std::int64_t>(xs.size()));
-        for (std::size_t i {0}; i < xs.size(); ++i) {
-          const auto pos {static_cast<std::int64_t>(i + 1U)};
-          if (!idx.is_var) {
-            if (idx.constant == pos) {
-              problem_.model.add(to_linear(res) == to_linear(xs[i]));
-            }
-            continue;
+        if (!idx.is_var) {
+          if (idx.constant < 1 || idx.constant > static_cast<std::int64_t>(xs.size())) {
+            mark_unsat();
           }
-          if (!problem_.model.domains().contains(idx.variable.id, pos)) {
-            continue;
+          else {
+            problem_.model.add(to_linear(res) == to_linear(xs[static_cast<std::size_t>(idx.constant - 1)]));
           }
-          const var bi {problem_.model.bool_var()};
-          problem_.model.reify(bi, idx.variable == pos);
-          problem_.model.imply(bi, to_linear(res) == to_linear(xs[i]));
+          return;
         }
+        std::vector<var> elem_vars;
+        elem_vars.reserve(xs.size());
+        for (const fzn_output_elem& e : xs) {
+          elem_vars.push_back(materialize(e));
+        }
+        problem_.model.element_var(idx.variable, elem_vars, materialize(res), 1);
       }
 
       constexpr void post_table(bool        is_bool,

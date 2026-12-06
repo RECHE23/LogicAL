@@ -253,6 +253,25 @@ namespace logical::csp {
         }
       }
 
+      //! \brief Whether `x`'s and `y`'s domains share no value.
+      [[nodiscard]] constexpr bool disjoint(std::uint32_t x,
+                                            std::uint32_t y) const noexcept
+      {
+        const std::int64_t lo {min_[x] > min_[y] ? min_[x] : min_[y]};
+        const std::int64_t hi {max_[x] < max_[y] ? max_[x] : max_[y]};
+        if (lo > hi) {
+          return true;
+        }
+        const std::uint32_t a {size_[x] <= size_[y] ? x : y};
+        const std::uint32_t b {a == x ? y : x};
+        for (std::int64_t v {contains(a, lo) ? lo : next(a, lo)}; v <= hi; v = next(a, v)) {
+          if (contains(b, v)) {
+            return false;
+          }
+        }
+        return true;
+      }
+
       //! \brief Removes `v` from `x`'s domain.
       constexpr change remove(std::uint32_t x,
                               std::int64_t  v)
@@ -322,13 +341,20 @@ namespace logical::csp {
         if (size_[x] == 1) {
           return change::none;
         }
-        const auto bit {static_cast<std::size_t>(v - offset_[x])};
-        const auto lo  {static_cast<std::size_t>(min_[x] - offset_[x])};
-        const auto hi  {static_cast<std::size_t>(max_[x] - offset_[x])};
-        clear_range(x, lo, bit);
-        clear_range(x, bit + 1, hi + 1);
-        min_[x] = v;
-        max_[x] = v;
+        const auto        bit   {static_cast<std::size_t>(v - offset_[x])};
+        const std::size_t keep  {begin_[x] + (bit / word_bits)};
+        const std::size_t first {begin_[x] + (static_cast<std::size_t>(min_[x] - offset_[x]) / word_bits)};
+        const std::size_t last  {begin_[x] + (static_cast<std::size_t>(max_[x] - offset_[x]) / word_bits)};
+        for (std::size_t w {first}; w <= last; ++w) {
+          const std::uint64_t next_word {w == keep ? (std::uint64_t {1} << (bit % word_bits)) : std::uint64_t {0}};
+          if (words_[w] != next_word) {
+            save_word(x, w);
+            words_[w] = next_word;
+          }
+        }
+        size_[x] = 1;
+        min_[x]  = v;
+        max_[x]  = v;
         return change::fixed;
       }
 

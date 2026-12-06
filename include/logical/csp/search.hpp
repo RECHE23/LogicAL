@@ -145,10 +145,11 @@ namespace logical::csp {
     //! \brief A decision: `x = value`, or `x <= value` when `split`.
     struct decision
     {
-      std::uint32_t var   {0};     //!< The variable.
-      bool          split {false}; //!< `x <= value` rather than `x = value`.
-      std::int64_t  value {0};     //!< The value.
-      std::size_t   mark  {0};     //!< The trail position before the decision.
+      std::uint32_t var        {0};     //!< The variable.
+      bool          split      {false}; //!< `x <= value` rather than `x = value`.
+      std::int64_t  value      {0};     //!< The value.
+      std::size_t   mark       {0};     //!< The trail position before the decision.
+      std::size_t   active_end {0};     //!< Active unfixed variable count before the decision.
     };
 
     //! \brief Where a call to `searcher::next` stopped.
@@ -171,11 +172,24 @@ namespace logical::csp {
       constexpr tree_search(const model&         m,
                             const solve_options& options,
                             bool                 may_restart)
-        : engine_ {m}, options_ {options}, random_ {options.seed}, weight_(engine_.prop_count(), 1),
-          restarts_ {may_restart && options.restarts}
+        : engine_ {m}, options_ {options}, random_ {options.seed},
+          var_weight_(engine_.domains().var_count(), 0), restarts_ {may_restart && options.restarts}
       {
         if (options.restart_scale == 0) {
           throw std::invalid_argument("logical::csp: restart_scale must be positive");
+        }
+        for (std::uint32_t p {0}; p < engine_.prop_count(); ++p) {
+          std::uint64_t scope {0};
+          engine_.for_each_prop_var(p, [&](std::uint32_t) { ++scope; });
+          if (scope > 0U) {
+            const std::uint64_t inc {scope >= 64U ? 1U : 64U / scope};
+            engine_.for_each_prop_var(p, [&](std::uint32_t x) { var_weight_[x] += inc; });
+          }
+        }
+        for (std::uint64_t& w : var_weight_) {
+          if (w == 0U) {
+            w = 1;
+          }
         }
       }
 
@@ -204,6 +218,14 @@ namespace logical::csp {
           if (!engine_.propagate()) {
             return step::exhausted;
           }
+          const domain_store& d {engine_.domains()};
+          active_vars_.reserve(d.var_count());
+          for (std::uint32_t x {0}; x < d.var_count(); ++x) {
+            if (engine_.canonical(x) == x && !d.fixed(x)) {
+              active_vars_.push_back(x);
+            }
+          }
+          active_end_ = active_vars_.size();
         }
         else if (at_solution_) { // leave the solution's leaf; after a pause, the search goes on from where it was
           at_solution_ = false;
@@ -234,7 +256,8 @@ namespace logical::csp {
             return step::solution;
           }
           decision d {choose(x)};
-          d.mark = engine_.mark();
+          d.mark       = engine_.mark();
+          d.active_end = active_end_;
           frames_.push_back(d);
           ++stats_.nodes;
           stats_.max_depth = frames_.size() > stats_.max_depth ? frames_.size() : stats_.max_depth;
@@ -250,7 +273,7 @@ namespace logical::csp {
       {
         std::vector<std::int64_t> out(engine_.domains().var_count());
         for (std::size_t x {0}; x < out.size(); ++x) {
-          out[x] = engine_.domains().min(static_cast<std::uint32_t>(x));
+          out[x] = engine_.domains().min(engine_.canonical(static_cast<std::uint32_t>(x)));
         }
         return out;
       }
@@ -284,7 +307,32 @@ namespace logical::csp {
         if (engine_.propagate()) {
           return true;
         }
-        ++weight_[engine_.failed_prop()];
+        const std::uint32_t fp {engine_.failed_prop()};
+        const domain_store& d  {engine_.domains()};
+        std::uint64_t       unfixed {0};
+        std::uint64_t       total   {0};
+        engine_.for_each_prop_var(fp, [&](std::uint32_t x) {
+          ++total;
+          if (!d.fixed(x)) {
+            ++unfixed;
+          }
+        });
+        const std::uint64_t denom {unfixed > 0U ? unfixed : (total > 0U ? total : 1U)};
+        const std::uint64_t inc   {denom >= 64U ? 1U : 64U / denom};
+        bool                rescale {false};
+        engine_.for_each_prop_var(fp, [&](std::uint32_t x) {
+          if (unfixed == 0U || !d.fixed(x)) {
+            var_weight_[x] += inc;
+            if (var_weight_[x] >= (std::uint64_t {1} << 36U)) {
+              rescale = true;
+            }
+          }
+        });
+        if (rescale) {
+          for (std::uint64_t& w : var_weight_) {
+            w = std::max<std::uint64_t>(1U, w >> 1U);
+          }
+        }
         return false;
       }
 
@@ -301,6 +349,7 @@ namespace logical::csp {
           const decision d {frames_.back()};
           frames_.pop_back();
           engine_.undo(d.mark);
+          active_end_ = d.active_end;
           apply(d, true);
           if (settle()) {
             return true;
@@ -320,37 +369,54 @@ namespace logical::csp {
         since_restart_ = 0;
         if (!frames_.empty()) {
           engine_.undo(frames_.front().mark);
+          active_end_ = frames_.front().active_end;
           frames_.clear();
         }
       }
 
-      [[nodiscard]] constexpr std::uint64_t weighted_degree(std::uint32_t x) const noexcept
+      [[nodiscard]] constexpr std::uint32_t select() noexcept
       {
-        std::uint64_t sum {0};
-        for (const watch& w : engine_.watches(x)) {
-          sum += weight_[w.prop];
-        }
-        return sum == 0 ? 1 : sum;
-      }
-
-      [[nodiscard]] constexpr std::uint32_t select() const noexcept
-      {
-        const domain_store& d    {engine_.domains()};
-        std::uint32_t       best {no_prop};
-        for (std::uint32_t x {0}; x < d.var_count(); ++x) {
+        const domain_store& d         {engine_.domains()};
+        std::uint32_t       best      {no_prop};
+        std::uint64_t       best_size {0};
+        std::uint64_t       best_wdeg {1};
+        for (std::size_t i {0}; i < active_end_;) {
+          const std::uint32_t x {active_vars_[i]};
           if (d.fixed(x)) {
+            --active_end_;
+            active_vars_[i]           = active_vars_[active_end_];
+            active_vars_[active_end_] = x;
             continue;
           }
+          ++i;
           if (best == no_prop) {
-            best = x;
-            if (options_.variables == variable_selection::input_order) {
-              return x;
+            best      = x;
+            best_size = d.size(x);
+            best_wdeg = var_weight_[x];
+            continue;
+          }
+          if (options_.variables == variable_selection::input_order) {
+            if (x < best) {
+              best = x;
             }
           }
-          else if (options_.variables == variable_selection::first_fail ? d.size(x) < d.size(best)
-                                                                         : d.size(x) * weighted_degree(best)
-                   < d.size(best) * weighted_degree(x)) {
-            best = x;
+          else if (options_.variables == variable_selection::first_fail) {
+            const std::uint64_t sz {d.size(x)};
+            if (sz < best_size || (sz == best_size && x < best)) {
+              best      = x;
+              best_size = sz;
+            }
+          }
+          else {
+            const std::uint64_t sz  {d.size(x)};
+            const std::uint64_t wd  {var_weight_[x]};
+            const std::uint64_t lhs {sz * best_wdeg};
+            const std::uint64_t rhs {best_size * wd};
+            if (lhs < rhs || (lhs == rhs && x < best)) {
+              best      = x;
+              best_size = sz;
+              best_wdeg = wd;
+            }
           }
         }
         return best;
@@ -382,7 +448,9 @@ namespace logical::csp {
       detail::engine             engine_;
       solve_options              options_;
       splitmix64                 random_;
-      std::vector<std::uint64_t> weight_;
+      std::vector<std::uint64_t> var_weight_;
+      std::vector<std::uint32_t> active_vars_;
+      std::size_t                active_end_    {0};
       std::vector<decision>      frames_;
       statistics                 stats_;
       std::uint64_t              since_restart_ {0};
@@ -641,7 +709,7 @@ namespace logical::csp {
     }
     std::vector<std::vector<std::int64_t>> out;
     for (std::uint32_t x {0}; x < e.domains().var_count(); ++x) {
-      out.push_back(e.domains().values(x));
+      out.push_back(e.domains().values(e.canonical(x)));
     }
     return out;
   }

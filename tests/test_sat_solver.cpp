@@ -471,6 +471,7 @@ TEST(focused_stable_modes_switch_rephase_and_keep_answers)
   EXPECT_EQ(no_modes.stats().mode_switches, 0U);
   EXPECT_EQ(no_modes.stats().rephases, 0U);
   sat::solver_options luby;
+  luby.modes     = true;
   luby.restarts  = sat::restart_policy::luby;
   luby.luby_unit = 4;
   sat::solver luby_solver {sat::pigeonhole(8, 7), luby};
@@ -510,6 +511,15 @@ TEST(three_tier_reduction_keeps_answers)
   sat::solver legacy {sat::pigeonhole(9, 8), flat};
   EXPECT(legacy.solve() == sat::status::unsatisfiable);
   EXPECT(legacy.stats().reductions > 0U);
+  // With modes on, short mode segments and frequent reductions, the learnt clauses of PHP(8, 7) include local
+  // clauses of equal activity, so the tier's sort breaks ties by LBD and then by arena position.
+  tiers_on.modes            = true;
+  tiers_on.mode_interval    = 32;
+  tiers_on.first_reduce     = 40;
+  tiers_on.reduce_increment = 10;
+  sat::solver ties {sat::pigeonhole(8, 7), tiers_on};
+  EXPECT(ties.solve() == sat::status::unsatisfiable);
+  EXPECT(ties.stats().reductions > 0U);
 }
 
 TEST(stable_mode_vivification_can_close_a_query)

@@ -516,7 +516,11 @@ TEST(stable_mode_vivification_can_close_a_query)
   // contradictory by itself) and (¬u∨w3),(¬u∨¬w3) (so the vivified unit u cannot stand at the root). At the
   // first stable-mode entry, vivifying (u∨t) yields u, whose root propagation closes the query long before the
   // pigeonhole part is refuted on its own.
-  const std::uint32_t u {1}, t {2}, w {3}, w2 {4}, w3 {5};
+  const std::uint32_t u  {1};
+  const std::uint32_t t  {2};
+  const std::uint32_t w  {3};
+  const std::uint32_t w2 {4};
+  const std::uint32_t w3 {5};
   sat::cnf            gadget;
   gadget.add_clause({literal::positive(u), literal::positive(t), literal::positive(w)});
   gadget.add_clause({literal::positive(u), literal::positive(t), literal::negative(w)});
@@ -535,6 +539,7 @@ TEST(stable_mode_vivification_can_close_a_query)
   const sat::cnf php {sat::pigeonhole(8, 7)};
   for (const auto& c : php.clauses()) {
     std::vector<literal> shifted;
+    shifted.reserve(c.size());
     for (const literal l : c) {
       shifted.push_back(literal::make(l.var() + 6U, l.sign()));
     }
@@ -586,6 +591,7 @@ TEST(stable_mode_vivification_skips_wide_low_lbd_clauses)
   const sat::cnf php {sat::pigeonhole(8, 7)};
   for (const auto& c : php.clauses()) {
     std::vector<literal> shifted;
+    shifted.reserve(c.size());
     for (const literal l : c) {
       shifted.push_back(literal::make(l.var() + 90U, l.sign()));
     }

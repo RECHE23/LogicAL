@@ -106,9 +106,7 @@ namespace logical::graph {
           }
           std::uint64_t least {buckets_[bucket][0].first};
           for (const std::pair<std::uint64_t, std::uint32_t>& entry : buckets_[bucket]) {
-            if (entry.first < least) {
-              least = entry.first;
-            }
+            least = std::min(least, entry.first);
           }
           last_ = least;
           const std::vector<std::pair<std::uint64_t, std::uint32_t>> items {std::move(buckets_[bucket])};
@@ -223,7 +221,7 @@ namespace logical::graph {
     heap.push(0, source);
     while (!heap.empty()) {
       const auto [key, u] = heap.pop();
-      if (static_cast<std::uint64_t>(distance[u]) != key) {
+      if (std::cmp_not_equal(distance[u], key)) {
         continue;
       }
       const std::int64_t d       {static_cast<std::int64_t>(key)};

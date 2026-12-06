@@ -104,12 +104,8 @@ namespace logical::graph {
       std::uint64_t max_key {min_key};
       for (std::size_t i {1}; i < m; ++i) {
         const std::uint64_t key {weight_rank(edges[i].weight)};
-        if (key < min_key) {
-          min_key = key;
-        }
-        if (key > max_key) {
-          max_key = key;
-        }
+        min_key = std::min(min_key, key);
+        max_key = std::max(max_key, key);
       }
       const auto place = [&](std::size_t slot, std::size_t edge_index) {
                            const edge&        e   {edges[edge_index]};

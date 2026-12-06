@@ -18,12 +18,12 @@ Reproduce with `PYTHONPATH=python .venv/bin/python benchmarks/py_bench_compare.p
 
 LogicAL's C++ against the reference native tools of each field, on standard instance sets, every answer checked
 (SAT models verified, Prolog solution counts, graph results, Datalog relation hashes, CSP statuses and objectives): `make compete` in
-`benchmarks/compete/` (see its README). The full tables are in `benchmarks/compete/reports/`. The opt-in SAT Competition
-2022–2024 group (`--sat-group competition`), the larger SNAP graphs (`--graph-group large`), and the Boost.Graph and
-LEMON runners are described in that README and are not in the table below.
+`benchmarks/compete/` (see its README). The full tables are in `benchmarks/compete/reports/`. Two opt-in groups go
+further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) and three larger SNAP graphs
+(`--graph-group large`).
 
 - **Date:** 2026-12-05. **Machine:** Intel i7-9700T, 4 cores of an LXC container, 8 GB, Linux 7.0; GCC 15 `-O2`.
-- **Method:** median of 3 runs, 60 s timeout. SAT and Datalog: wall clock of each process (parse, solve, output) for
+- **Method:** median of 3 runs, 60 s timeout (graphs 120 s). SAT and Datalog: wall clock of each process (parse, solve, output) for
   every tool. Graphs: the algorithm alone, the graph already loaded, for every tool. Prolog: the query alone, the
   program already consulted, for both. Soufflé is measured twice: interpreted, and compiled to C++ ahead of time
   (compilation not timed). CSP: each solver's FlatZinc executable on its own flattened model (flattening not timed),
@@ -32,7 +32,9 @@ LEMON runners are described in that README and are not in the table below.
 | Domain | Instances | Competitors | LogicAL / best (geomean) | Disagreements |
 | --- | ---: | --- | ---: | ---: |
 | SAT: SATLIB uf250, flat200, logistics, bmc, pigeonhole, parity, sgen | 55 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 1.33x | 0 |
-| Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | igraph 1.0, networkit 11.3, networkx 3.7 | 0.32x | 0 |
+| SAT Competition 2022–2024 (opt-in group), 120 s timeout, 1 run | 30 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 13 solved (Kissat 22, CaDiCaL 20, MiniSat 11) | 0 |
+| Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | Boost.Graph 1.90, LEMON 1.3.1, igraph 1.0, networkit 11.3, networkx 3.7 | 0.78x | 0 |
+| Graphs: SNAP roadNet-CA, web-Google, com-Youtube (opt-in group); 9 algorithms | 27 | the same | 0.76x | 0 |
 | Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 1.84x | 0 |
 | Datalog: transitive closure, same generation on SNAP; Soufflé examples | 10 | Soufflé 2.5 (interpreted and compiled) | 0.71x | 0 |
 | CSP: MiniZinc Challenge 2022–2025, 25 instances of 19 problems | 25 | Gecode 6.6, Chuffed 0.14, OR-Tools CP-SAT 9.15 | 2.25x (19 solved) | 0 |
@@ -43,8 +45,16 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
   logistics/bmc families (0.5–0.85x); behind as instances get hard: hole10 takes 34 s against Kissat's 6 s, and
   random 3-SAT varies widely from one instance to the next for every solver. The gap is the inprocessing (variable
   elimination, vivification, subsumption) that Kissat and CaDiCaL run and LogicAL does not yet.
-- **Graphs:** 2–8x faster than igraph and networkit on traversal, components, bridges and spanning trees; level with
-  them on Dijkstra and max-flow (0.6–0.9x), except max-flow on ca-GrQc where igraph's push-relabel wins (2.2x).
+- **SAT Competition:** the industrial instances show the gap plainly. Selected beforehand as those Kissat solves in
+  1–60 s on the competition hardware, LogicAL solves 13 of 30 in 120 s (PAR-2 4435 s), ahead of MiniSat (11, 5059 s)
+  but behind Kissat (22, 2561 s) and CaDiCaL (20, 2842 s); it wins on graph isomorphism, knights tour, strip
+  packing and velev, and times out on hardware miters, Brent equations and production planning.
+- **Graphs:** against the native C++ libraries too, LogicAL is faster on traversal, components, bridges and
+  spanning trees (wcc 0.6x Boost, BFS 0.5x); close on Dijkstra and MST (0.9–1.5x the best of Boost and LEMON). Its weak points are
+  max-flow, 7.6x LEMON on ca-GrQc and 100x on roadNet-CA (22.8 s against 0.23 s), and Edmonds matching (12x LEMON on
+  ca-GrQc). Boost and LEMON have no Hopcroft–Karp, so they are left out of `bipartite_matching`; networkit is left out
+  of max-flow, its EdmondsKarp being wrong on digraphs with antiparallel arcs
+  ([networkit#1702](https://github.com/networkit/networkit/issues/1702)).
 - **Prolog:** 1.84x SWI-Prolog's time (3.29x before the engine work of 2026-12-05); faster than SWI on crypt, query
   and sendmore (0.83–0.97x), within 2x on most of the suite. The widest gaps (nreverse 3.8x, meta_qsort 3.3x) are
   list-heavy deterministic code, where SWI's WAM compiles clauses and LogicAL still copies terms at each call.

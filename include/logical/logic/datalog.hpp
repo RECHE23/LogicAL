@@ -1431,9 +1431,7 @@ namespace logical::logic {
 
     //! \brief The aggregate literal `l`: its goal joined against the (complete) relations of its lower strata, the
     //!        aggregate of its distinct solutions bound to the result argument. `max` and `min` over an empty
-    //!        group fail; `count` and `sum` give 0. Out of line, so that its size never shifts the inlining of
-    //!        the join of a program without aggregates.
-    [[gnu::noinline]]
+    //!        group fail; `count` and `sum` give 0.
     constexpr void apply_aggregate(const literal&                l,
                                    const std::vector<literal>&   body,
                                    std::size_t                   level,

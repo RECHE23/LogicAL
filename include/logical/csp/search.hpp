@@ -191,13 +191,15 @@ namespace logical::csp {
     public:
 
       //! \brief A search of \p m under \p options; restarts only if \p may_restart and the options ask for them.
+      //!        Conflict-driven learning goes with restarts, but not during constant evaluation, where its bookkeeping
+      //!        would spend the compiler's evaluation-step budget (a compile-time search costs what it did before it).
       //! \throws std::invalid_argument if `options.restart_scale` is zero.
       //! \throws std::out_of_range if a variable in `options.branch_groups` is not a variable of \p m.
       constexpr tree_search(const model&         m,
                             const solve_options& options,
                             bool                 may_restart)
         : engine_ {m}, options_ {options}, random_ {options.seed}, restarts_ {may_restart && options.restarts},
-          learning_ {may_restart}
+          learning_ {may_restart && !std::is_constant_evaluated()}
       {
         if (options.restart_scale == 0) {
           throw std::invalid_argument("logical::csp: restart_scale must be positive");

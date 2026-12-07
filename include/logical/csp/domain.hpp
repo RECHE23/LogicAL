@@ -17,6 +17,17 @@
 #include <utility>
 #include <vector>
 
+#if defined(_MSC_VER)
+#define LOGICAL_CSP_NOINLINE __declspec(noinline)
+#define LOGICAL_CSP_HOT_INLINE __forceinline
+#elif defined(__clang__) || defined(__GNUC__)
+#define LOGICAL_CSP_NOINLINE [[gnu::noinline]]
+#define LOGICAL_CSP_HOT_INLINE inline __attribute__((always_inline))
+#else
+#define LOGICAL_CSP_NOINLINE
+#define LOGICAL_CSP_HOT_INLINE inline
+#endif
+
 namespace logical::csp {
 
   //! \brief The largest magnitude of a value in a domain: every value lies in `[-value_limit, value_limit]`.
@@ -108,16 +119,17 @@ namespace logical::csp {
           const std::uint32_t x {allocate(lo, hi, domain_kind::bitset)};
           var_dom&            d {doms_[x]};
           for (std::size_t k {0}; k < width / word_bits; ++k) {
-            words_[d.begin + k] = ~std::uint64_t {0};
+            words_[static_cast<std::size_t>(d.begin) + k] = ~std::uint64_t {0};
           }
           if (width % word_bits != 0U) {
-            words_[d.begin + (width / word_bits)] = (std::uint64_t {1} << (width % word_bits)) - 1U;
+            words_[static_cast<std::size_t>(d.begin) + (width / word_bits)] = (std::uint64_t {1} << (width % word_bits)) - 1U;
           }
           d.size = static_cast<std::uint32_t>(width);
           return x;
         }
         const std::uint32_t x {allocate(lo, hi, domain_kind::interval_holes)};
-        doms_[x].size         = static_cast<std::uint64_t>(width);
+        wide_data(doms_[x]).size = static_cast<std::uint64_t>(width);
+        doms_[x].size            = ~std::uint32_t {0};
         return x;
       }
 
@@ -150,17 +162,18 @@ namespace logical::csp {
           var_dom&            d {doms_[x]};
           for (const std::int64_t v : sorted) {
             const auto          bit  {static_cast<std::size_t>(v - lo)};
-            std::uint64_t&      w    {words_[d.begin + (bit / word_bits)]};
+            std::uint64_t&      w    {words_[static_cast<std::size_t>(d.begin) + (bit / word_bits)]};
             const std::uint64_t mask {std::uint64_t {1} << (bit % word_bits)};
             w |= mask;
           }
-          d.size = static_cast<std::uint64_t>(sorted.size());
+          d.size = static_cast<std::uint32_t>(sorted.size());
           return x;
         }
         const std::uint32_t x {allocate(lo, hi, domain_kind::explicit_values)};
         var_dom&            d {doms_[x]};
         wide_data(d).values = sorted;
-        d.size              = static_cast<std::uint64_t>(sorted.size());
+        wide_data(d).size   = static_cast<std::uint64_t>(sorted.size());
+        d.size              = static_cast<std::uint32_t>(sorted.size());
         d.min               = wide_data(d).values.front();
         d.max               = wide_data(d).values.back();
         return x;
@@ -173,50 +186,54 @@ namespace logical::csp {
       }
 
       //! \brief The smallest value of `x`'s domain.
-      [[nodiscard]] constexpr std::int64_t min(std::uint32_t x) const noexcept
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr std::int64_t min(std::uint32_t x) const noexcept
       {
         return doms_[x].min;
       }
 
       //! \brief The largest value of `x`'s domain.
-      [[nodiscard]] constexpr std::int64_t max(std::uint32_t x) const noexcept
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr std::int64_t max(std::uint32_t x) const noexcept
       {
         return doms_[x].max;
       }
 
       //! \brief The number of values in `x`'s domain.
-      [[nodiscard]] constexpr std::uint64_t size(std::uint32_t x) const noexcept
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr std::uint64_t size(std::uint32_t x) const noexcept
       {
-        return doms_[x].size;
+        const var_dom& d {doms_[x]};
+        return d.kind == domain_kind::bitset ? static_cast<std::uint64_t>(d.size) : size_wide(d);
+      }
+
+      //! \brief A cheap cardinality for search heuristics, saturated for domains wider than 32 bits.
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr std::uint64_t heuristic_size(std::uint32_t x) const noexcept
+      {
+        return static_cast<std::uint64_t>(doms_[x].size);
       }
 
       //! \brief Whether `x`'s domain holds one value.
-      [[nodiscard]] constexpr bool fixed(std::uint32_t x) const noexcept
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr bool fixed(std::uint32_t x) const noexcept
       {
         return doms_[x].size == 1U;
       }
 
       //! \brief Whether `v` is in `x`'s domain.
-      [[nodiscard]] constexpr bool contains(std::uint32_t x,
-                                            std::int64_t  v) const noexcept
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr bool contains(std::uint32_t x,
+                                                                   std::int64_t  v) const noexcept
       {
         const var_dom& d {doms_[x]};
         if (v < d.min || v > d.max) {
           return false;
         }
-        if (d.kind == domain_kind::bitset) {
-          const auto bit {static_cast<std::size_t>(v - d.offset)};
-          return ((words_[d.begin + (bit / word_bits)] >> (bit % word_bits)) & 1U) != 0U;
+        if (d.kind != domain_kind::bitset) {
+          return contains_wide(d, v);
         }
-        if (d.kind == domain_kind::interval_holes) {
-          return !contains_sorted(wide_data(d).holes, v);
-        }
-        return contains_sorted(wide_data(d).values, v);
+        const auto bit {static_cast<std::size_t>(v - d.offset)};
+        return ((words_[static_cast<std::size_t>(d.begin) + (bit / word_bits)] >> (bit % word_bits)) & 1U) != 0U;
       }
 
       //! \brief The smallest value of `x`'s domain above `v`, or `max(x) + 1` if there is none.
-      [[nodiscard]] constexpr std::int64_t next(std::uint32_t x,
-                                                std::int64_t  v) const noexcept
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr std::int64_t next(std::uint32_t x,
+                                                                       std::int64_t  v) const noexcept
       {
         const var_dom& d {doms_[x]};
         if (v >= d.max) {
@@ -228,24 +245,12 @@ namespace logical::csp {
         if (d.kind == domain_kind::bitset) {
           return d.offset + static_cast<std::int64_t>(scan_up(d, static_cast<std::size_t>(v - d.offset) + 1U));
         }
-        if (d.kind == domain_kind::interval_holes) {
-          std::int64_t cand  {v + 1};
-          const auto&  holes {wide_data(d).holes};
-          std::size_t  i     {lower_bound_index(holes, cand)};
-          while (i < holes.size() && holes[i] == cand) {
-            ++cand;
-            ++i;
-          }
-          return cand;
-        }
-        const auto&       values {wide_data(d).values};
-        const std::size_t i      {lower_bound_index(values, v + 1)};
-        return values[i];
+        return next_wide(d, v);
       }
 
       //! \brief The largest value of `x`'s domain below `v`, or `min(x) - 1` if there is none.
-      [[nodiscard]] constexpr std::int64_t prev(std::uint32_t x,
-                                                std::int64_t  v) const noexcept
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr std::int64_t prev(std::uint32_t x,
+                                                                       std::int64_t  v) const noexcept
       {
         const var_dom& d {doms_[x]};
         if (v <= d.min) {
@@ -257,30 +262,16 @@ namespace logical::csp {
         if (d.kind == domain_kind::bitset) {
           return d.offset + static_cast<std::int64_t>(scan_down(d, static_cast<std::size_t>(v - d.offset) - 1U));
         }
-        if (d.kind == domain_kind::interval_holes) {
-          std::int64_t cand  {v - 1};
-          const auto&  holes {wide_data(d).holes};
-          std::size_t  i     {lower_bound_index(holes, cand)};
-          while (cand > d.min && i < holes.size() && holes[i] == cand) {
-            --cand;
-            if (i > 0U) {
-              --i;
-            }
-          }
-          return cand;
-        }
-        const auto&       values {wide_data(d).values};
-        const std::size_t i      {lower_bound_index(values, v)};
-        return values[i - 1U];
+        return prev_wide(d, v);
       }
 
       //! \brief The `k`-th smallest value of `x`'s domain, `k` below `size(x)`.
-      [[nodiscard]] constexpr std::int64_t nth(std::uint32_t x,
-                                               std::uint64_t k) const noexcept
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr std::int64_t nth(std::uint32_t x,
+                                                                      std::uint64_t k) const noexcept
       {
         const var_dom& d {doms_[x]};
         if (d.kind == domain_kind::bitset) {
-          std::size_t w {d.begin};
+          std::size_t w {static_cast<std::size_t>(d.begin)};
           while (true) {
             const auto ones {static_cast<std::uint64_t>(std::popcount(words_[w]))};
             if (k < ones) {
@@ -293,25 +284,10 @@ namespace logical::csp {
           for (; k > 0U; --k) {
             word &= word - 1U;
           }
-          return d.offset + static_cast<std::int64_t>(((w - d.begin) * word_bits) + static_cast<std::size_t>(std::countr_zero(word)));
+          return d.offset + static_cast<std::int64_t>(((w - static_cast<std::size_t>(d.begin)) * word_bits)
+                                                      + static_cast<std::size_t>(std::countr_zero(word)));
         }
-        if (d.kind == domain_kind::interval_holes) {
-          std::int64_t cur   {d.min};
-          const auto&  holes {wide_data(d).holes};
-          std::size_t  i     {lower_bound_index(holes, cur)};
-          while (true) {
-            const std::int64_t  next_hole {i < holes.size() ? holes[i] : d.max + 1};
-            const std::uint64_t span      {
-              next_hole > cur ? static_cast<std::uint64_t>(next_hole - cur) : std::uint64_t {0}};
-            if (k < span) {
-              return cur + static_cast<std::int64_t>(k);
-            }
-            k  -= span;
-            cur = next_hole + 1;
-            ++i;
-          }
-        }
-        return wide_data(d).values[k];
+        return nth_wide(d, k);
       }
 
       //! \brief The values of `x`'s domain, in increasing order.
@@ -332,7 +308,7 @@ namespace logical::csp {
           const auto first {static_cast<std::size_t>(d.min - d.offset) / word_bits};
           const auto last  {static_cast<std::size_t>(d.max - d.offset) / word_bits};
           for (std::size_t w {first}; w <= last; ++w) {
-            std::uint64_t      word {words_[d.begin + w]};
+            std::uint64_t      word {words_[static_cast<std::size_t>(d.begin) + w]};
             const std::int64_t base {d.offset + shift + static_cast<std::int64_t>(w * word_bits)};
             while (word != 0U) {
               out.push_back(base + static_cast<std::int64_t>(std::countr_zero(word)));
@@ -341,22 +317,12 @@ namespace logical::csp {
           }
           return;
         }
-        if (d.kind == domain_kind::interval_holes) {
-          std::int64_t v {d.min};
-          while (v <= d.max) {
-            out.push_back(v + shift);
-            v = next(x, v);
-          }
-          return;
-        }
-        for (const std::int64_t v : wide_data(d).values) {
-          out.push_back(v + shift);
-        }
+        append_values_wide(d, shift, out);
       }
 
       //! \brief Whether `x`'s and `y`'s domains share no value.
-      [[nodiscard]] constexpr bool disjoint(std::uint32_t x,
-                                            std::uint32_t y) const noexcept
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr bool disjoint(std::uint32_t x,
+                                                                   std::uint32_t y) const noexcept
       {
         const var_dom&     dx {doms_[x]};
         const var_dom&     dy {doms_[y]};
@@ -376,8 +342,8 @@ namespace logical::csp {
       }
 
       //! \brief Removes `v` from `x`'s domain.
-      constexpr change remove(std::uint32_t x,
-                              std::int64_t  v)
+      LOGICAL_CSP_HOT_INLINE constexpr change remove(std::uint32_t x,
+                                                     std::int64_t  v)
       {
         var_dom& d {doms_[x]};
         if (v < d.min || v > d.max) {
@@ -386,45 +352,12 @@ namespace logical::csp {
         if (d.kind == domain_kind::bitset) {
           return remove_bitset(x, v);
         }
-        if (!contains(x, v)) {
-          return change::none;
-        }
-        if (d.size == 1U) {
-          return change::failed;
-        }
-        const std::size_t t {save_wide_before(x, d)};
-        --d.size;
-        if (d.kind == domain_kind::interval_holes) {
-          if (v == d.min) {
-            d.min = next_in_interval_holes(d, v);
-          }
-          else if (v == d.max) {
-            d.max = prev_in_interval_holes(d, v);
-          }
-          else {
-            insert_sorted_unique(wide_data(d).holes, v);
-            finish_wide_after(t, d);
-            return change::domain;
-          }
-        }
-        else {
-          auto&             values {wide_data(d).values};
-          const std::size_t i      {lower_bound_index(values, v)};
-          values.erase(values.begin() + static_cast<std::ptrdiff_t>(i));
-          d.min = values.front();
-          d.max = values.back();
-          if (v > d.min && v < d.max) {
-            finish_wide_after(t, d);
-            return change::domain;
-          }
-        }
-        finish_wide_after(t, d);
-        return d.size == 1U ? change::fixed : change::bounds;
+        return remove_wide(x, d, v);
       }
 
       //! \brief Removes from `x`'s domain every value below `lo`.
-      constexpr change restrict_min(std::uint32_t x,
-                                    std::int64_t  lo)
+      LOGICAL_CSP_HOT_INLINE constexpr change restrict_min(std::uint32_t x,
+                                                           std::int64_t  lo)
       {
         var_dom& d {doms_[x]};
         if (lo <= d.min) {
@@ -439,27 +372,12 @@ namespace logical::csp {
           d.min = d.offset + static_cast<std::int64_t>(scan_up(d, bit));
           return d.size == 1U ? change::fixed : change::bounds;
         }
-        const std::size_t t {save_wide_before(x, d)};
-        if (d.kind == domain_kind::interval_holes) {
-          const std::uint64_t removed {present_count_in_closed_interval(d, d.min, lo - 1)};
-          d.size -= removed;
-          d.min   = next_in_interval_holes(d, lo - 1);
-        }
-        else {
-          auto&       values {wide_data(d).values};
-          const auto  first  {lower_bound_index(values, lo)};
-          values.erase(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(first));
-          d.size = static_cast<std::uint64_t>(values.size());
-          d.min  = values.front();
-          d.max  = values.back();
-        }
-        finish_wide_after(t, d);
-        return d.size == 1U ? change::fixed : change::bounds;
+        return restrict_min_wide(x, d, lo);
       }
 
       //! \brief Removes from `x`'s domain every value above `hi`.
-      constexpr change restrict_max(std::uint32_t x,
-                                    std::int64_t  hi)
+      LOGICAL_CSP_HOT_INLINE constexpr change restrict_max(std::uint32_t x,
+                                                           std::int64_t  hi)
       {
         var_dom& d {doms_[x]};
         if (hi >= d.max) {
@@ -474,41 +392,31 @@ namespace logical::csp {
           d.max = d.offset + static_cast<std::int64_t>(scan_down(d, bit));
           return d.size == 1U ? change::fixed : change::bounds;
         }
-        const std::size_t t {save_wide_before(x, d)};
-        if (d.kind == domain_kind::interval_holes) {
-          const std::uint64_t removed {present_count_in_closed_interval(d, hi + 1, d.max)};
-          d.size -= removed;
-          d.max   = prev_in_interval_holes(d, hi + 1);
-        }
-        else {
-          auto&       values        {wide_data(d).values};
-          const auto  first_removed {lower_bound_index(values, hi + 1)};
-          values.erase(values.begin() + static_cast<std::ptrdiff_t>(first_removed), values.end());
-          d.size = static_cast<std::uint64_t>(values.size());
-          d.min  = values.front();
-          d.max  = values.back();
-        }
-        finish_wide_after(t, d);
-        return d.size == 1U ? change::fixed : change::bounds;
+        return restrict_max_wide(x, d, hi);
       }
 
       //! \brief Reduces `x`'s domain to `{v}`.
-      constexpr change assign(std::uint32_t x,
-                              std::int64_t  v)
+      LOGICAL_CSP_HOT_INLINE constexpr change assign(std::uint32_t x,
+                                                     std::int64_t  v)
       {
         var_dom& d {doms_[x]};
-        if (v < d.min || v > d.max || !contains(x, v)) {
+        if (v < d.min || v > d.max) {
           return change::failed;
         }
         if (d.size == 1U) {
           return change::none;
         }
         if (d.kind == domain_kind::bitset) {
-          const auto          bit   {static_cast<std::size_t>(v - d.offset)};
-          const std::size_t   keep  {d.begin + (bit / word_bits)};
+          const auto          bit    {static_cast<std::size_t>(v - d.offset)};
+          const std::size_t   word_i {static_cast<std::size_t>(d.begin) + (bit / word_bits)};
+          const std::uint64_t bitset {std::uint64_t {1} << (bit % word_bits)};
+          if ((words_[word_i] & bitset) == 0U) {
+            return change::failed;
+          }
+          const std::size_t   keep  {static_cast<std::size_t>(d.begin) + (bit / word_bits)};
           const std::uint64_t mask  {std::uint64_t {1} << (bit % word_bits)};
-          const std::size_t   first {d.begin + (static_cast<std::size_t>(d.min - d.offset) / word_bits)};
-          const std::size_t   last  {d.begin + (static_cast<std::size_t>(d.max - d.offset) / word_bits)};
+          const std::size_t   first {static_cast<std::size_t>(d.begin) + (static_cast<std::size_t>(d.min - d.offset) / word_bits)};
+          const std::size_t   last  {static_cast<std::size_t>(d.begin) + (static_cast<std::size_t>(d.max - d.offset) / word_bits)};
           for (std::size_t w {first}; w <= last; ++w) {
             const std::uint64_t next_word {w == keep ? mask : std::uint64_t {0}};
             std::uint64_t&      word      {words_[w]};
@@ -522,15 +430,7 @@ namespace logical::csp {
           d.max  = v;
           return change::fixed;
         }
-        const std::size_t t {save_wide_before(x, d)};
-        if (d.kind == domain_kind::explicit_values) {
-          wide_data(d).values.assign(1U, v);
-        }
-        d.size = 1U;
-        d.min  = v;
-        d.max  = v;
-        finish_wide_after(t, d);
-        return change::fixed;
+        return assign_wide(x, d, v);
       }
 
       //! \brief Allocates `count` words of backtrackable state, all zero; returns the index of the first.
@@ -574,29 +474,25 @@ namespace logical::csp {
       }
 
       //! \brief Whether any domain trail entry in `[from, to)` removed `v` from `x`.
-      [[nodiscard]] constexpr bool trail_had_value(std::size_t   from,
-                                                   std::size_t   to,
-                                                   std::uint32_t x,
-                                                   std::int64_t  v) const noexcept
+      [[nodiscard]] LOGICAL_CSP_HOT_INLINE constexpr bool trail_had_value(std::size_t   from,
+                                                                          std::size_t   to,
+                                                                          std::uint32_t x,
+                                                                          std::int64_t  v) const noexcept
       {
         const var_dom& d {doms_[x]};
+        if (d.kind != domain_kind::bitset) {
+          return trail_had_value_wide(from, to, x, v);
+        }
+        if (v < d.offset) {
+          return false;
+        }
+        const auto          bit      {static_cast<std::size_t>(v - d.offset)};
+        const std::size_t   word_idx {static_cast<std::size_t>(d.begin) + (bit / word_bits)};
+        const std::uint64_t mask     {std::uint64_t {1} << (bit % word_bits)};
         for (std::size_t i {from}; i < to; ++i) {
           const trail_entry& e {trail_[i]};
-          if (e.tag == trail_tag::domain_word) {
-            const auto          bit      {static_cast<std::size_t>(v - d.offset)};
-            const std::size_t   word_idx {d.begin + (bit / word_bits)};
-            const std::uint64_t mask     {std::uint64_t {1} << (bit % word_bits)};
-            if (e.index == word_idx && (e.word & mask) != 0U) {
-              return true;
-            }
-          }
-          if (e.tag == trail_tag::wide_domain && e.var == x) {
-            const wide_snapshot& s      {wide_trail_[e.index]};
-            const bool           before {contains_snapshot(e.min, e.max, s.kind, s.holes_before, s.values_before, v)};
-            const bool           after  {contains_snapshot(s.next_min, s.next_max, s.next_kind, s.holes_after, s.values_after, v)};
-            if (before && !after) {
-              return true;
-            }
+          if (e.tag == trail_tag::domain_word && e.index == word_idx) {
+            return (e.word & mask) != 0U;
           }
         }
         return false;
@@ -618,15 +514,7 @@ namespace logical::csp {
             d.size = e.size;
           }
           else {
-            const wide_snapshot& s {wide_trail_[e.index]};
-            var_dom&             d {doms_[e.var]};
-            d.kind              = s.kind;
-            d.min               = e.min;
-            d.max               = e.max;
-            d.size              = s.size;
-            wide_data(d).holes  = s.holes_before;
-            wide_data(d).values = s.values_before;
-            wide_trail_.pop_back();
+            undo_wide_entry(e);
           }
         }
         trail_.resize(position);
@@ -636,17 +524,19 @@ namespace logical::csp {
 
       struct var_dom
       {
-        domain_kind                kind   {domain_kind::bitset};
         std::int64_t               offset {0};
         std::int64_t               min    {0};
         std::int64_t               max    {0};
-        std::uint64_t              size   {0};
-        std::size_t                begin  {0};
+        std::uint32_t              size   {0};
+        std::uint32_t              begin  {0};
+        domain_kind                kind   {domain_kind::bitset};
       };
+      static_assert(sizeof(var_dom) == 40U, "domain_store::var_dom must stay compact on the narrow path");
       struct wide_domain
       {
-        std::vector<std::int64_t> holes;
-        std::vector<std::int64_t> values;
+        std::uint64_t              size {0};
+        std::vector<std::int64_t>  holes;
+        std::vector<std::int64_t>  values;
       };
       struct wide_snapshot
       {
@@ -738,7 +628,8 @@ namespace logical::csp {
         d.min    = lo;
         d.max    = hi;
         d.size   = 0;
-        d.begin  = kind == domain_kind::bitset ? words_.size() : wide_doms_.size();
+        d.begin  = kind == domain_kind::bitset ? static_cast<std::uint32_t>(words_.size())
+                                               : static_cast<std::uint32_t>(wide_doms_.size());
         doms_.push_back(d);
         if (kind == domain_kind::bitset) {
           words_.resize(words_.size() + ((static_cast<std::size_t>(hi - lo) / word_bits) + 1U), 0);
@@ -753,28 +644,28 @@ namespace logical::csp {
       [[nodiscard]] constexpr std::size_t scan_up(const var_dom& d,
                                                   std::size_t    bit) const noexcept
       {
-        std::size_t   w    {d.begin + (bit / word_bits)};
+        std::size_t   w    {static_cast<std::size_t>(d.begin) + (bit / word_bits)};
         std::uint64_t word {words_[w] & (~std::uint64_t {0} << (bit % word_bits))};
         while (word == 0U) {
           word = words_[++w];
         }
-        return ((w - d.begin) * word_bits) + static_cast<std::size_t>(std::countr_zero(word));
+        return ((w - static_cast<std::size_t>(d.begin)) * word_bits) + static_cast<std::size_t>(std::countr_zero(word));
       }
 
       // The highest set bit of x's bitset domain at or below `bit`; one exists.
       [[nodiscard]] constexpr std::size_t scan_down(const var_dom& d,
                                                     std::size_t    bit) const noexcept
       {
-        std::size_t   w    {d.begin + (bit / word_bits)};
+        std::size_t   w    {static_cast<std::size_t>(d.begin) + (bit / word_bits)};
         std::uint64_t word {words_[w] & (~std::uint64_t {0} >> (word_bits - 1U - (bit % word_bits)))};
         while (word == 0U) {
           word = words_[--w];
         }
-        return ((w - d.begin) * word_bits) + word_bits - 1U - static_cast<std::size_t>(std::countl_zero(word));
+        return ((w - static_cast<std::size_t>(d.begin)) * word_bits) + word_bits - 1U - static_cast<std::size_t>(std::countl_zero(word));
       }
 
-      [[nodiscard]] constexpr std::int64_t next_in_interval_holes(const var_dom& d,
-                                                                  std::int64_t   v) const noexcept
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr std::int64_t next_in_interval_holes(const var_dom& d,
+                                                                                       std::int64_t   v) const noexcept
       {
         std::int64_t cand  {v + 1};
         const auto&  holes {wide_data(d).holes};
@@ -786,8 +677,8 @@ namespace logical::csp {
         return cand;
       }
 
-      [[nodiscard]] constexpr std::int64_t prev_in_interval_holes(const var_dom& d,
-                                                                  std::int64_t   v) const noexcept
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr std::int64_t prev_in_interval_holes(const var_dom& d,
+                                                                                       std::int64_t   v) const noexcept
       {
         std::int64_t cand  {v - 1};
         const auto&  holes {wide_data(d).holes};
@@ -801,9 +692,9 @@ namespace logical::csp {
         return cand;
       }
 
-      [[nodiscard]] constexpr std::uint64_t present_count_in_closed_interval(const var_dom& d,
-                                                                             std::int64_t   lo,
-                                                                             std::int64_t   hi) const noexcept
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr std::uint64_t present_count_in_closed_interval(const var_dom& d,
+                                                                                                  std::int64_t   lo,
+                                                                                                  std::int64_t   hi) const noexcept
       {
         const auto&         holes      {wide_data(d).holes};
         const std::size_t   left       {lower_bound_index(holes, lo)};
@@ -835,7 +726,7 @@ namespace logical::csp {
         const std::size_t pos {trail_.size()};
         wide_snapshot     s;
         s.kind          = d.kind;
-        s.size          = d.size;
+        s.size          = wide_data(d).size;
         s.holes_before  = wide_data(d).holes;
         s.values_before = wide_data(d).values;
         const std::size_t snapshot {wide_trail_.size()};
@@ -869,7 +760,7 @@ namespace logical::csp {
                                  std::size_t   to)
       {
         while (from < to) {
-          const std::size_t   w {d.begin + (from / word_bits)};
+          const std::size_t   w {static_cast<std::size_t>(d.begin) + (from / word_bits)};
           const std::size_t   low {from % word_bits};
           const std::size_t   span {(to - from) < (word_bits - low) ? (to - from) : (word_bits - low)};
           const std::uint64_t mask {(span == word_bits ? ~std::uint64_t {0} : ((std::uint64_t {1} << span) - 1U)) << low};
@@ -889,7 +780,7 @@ namespace logical::csp {
       {
         var_dom&            d    {doms_[x]};
         const auto          bit  {static_cast<std::size_t>(v - d.offset)};
-        const std::size_t   w    {d.begin + (bit / word_bits)};
+        const std::size_t   w    {static_cast<std::size_t>(d.begin) + (bit / word_bits)};
         const std::uint64_t mask {std::uint64_t {1} << (bit % word_bits)};
         std::uint64_t&      word {words_[w]};
         if ((word & mask) == 0U) {
@@ -913,6 +804,260 @@ namespace logical::csp {
         return d.size == 1U ? change::fixed : change::bounds;
       }
 
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr bool contains_wide(const var_dom& d,
+                                                                      std::int64_t   v) const noexcept
+      {
+        return d.kind == domain_kind::interval_holes ? !contains_sorted(wide_data(d).holes, v)
+                                                      : contains_sorted(wide_data(d).values, v);
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr std::uint64_t size_wide(const var_dom& d) const noexcept
+      {
+        return wide_data(d).size;
+      }
+
+      LOGICAL_CSP_NOINLINE constexpr void sync_wide_size(var_dom& d) noexcept
+      {
+        d.size = wide_data(d).size > 4'294'967'295ULL
+                   ? ~std::uint32_t {0}
+                   : static_cast<std::uint32_t>(wide_data(d).size);
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr std::int64_t next_wide(const var_dom& d,
+                                                                          std::int64_t   v) const noexcept
+      {
+        if (d.kind == domain_kind::interval_holes) {
+          std::int64_t cand  {v + 1};
+          const auto&  holes {wide_data(d).holes};
+          std::size_t  i     {lower_bound_index(holes, cand)};
+          while (i < holes.size() && holes[i] == cand) {
+            ++cand;
+            ++i;
+          }
+          return cand;
+        }
+        const auto&       values {wide_data(d).values};
+        const std::size_t i      {lower_bound_index(values, v + 1)};
+        return values[i];
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr std::int64_t prev_wide(const var_dom& d,
+                                                                          std::int64_t   v) const noexcept
+      {
+        if (d.kind == domain_kind::interval_holes) {
+          std::int64_t cand  {v - 1};
+          const auto&  holes {wide_data(d).holes};
+          std::size_t  i     {lower_bound_index(holes, cand)};
+          while (cand > d.min && i < holes.size() && holes[i] == cand) {
+            --cand;
+            if (i > 0U) {
+              --i;
+            }
+          }
+          return cand;
+        }
+        const auto&       values {wide_data(d).values};
+        const std::size_t i      {lower_bound_index(values, v)};
+        return values[i - 1U];
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr std::int64_t nth_wide(const var_dom& d,
+                                                                         std::uint64_t  k) const noexcept
+      {
+        if (d.kind == domain_kind::interval_holes) {
+          std::int64_t cur   {d.min};
+          const auto&  holes {wide_data(d).holes};
+          std::size_t  i     {lower_bound_index(holes, cur)};
+          while (true) {
+            const std::int64_t  next_hole {i < holes.size() ? holes[i] : d.max + 1};
+            const std::uint64_t span      {
+              next_hole > cur ? static_cast<std::uint64_t>(next_hole - cur) : std::uint64_t {0}};
+            if (k < span) {
+              return cur + static_cast<std::int64_t>(k);
+            }
+            k  -= span;
+            cur = next_hole + 1;
+            ++i;
+          }
+        }
+        return wide_data(d).values[k];
+      }
+
+      LOGICAL_CSP_NOINLINE constexpr void append_values_wide(const var_dom&                 d,
+                                                             std::int64_t                   shift,
+                                                             std::vector<std::int64_t>&     out) const
+      {
+        if (d.kind == domain_kind::interval_holes) {
+          std::int64_t v {d.min};
+          while (v <= d.max) {
+            out.push_back(v + shift);
+            v = next_wide(d, v);
+          }
+          return;
+        }
+        for (const std::int64_t v : wide_data(d).values) {
+          out.push_back(v + shift);
+        }
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr change remove_wide(std::uint32_t x,
+                                                                      var_dom&      d,
+                                                                      std::int64_t  v)
+      {
+        if (!contains_wide(d, v)) {
+          return change::none;
+        }
+        if (wide_data(d).size == 1U) {
+          return change::failed;
+        }
+        const std::size_t t {save_wide_before(x, d)};
+        --wide_data(d).size;
+        sync_wide_size(d);
+        if (d.kind == domain_kind::interval_holes) {
+          return remove_wide_interval_holes(d, v, t);
+        }
+        return remove_wide_explicit(d, v, t);
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr change remove_wide_interval_holes(var_dom&     d,
+                                                                                     std::int64_t v,
+                                                                                     std::size_t  t)
+      {
+        if (v == d.min) {
+          d.min = next_in_interval_holes(d, v);
+        }
+        else if (v == d.max) {
+          d.max = prev_in_interval_holes(d, v);
+        }
+        else {
+          insert_sorted_unique(wide_data(d).holes, v);
+          finish_wide_after(t, d);
+          return change::domain;
+        }
+        finish_wide_after(t, d);
+        return wide_data(d).size == 1U ? change::fixed : change::bounds;
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr change remove_wide_explicit(var_dom&     d,
+                                                                               std::int64_t v,
+                                                                               std::size_t  t)
+      {
+        auto&             values {wide_data(d).values};
+        const std::size_t i      {lower_bound_index(values, v)};
+        values.erase(values.begin() + static_cast<std::ptrdiff_t>(i));
+        d.min = values.front();
+        d.max = values.back();
+        finish_wide_after(t, d);
+        if (v > d.min && v < d.max) {
+          return change::domain;
+        }
+        return wide_data(d).size == 1U ? change::fixed : change::bounds;
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr change restrict_min_wide(std::uint32_t x,
+                                                                            var_dom&      d,
+                                                                            std::int64_t  lo)
+      {
+        const std::size_t t {save_wide_before(x, d)};
+        if (d.kind == domain_kind::interval_holes) {
+          const std::uint64_t removed {present_count_in_closed_interval(d, d.min, lo - 1)};
+          wide_data(d).size -= removed;
+          sync_wide_size(d);
+          d.min   = next_in_interval_holes(d, lo - 1);
+        }
+        else {
+          auto&      values {wide_data(d).values};
+          const auto first  {lower_bound_index(values, lo)};
+          values.erase(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(first));
+          wide_data(d).size = static_cast<std::uint64_t>(values.size());
+          sync_wide_size(d);
+          d.min  = values.front();
+          d.max  = values.back();
+        }
+        finish_wide_after(t, d);
+        return wide_data(d).size == 1U ? change::fixed : change::bounds;
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr change restrict_max_wide(std::uint32_t x,
+                                                                            var_dom&      d,
+                                                                            std::int64_t  hi)
+      {
+        const std::size_t t {save_wide_before(x, d)};
+        if (d.kind == domain_kind::interval_holes) {
+          const std::uint64_t removed {present_count_in_closed_interval(d, hi + 1, d.max)};
+          wide_data(d).size -= removed;
+          sync_wide_size(d);
+          d.max   = prev_in_interval_holes(d, hi + 1);
+        }
+        else {
+          auto&      values        {wide_data(d).values};
+          const auto first_removed {lower_bound_index(values, hi + 1)};
+          values.erase(values.begin() + static_cast<std::ptrdiff_t>(first_removed), values.end());
+          wide_data(d).size = static_cast<std::uint64_t>(values.size());
+          sync_wide_size(d);
+          d.min  = values.front();
+          d.max  = values.back();
+        }
+        finish_wide_after(t, d);
+        return wide_data(d).size == 1U ? change::fixed : change::bounds;
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr change assign_wide(std::uint32_t x,
+                                                                      var_dom&      d,
+                                                                      std::int64_t  v)
+      {
+        if (!contains_wide(d, v)) {
+          return change::failed;
+        }
+        const std::size_t t {save_wide_before(x, d)};
+        if (d.kind == domain_kind::explicit_values) {
+          wide_data(d).values.assign(1U, v);
+        }
+        wide_data(d).size  = 1U;
+        d.size             = 1U;
+        d.min              = v;
+        d.max              = v;
+        finish_wide_after(t, d);
+        return change::fixed;
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr bool trail_removed_in_wide_snapshot(const trail_entry& e,
+                                                                                       std::int64_t       v) const noexcept
+      {
+        const wide_snapshot& s      {wide_trail_[e.index]};
+        const bool           before {contains_snapshot(e.min, e.max, s.kind, s.holes_before, s.values_before, v)};
+        const bool           after  {contains_snapshot(s.next_min, s.next_max, s.next_kind, s.holes_after, s.values_after, v)};
+        return before && !after;
+      }
+
+      [[nodiscard]] LOGICAL_CSP_NOINLINE constexpr bool trail_had_value_wide(std::size_t   from,
+                                                                             std::size_t   to,
+                                                                             std::uint32_t x,
+                                                                             std::int64_t  v) const noexcept
+      {
+        for (std::size_t i {from}; i < to; ++i) {
+          const trail_entry& e {trail_[i]};
+          if (e.tag == trail_tag::wide_domain && e.var == x && trail_removed_in_wide_snapshot(e, v)) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      LOGICAL_CSP_NOINLINE constexpr void undo_wide_entry(const trail_entry& e)
+      {
+        const wide_snapshot& s {wide_trail_[e.index]};
+        var_dom&             d {doms_[e.var]};
+        d.kind              = s.kind;
+        d.min               = e.min;
+        d.max               = e.max;
+        wide_data(d).size   = s.size;
+        sync_wide_size(d);
+        wide_data(d).holes  = s.holes_before;
+        wide_data(d).values = s.values_before;
+        wide_trail_.pop_back();
+      }
+
       std::vector<var_dom>       doms_;
       std::vector<std::uint64_t> words_;
       std::vector<wide_domain>   wide_doms_;
@@ -922,5 +1067,8 @@ namespace logical::csp {
     };
   } // namespace detail
 } // namespace logical::csp
+
+#undef LOGICAL_CSP_NOINLINE
+#undef LOGICAL_CSP_HOT_INLINE
 
 #endif // LOGICAL_CSP_DOMAIN_HPP

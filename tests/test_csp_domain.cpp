@@ -154,6 +154,12 @@ TEST(csp_domain_wide_interval_holes_and_trail)
   EXPECT(d.remove(x, csp::max_domain_width - 2) == change::domain);
   EXPECT(d.remove(x, csp::max_domain_width - 1) == change::domain);
   EXPECT(d.remove(x, csp::max_domain_width) == change::bounds);
+  const auto y {d.add_interval(0, csp::max_domain_width)};
+  EXPECT(d.restrict_max(y, 1) == change::bounds);
+  EXPECT(d.remove(y, 0) == change::fixed);
+  const auto w {d.add_interval(0, csp::max_domain_width)};
+  EXPECT(d.remove(w, 10) == change::domain);
+  EXPECT(d.assign(w, 10) == change::failed);
 }
 
 TEST(csp_domain_wide_explicit_values)
@@ -171,7 +177,9 @@ TEST(csp_domain_wide_explicit_values)
   EXPECT(d.assign(x, 0) == change::none);
   const auto y     {d.add_values({-csp::max_domain_width * 4, 0, csp::max_domain_width * 4})};
   const auto other {d.add_values({0, csp::max_domain_width * 4})};
+  const auto bit   {d.add_interval(0, 3)};
   const auto m     {d.mark()};
+  EXPECT(d.remove(bit, 1) == change::domain);
   EXPECT(d.remove(y, 0) == change::domain);
   EXPECT(d.remove(other, 0) == change::fixed);
   EXPECT(d.trail_had_value(m, d.mark(), y, 0));
@@ -273,6 +281,7 @@ TEST(csp_domain_disjoint_and_trail_had_value)
   const auto m1 {d.mark()};
   EXPECT(d.trail_had_value(m0, m1, a, 4));
   EXPECT(!d.trail_had_value(m0, m1, a, 2)); // bit 2 was never set in a's saved word
+  EXPECT(!d.trail_had_value(m0, m1, a, -1));
   EXPECT(!d.trail_had_value(m0, m1, c, 12));
 }
 

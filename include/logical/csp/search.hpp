@@ -546,11 +546,11 @@ namespace logical::csp {
           return x < best;
         }
         if (sel == variable_selection::first_fail) {
-          const std::uint64_t sz {d.size(x)};
+          const std::uint64_t sz {d.heuristic_size(x)};
           return sz < best_size || (tie_by_id && sz == best_size && x < best);
         }
         if (sel == variable_selection::anti_first_fail) {
-          const std::uint64_t sz {d.size(x)};
+          const std::uint64_t sz {d.heuristic_size(x)};
           return sz > best_size || (tie_by_id && sz == best_size && x < best);
         }
         if (sel == variable_selection::smallest) {
@@ -561,7 +561,7 @@ namespace logical::csp {
           const std::int64_t hi {d.max(x)};
           return hi > best_max || (tie_by_id && hi == best_max && x < best);
         }
-        const std::uint64_t sz  {d.size(x)};
+        const std::uint64_t sz  {d.heuristic_size(x)};
         const double        act {var_activity_[x]};
         const double        lhs {static_cast<double>(sz) * best_act};
         const double        rhs {static_cast<double>(best_size) * act};
@@ -595,7 +595,7 @@ namespace logical::csp {
             best = x;
             if (sel == variable_selection::first_fail || sel == variable_selection::anti_first_fail
                 || sel == variable_selection::dom_wdeg) {
-              best_size = d.size(x);
+              best_size = d.heuristic_size(x);
             }
             if (sel == variable_selection::smallest) {
               best_min = d.min(x);
@@ -630,7 +630,7 @@ namespace logical::csp {
           return g.vars[pos];
         }
         std::uint32_t best      {g.vars[pos]};
-        std::uint64_t best_size {d.size(best)};
+        std::uint64_t best_size {d.heuristic_size(best)};
         std::int64_t  best_min  {d.min(best)};
         std::int64_t  best_max  {d.max(best)};
         double        best_act  {uses_activity_ ? var_activity_[best] : 1.0};
@@ -648,7 +648,7 @@ namespace logical::csp {
           }
           if (is_better(x, best, best_size, best_min, best_max, best_act, g.variables, false)) {
             best      = x;
-            best_size = d.size(x);
+            best_size = d.heuristic_size(x);
             best_min  = d.min(x);
             best_max  = d.max(x);
             best_act  = uses_activity_ ? var_activity_[x] : 1.0;
@@ -709,10 +709,10 @@ namespace logical::csp {
             out.value = floor_div(d.min(x) + d.max(x), 2);
             break;
           case value_selection::median:
-            out.value = d.nth(x, (d.size(x) - 1U) / 2U);
+            out.value = d.nth(x, (d.heuristic_size(x) - 1U) / 2U);
             break;
           default: // value_selection::random
-            out.value = d.nth(x, random_.below(d.size(x)));
+            out.value = d.nth(x, random_.below(d.heuristic_size(x)));
             break;
         }
         return out;

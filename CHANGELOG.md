@@ -7,6 +7,13 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+## 2026.12.2 — 2026-12-06
+
+Faster engines across the board: push-relabel maximum flow, a faster Edmonds matching, radix-sorted Kruskal and
+Dijkstra, a lazy-clause-generation constraint solver, and SLD resolution compiled to WAM-style bytecode; arithmetic
+and aggregates in Datalog; opt-in modern SAT search (focused/stable modes, tiered learnt clauses, simplification);
+and harder head-to-head benchmarks (SAT Competition instances, larger graphs, Boost.Graph and LEMON).
+
 ### Added
 
 - **Opt-in focused/stable modes and tiered learnt clauses in `logical::sat::solver`**: `solver_options::modes`

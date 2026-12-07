@@ -38,8 +38,8 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 | Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 0.52x | 0 |
 | Prolog: 6 held-out programs of the same suite (chat_parser, browse, boyer, nand, fib, perfect) | 6 | SWI-Prolog 9.2.9 | 0.70x | 0 |
 | Datalog: transitive closure, same generation on SNAP; Soufflé examples | 10 | Soufflé 2.5 (interpreted and compiled) | 0.71x | 0 |
-| CSP: MiniZinc Challenge 2022–2025, 25 instances of 19 problems | 25 | Gecode 6.6, Chuffed 0.14, OR-Tools CP-SAT 9.15 | 0.98x (24 solved) | 0 |
-| CSP: 16 held-out MiniZinc Challenge instances (first 4 other problems of each year) | 16 | the same | 0.63x (4 solved; Gecode 4, Chuffed 6, CP-SAT 6) | 0 |
+| CSP: MiniZinc Challenge 2022–2025, 25 instances of 19 problems | 25 | Gecode 6.6, Chuffed 0.14, OR-Tools CP-SAT 9.15 | 1.11x (24 solved) | 0 |
+| CSP: 16 held-out MiniZinc Challenge instances (first 4 other problems of each year) | 16 | the same | 0.51x (6 solved; Gecode 4, Chuffed 6, CP-SAT 6) | 0 |
 
 Below 1 LogicAL is faster than the best competitor. What the numbers say:
 
@@ -71,12 +71,17 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
 - **Constraints (MiniZinc Challenge):** through the FlatZinc front-end (`minizinc --solver logical`). Since
   2026-12-06 (lazy clause generation with 1-UIP learning and activity-based search, compact-table, Hall-set pruning
   in all_different, domain-consistent binary linear equalities, FlatZinc search annotations), LogicAL proves 24 of
-  25 instances (19 before), Gecode 25, Chuffed 24, CP-SAT 23. On the instances both solve, against each solver alone
-  (geomean): 0.27x Gecode, 0.46x Chuffed, 0.13x CP-SAT. It finds but does not prove the optimum of peacable_queens
-  n7, and stays behind the best on pennies-opt n7 (12x), mondoku 10-10-6 (10x) and rotating workforce (6.7x).
-  On 16 held-out instances, picked by a fixed rule before that work, it proves 4 (2 before; Gecode 4, Chuffed 6,
-  CP-SAT 6), among them one no other solver proves in 60 s (evm-super-compilation), and has the best objective of
-  the four at the time limit on 6 that none proves; 4 are still refused, their domains wider than LogicAL's limits.
+  25 instances (19 before), Gecode 25, Chuffed 24, CP-SAT 23; 1.11x the best of the three per instance (median of 3
+  runs; 0.98x in a single-run measurement). Against each solver alone, on the instances both solve (geomean): 0.30x
+  Gecode, 0.49x Chuffed, 0.14x CP-SAT. It finds but does not prove the optimum of peacable_queens n7, and stays
+  behind the best on rotating workforce (17x Gecode), pennies-opt n7 (12x), hitori (12x Chuffed) and mondoku
+  10-10-6 (10x).
+  On 16 held-out instances, picked by a fixed rule before that work, it proves 6 (2 before; Gecode 4, Chuffed 6,
+  CP-SAT 6), two of them proved by no other solver within 60 s (evm-super-compilation) or by Chuffed only, twice as
+  slowly (arithmetic-target), and has the best objective of the four at the time limit on the 8 that none proves.
+  Since 2026-12-07, domains wider than 2^24 values are kept as an interval with holes (values up to ±2^52), so
+  models with large costs or horizons load (aircraft-disassembly, cable-tree-wiring, community-detection,
+  arithmetic-target were refused before), at no measurable cost on narrow domains (1.009x in a paired run).
 
 ## Satisfiability
 

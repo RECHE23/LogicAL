@@ -17,6 +17,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   37 solved. Set `solver_options::preprocess = false` for the old search path. Code that turns on `inprocess`
   no longer gets probing and subsumption with it: set `probe` and `subsume` too. `sat_runner --simplify` still
   enables every simplification technique and inprocessing.
+- **Wide domains** (`logical::csp`): a domain wider than `max_domain_width` (2^24 values) is no longer refused but
+  kept as an interval with holes (or its sorted values), with bounds reasoning, and `value_limit` rises from 2^30 to
+  2^52 with overflow-checked products; narrow domains keep their bitset, at no measurable cost. Four held-out
+  MiniZinc Challenge models that were refused now load, and two of them are proved optimal.
 - **SAT search** (`logical::sat::solver`): the focused/stable modes and the tiered learnt clauses are now on by
   default (`solver_options::modes` and `tiers` turn them off to get the classical search back), and improved:
   reluctant-doubling restarts and trail reuse in stable mode, target and best phases with diverse rephasing

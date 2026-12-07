@@ -84,7 +84,7 @@ def wide_mixed_model(rng):
     model = random_model(rng, objective_chance=0.5)
     for i, d in enumerate(model["doms"]):
         if d != [0, 1] and rng.random() < 0.5:
-            width = rng.randint(65_537, 400_000)
+            width = rng.randint(16_777_217, 17_500_000)  # beyond max_domain_width (2^24): the wide representation
             lo = rng.randint(-width, 0) if rng.random() < 0.7 else rng.randint(-(10 ** 12), 10 ** 12 - width)
             model["doms"][i] = range(lo, lo + width + 1)
     model["wide"] = True

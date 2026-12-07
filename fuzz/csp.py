@@ -78,6 +78,19 @@ def wide_large_model(rng):
     return model
 
 
+def wide_mixed_model(rng):
+    """A random model where some variables have wide domains (beyond the bitset threshold), mixed with narrow ones,
+    so that every constraint kind meets the wide representation and its holes."""
+    model = random_model(rng, objective_chance=0.5)
+    for i, d in enumerate(model["doms"]):
+        if d != [0, 1] and rng.random() < 0.5:
+            width = rng.randint(65_537, 400_000)
+            lo = rng.randint(-width, 0) if rng.random() < 0.7 else rng.randint(-(10 ** 12), 10 ** 12 - width)
+            model["doms"][i] = range(lo, lo + width + 1)
+    model["wide"] = True
+    return model
+
+
 def pick(rng, n, k):
     """k variables of n: distinct, or, one time in four, drawn with replacement (aliased: one variable in several
     positions of a constraint)."""
@@ -657,7 +670,7 @@ def main():
         batch = []
         for _ in range(min(BATCH, args.iterations - done)):
             r = rng.random()
-            model = wide_large_model(rng) if r < 0.04 else adversarial_model(rng) if r < 0.19 else constant_model(rng) if r < 0.24 else random_model(rng)
+            model = wide_large_model(rng) if r < 0.02 else wide_mixed_model(rng) if r < 0.06 else adversarial_model(rng) if r < 0.19 else constant_model(rng) if r < 0.24 else random_model(rng)
             r = rng.random()
             if model.get("wide"):
                 mode = "solve"
@@ -670,7 +683,12 @@ def main():
             else:
                 mode = "solve"
             search = random_search(rng)
-            if r >= 0.85:
+            if model.get("wide"):
+                # Value-by-value search over a wide domain can take as many nodes as it has values: a node budget
+                # keeps the case short, and whatever it answers is still checked.
+                search += " 20000"
+                mode_tag = "solve budget"
+            elif r >= 0.85:
                 search += f" {rng.randint(0, 20)}"
                 mode_tag = "solve budget"
             else:

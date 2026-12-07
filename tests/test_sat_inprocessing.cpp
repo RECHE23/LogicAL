@@ -85,6 +85,7 @@ TEST(preprocessing_empty_solver_and_multiple_bve_units)
 {
   sat::solver_options empty_options {};
   empty_options.preprocess = true;
+  empty_options.probe      = true;
   sat::solver empty_solver          {empty_options};
   EXPECT(empty_solver.solve() == sat::status::satisfiable);
 

@@ -7,6 +7,19 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Changed
+
+- **SAT search** (`logical::sat::solver`): the focused/stable modes and the tiered learnt clauses are now on by
+  default (`solver_options::modes` and `tiers` turn them off to get the classical search back), and improved:
+  reluctant-doubling restarts and trail reuse in stable mode, target and best phases with diverse rephasing
+  (best, original, inverted, flipped), reason-side bumping and binary-clause minimisation in conflict analysis, a
+  2-bit usage counter for the core and tier-2 clauses with exact LBD recomputation, amortised root simplification,
+  and propagation-budgeted vivification of core and tier-2 learnt clauses. On the lab box (120 s timeout, against
+  2026.12.2): SAT Competition group 13 → 17 solved (five gained, one Ascon instance lost), PAR-2 4437 → 3476 s;
+  main SATLIB group 2.8x faster in total (pigeonhole and sgen above all) and 1.47x → 1.19x the best solver's time;
+  held-out group 1.43x → 1.03x the best solver's time. `sat_runner` takes `--no-modes`, `--no-tiers`,
+  `--mode-interval` and `--no-vivify`.
+
 ## 2026.12.2 — 2026-12-06
 
 Faster engines across the board: push-relabel maximum flow, a faster Edmonds matching, radix-sorted Kruskal and
@@ -16,21 +29,14 @@ and harder head-to-head benchmarks (SAT Competition instances, larger graphs, Bo
 
 ### Added
 
-- **Default focused/stable modes and tiered learnt clauses in `logical::sat::solver`**: `solver_options::modes`
-  and `solver_options::tiers` are now on by default (both remain independently switchable off to recover the
-  classical single-mode flat-LBD search). `modes` alternates balanced focused/stable segments (first pair 1024
-  conflicts, doubling after each pair): focused mode runs Glucose restarts with blocking and partial trail reuse;
-  stable mode runs reluctant-doubling (Luby) restarts with trail reuse, 3-state target-phase branching, diverse
-  rephasing (`best`/`original`/`inverted`/`flipped`), and propagation-budgeted vivification of core and tier-2
-  learnt clauses (`LBD ≤ 6`) at each entry. Conflict analysis adds reason-side variable bumping and binary-clause
-  minimisation; `tiers` keeps core (`LBD ≤ 2`) and tier-2 (`LBD ≤ 6`) learnt clauses via a 2-bit usage counter
-  with exact LBD recomputation, reducing local clauses by activity first. Amortised root simplification and
-  dirty-literal watch sweeping cut clause-database maintenance overhead across all modes. Measured against the
-  previous classical default (60 s timeout per instance, all answers verified): SAT Competition (30 instances)
-  10 → 14 solved (+4, 0 lost), PAR-2 2600.31 → 2065.59 s (−20.6%, every solved instance faster); main SATLIB
-  (55 instances) 55/55, 66.64 → 22.60 s (−66.1%; `pigeonhole` 36.85 → 1.60 s, `sgen` 19.90 → 9.93 s); held-out
-  SATLIB (37 instances) 37/37, 2.00 → 1.98 s (1.85–1.98 s across runs). `sat_runner` takes `--modes`/`--no-modes`,
-  `--tiers`/`--no-tiers`, `--mode-interval`, and `--no-vivify`.
+- **Opt-in focused/stable modes and tiered learnt clauses in `logical::sat::solver`**: `solver_options::modes`
+  alternates a focused mode (Glucose restarts with blocking) and a stable mode (reluctant-doubling restarts, best and
+  target phases with rephasing, vivification of low-LBD learnt clauses at each entry); `solver_options::tiers`
+  reduces the learnt clauses in three tiers (core, tier 2, local). Both are off by default, and the default search
+  is unchanged. Measured on the lab box against the default (120 s timeout): SAT Competition group 13 → 13 solved
+  (one gained, FmlaEquivChain; one lost, an Ascon instance), PAR-2 −2%; graph-isomorphism and velev instances 3–10x
+  faster; the main SATLIB group 25% slower in total (random 3-SAT and sgen), the held-out group unchanged. `sat_runner`
+  takes `--modes` and `--tiers`.
 - **Arithmetic and aggregates in `logical::logic::datalog`**: `X is Expr` binds the value of an arithmetic
   expression over integers and already-bound variables (`+`, `-`, `*`, `//` truncating, `mod` floored, `min`,
   `max`, `abs`, unary minus; 64-bit checked, overflow and division or modulus by zero throw

@@ -31,8 +31,8 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 
 | Domain | Instances | Competitors | LogicAL / best (geomean) | Disagreements |
 | --- | ---: | --- | ---: | ---: |
-| SAT: SATLIB uf250, flat200, logistics, bmc, pigeonhole, parity, sgen | 55 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 1.33x | 0 |
-| SAT Competition 2022–2024 (opt-in group), 120 s timeout, 1 run | 30 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 13 solved (Kissat 22, CaDiCaL 20, MiniSat 11) | 0 |
+| SAT: SATLIB uf250, flat200, logistics, bmc, pigeonhole, parity, sgen (2026-12-07, 120 s) | 55 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 1.19x | 0 |
+| SAT Competition 2022–2024 (opt-in group, 2026-12-07), 120 s timeout, 1 run | 30 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 17 solved (Kissat 22, CaDiCaL 20, MiniSat 11) | 0 |
 | Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | Boost.Graph 1.90, LEMON 1.3.1, igraph 1.0, networkit 11.3, networkx 3.7 | 0.47x | 0 |
 | Graphs: SNAP roadNet-CA, web-Google, com-Youtube (opt-in group); 9 algorithms | 27 | the same | 0.43x | 0 |
 | Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 0.52x | 0 |
@@ -43,14 +43,15 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 
 Below 1 LogicAL is faster than the best competitor. What the numbers say:
 
-- **SAT:** on par with the reference solvers on small and medium instances, ahead on sgen UNSAT (0.2x) and the
-  logistics/bmc families (0.5–0.85x); behind as instances get hard: hole10 takes 34 s against Kissat's 6 s, and
-  random 3-SAT varies widely from one instance to the next for every solver. The gap is the inprocessing (variable
-  elimination, vivification, subsumption) that Kissat and CaDiCaL run and LogicAL does not yet.
-- **SAT Competition:** the industrial instances show the gap plainly. Selected beforehand as those Kissat solves in
-  1–60 s on the competition hardware, LogicAL solves 13 of 30 in 120 s (PAR-2 4435 s), ahead of MiniSat (11, 5059 s)
-  but behind Kissat (22, 2561 s) and CaDiCaL (20, 2842 s); it wins on graph isomorphism, knights tour, strip
-  packing and velev, and times out on hardware miters, Brent equations and production planning.
+- **SAT:** since the focused/stable modes and tiered learnt clauses became the default (2026-12-07), 1.19x the
+  best solver's time on the main SATLIB suite (1.47x before, same run) and 1.03x on the held-out families (1.43x);
+  ahead of every solver on pigeonhole (hole10 1.3 s against Kissat's 6.0 s) and sgen UNSAT (6.0 s against 23 s),
+  behind on random 3-SAT, whose times vary widely from one instance to the next for every solver.
+- **SAT Competition:** the industrial instances show what is left. Selected beforehand as those Kissat solves in
+  1–60 s on the competition hardware, LogicAL solves 17 of 30 in 120 s (PAR-2 3476 s; 13 and 4437 s before the new
+  default), ahead of MiniSat (11, 5058 s) but behind Kissat (22, 2558 s) and CaDiCaL (20, 2843 s); it now solves
+  clique, mp1, FmlaEquivChain and two argumentation instances, and still times out on hardware miters, Brent
+  equations and production planning.
 - **Graphs:** against the native C++ libraries too, LogicAL is faster on traversal, components, bridges and
   spanning trees (wcc 0.6x Boost, BFS 0.5x). Since 2026-12-06 (radix-sorted Kruskal, radix-heap Dijkstra), MST
   takes 0.12–0.27x the best of Boost and LEMON and Dijkstra 0.45–0.78x, on all six graphs (roadNet-CA: 107 ms and

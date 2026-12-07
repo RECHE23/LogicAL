@@ -541,6 +541,7 @@ TEST(restart_trail_reuse_keeps_full_assignment)
   options.tiers         = true;
   options.mode_interval = 4500;
   options.vivify        = false;
+  options.preprocess    = false;
   sat::solver solver {formula, options};
   // Advance into stable mode until the second rephase (original-false) resets all saved phases to false and resets
   // `conflicts_since_restart_`, then stop one conflict shy of the reluctant-doubling restart at 1024 conflicts.
@@ -610,6 +611,7 @@ TEST(stable_mode_vivification_can_close_a_query)
   options.tiers         = true;
   options.mode_interval = 8;
   options.record_proof  = true;
+  options.preprocess    = false;
   sat::solver                solver      {gadget, options};
   const std::vector<literal> assumptions {literal::negative(u), literal::negative(t)};
   EXPECT(solver.solve(assumptions) == sat::status::unsatisfiable);

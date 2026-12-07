@@ -9,6 +9,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Changed
 
+- **SAT preprocessing is on by default** (`logical::sat::solver`): a bounded preprocessing-only
+  variable-elimination pass is now the generic default; failed-literal probing, subsumption/strengthening and
+  periodic inprocessing remain opt-in. On this 4-core i7-9700T at a 60 s timeout, that subset changed the SAT
+  Competition group from 14 to 15 solved and reduced PAR-2 from 2065 to 1999 s, while the main group improved from
+  23.03 to 21.23 s and the held-out group from 1.99 to 1.97 s. Set `solver_options::preprocess = false` for the old
+  search path; `sat_runner --simplify` explicitly enables every simplification technique and inprocessing.
 - **SAT search** (`logical::sat::solver`): the focused/stable modes and the tiered learnt clauses are now on by
   default (`solver_options::modes` and `tiers` turn them off to get the classical search back), and improved:
   reluctant-doubling restarts and trail reuse in stable mode, target and best phases with diverse rephasing

@@ -16,9 +16,11 @@
  *        bounded vivification of core and tier-2 learnt clauses at each entry. Learnt clauses are managed in three
  *        tiers: the glue core (LBD ≤ 2), kept and demoted to tier 2 once idle; tier 2 (LBD ≤ 6), kept for two
  *        reductions after each conflict use and otherwise placed behind the local tier; and the local tier, reduced
- *        by activity. Amortised root simplification and dirty-literal watch sweeping keep both small combinatorial
- *        and large industrial formulas fast. Assumptions, incremental clause addition, a conflict budget, the
- *        failed-assumption core and a DRAT proof make it a building block for the layers above.
+ *        by activity. Bounded variable elimination runs once before the first solve by default; failed-literal
+ *        probing, subsumption and inprocessing remain opt-in. Amortised root simplification and dirty-literal watch
+ *        sweeping keep both small combinatorial and large industrial formulas fast. Assumptions, incremental clause
+ *        addition, a conflict budget, the failed-assumption core and a DRAT proof make it a building block for the
+ *        layers above.
  */
 #ifndef LOGICAL_SAT_SOLVER_HPP
 #define LOGICAL_SAT_SOLVER_HPP
@@ -78,10 +80,10 @@ namespace logical::sat {
     bool           tiers            {true};                    //!< Whether to reduce the learnt clauses by tiers
                                                                //!< (core / tier-2 / local) rather than one LBD sort
                                                                //!< (on by default).
-    bool           preprocess       {false};                   //!< Whether to simplify before the first solve (off by default).
+    bool           preprocess       {true};                    //!< Whether to simplify before the first solve (on by default).
     bool           inprocess        {false};                   //!< Whether to simplify during search (off by default).
-    bool           probe            {true};                    //!< Whether to run failed-literal probing.
-    bool           subsume          {true};                    //!< Whether to run subsumption and self-subsuming strengthening.
+    bool           probe            {false};                   //!< Whether to run failed-literal probing.
+    bool           subsume          {false};                   //!< Whether to run subsumption and self-subsuming strengthening.
     bool           eliminate        {true};                    //!< Whether to run bounded variable elimination (BVE).
     bool           vivify           {true};                    //!< Whether to vivify clauses: low-LBD learnt clauses at
                                                                //!< stable-mode entries, and learnt and irredundant

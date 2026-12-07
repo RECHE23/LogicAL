@@ -83,6 +83,10 @@ int main(int    argc,
     else if (arg == "--simplify") {
       options.preprocess = true;
       options.inprocess  = true;
+      options.probe      = true;
+      options.subsume    = true;
+      options.eliminate  = true;
+      options.vivify     = true;
     }
     else if (arg == "--no-preprocess") {
       options.preprocess = false;

@@ -25,13 +25,17 @@ namespace {
     return literal::negative(v);
   }
 
-  //! \brief Options with preprocessing and inprocessing switched on (both are off by default), in the classical
-  //!        single-mode search these tests' conflict-count schedules were crafted against.
+  //! \brief Options with every preprocessing and inprocessing technique switched on, in the classical single-mode
+  //!        search these tests' conflict-count schedules were crafted against.
   constexpr sat::solver_options simplifying_options()
   {
     sat::solver_options opt;
     opt.preprocess = true;
     opt.inprocess  = true;
+    opt.probe      = true;
+    opt.subsume    = true;
+    opt.eliminate  = true;
+    opt.vivify     = true;
     opt.modes      = false;
     opt.tiers      = false;
     return opt;
@@ -45,6 +49,12 @@ namespace {
     opt.preprocess   = false;
     opt.inprocess    = false;
     return opt;
+  }
+
+  constexpr bool default_simplification_is_bounded_bve()
+  {
+    const sat::solver_options opt;
+    return opt.preprocess && !opt.inprocess && !opt.probe && !opt.subsume && opt.eliminate && opt.vivify;
   }
 
   //! \brief Compile-time smoke test exercising freeze/melt, BVE model reconstruction, and incremental restoration.
@@ -68,6 +78,7 @@ namespace {
   }
 
   static_assert(constexpr_inprocessing_roundtrip());
+  static_assert(default_simplification_is_bounded_bve());
 } // namespace
 
 TEST(preprocessing_empty_solver_and_multiple_bve_units)
@@ -94,6 +105,7 @@ TEST(preprocessing_empty_solver_and_multiple_bve_units)
 
   sat::solver_options probe_options {};
   probe_options.preprocess = true;
+  probe_options.probe      = true;
   probe_options.subsume    = false;
   probe_options.eliminate  = false;
   sat::solver probed {probe_options};

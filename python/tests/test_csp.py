@@ -94,6 +94,15 @@ class TestModelling(unittest.TestCase):
         self.assertEqual(x.index, 0)
         self.assertTrue(x.is_bool)
 
+    def test_wide_domains_and_large_values(self):
+        m = Model()
+        x = m.int_var(0, 100_000)
+        y = m.int_var(2**40, 2**40)
+        m.add(x == 77_777)
+        m.add(y == 2**40)
+        result = csp.solve(m)
+        self.assertEqual((result[x], result[y]), (77_777, 2**40))
+
     def test_strict_and_reverse_comparisons(self):
         for build, holds in ((lambda x, y: x < y, lambda a, b: a < b), (lambda x, y: x > y, lambda a, b: a > b),
                              (lambda x, y: x >= y, lambda a, b: a >= b), (lambda x, y: 3 <= x, lambda a, b: a >= 3),
@@ -384,9 +393,9 @@ class TestSearch(unittest.TestCase):
 class TestErrors(unittest.TestCase):
     def test_variable_errors(self):
         m = Model()
-        for call, error in ((lambda: m.int_var(3, 1), ValueError), (lambda: m.int_var(0, 2**31), ValueError),
-                            (lambda: m.int_var(-(2**40), 0), ValueError), (lambda: m.int_var(0, 2**25), ValueError),
-                            (lambda: m.int_var([]), ValueError), (lambda: m.int_var([1, 2**31]), ValueError),
+        for call, error in ((lambda: m.int_var(3, 1), ValueError), (lambda: m.int_var(0, 2**53), ValueError),
+                            (lambda: m.int_var(-(2**53), 0), ValueError), (lambda: m.int_var(0, 2**53), ValueError),
+                            (lambda: m.int_var([]), ValueError), (lambda: m.int_var([1, 2**53]), ValueError),
                             (lambda: m.int_var(0.5, 2), TypeError), (lambda: m.int_var("09"), TypeError),
                             (lambda: m.int_var(["a"]), TypeError), (lambda: m.int_var(0), TypeError),
                             (lambda: m.int_var(True, 2), TypeError), (lambda: m.int_var(0, 1, name=3), TypeError),
@@ -409,13 +418,13 @@ class TestErrors(unittest.TestCase):
                             (lambda: m.all_different([x, other]), ValueError),
                             (lambda: m.all_different([x, y], "bounds"), ValueError),
                             (lambda: m.all_different([x, y], offsets=[1]), ValueError),
-                            (lambda: m.all_different([x, y], offsets=[2**31, 0]), ValueError),
+                            (lambda: m.all_different([x, y], offsets=[2**53, 0]), ValueError),
                             (lambda: m.element(x, [], y), ValueError), (lambda: m.element(x, ["a"], y), TypeError),
                             (lambda: m.element(x, [1], 2), TypeError), (lambda: m.table([], [()]), ValueError),
                             (lambda: m.table([x, y], [(1,)]), ValueError), (lambda: m.table([x], [("a",)]), TypeError),
                             (lambda: m.clause([x]), ValueError), (lambda: m.minimum(x, []), ValueError),
                             (lambda: m.maximum(1, [x]), TypeError), (lambda: m.abs(x, None), TypeError),
-                            (lambda: m.times(x, y, "z"), TypeError), (lambda: m.count([x], 2**31, y), ValueError),
+                            (lambda: m.times(x, y, "z"), TypeError), (lambda: m.count([x], 2**53, y), ValueError),
                             (lambda: m.count([x], 1.0, y), TypeError), (lambda: m.minimize(x * 1.5), TypeError),
                             (lambda: m.maximize(other), ValueError), (lambda: m.minimize("x"), TypeError)):
             with self.assertRaises(error):

@@ -2160,7 +2160,6 @@ namespace logical::csp {
    *                               literals, unbounded integer variables, or unsupported constraints (the message names
    *                               the offending constraint).
    * \throws std::out_of_range     If a domain bound or linear coefficient exceeds the model's limits.
-   * \throws std::length_error     If a variable domain spans more than `max_domain_width` values.
    */
   [[nodiscard]] constexpr fzn_problem parse_flatzinc(std::string_view text)
   {

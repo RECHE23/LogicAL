@@ -64,6 +64,20 @@ def random_domain(rng):
     return values
 
 
+def wide_large_model(rng):
+    """One or two wide contiguous domains with large values and large coefficients."""
+    width = rng.randint(16_777_217, 16_900_000)
+    lo = rng.randint(-(10 ** 12), 10 ** 12 - width - 10)
+    dom_x = range(lo, lo + width + 1)
+    model = {"doms": [dom_x], "cons": [], "obj": None, "wide": True}
+    target = lo + rng.randint(0, width)
+    coef = rng.choice([513, 1024, 2047, 4096])
+    model["cons"].append(("lin", "eq", coef * target, [(coef, 0)]))
+    if rng.random() < 0.5:
+        model["obj"] = (rng.choice(["minimize", "maximize"]), [(coef, 0)], rng.randint(-10 ** 9, 10 ** 9))
+    return model
+
+
 def pick(rng, n, k):
     """k variables of n: distinct, or, one time in four, drawn with replacement (aliased: one variable in several
     positions of a constraint)."""
@@ -78,6 +92,8 @@ def random_terms(rng, n, k):
     xs = pick(rng, n, k)
     if xs and rng.random() < 0.1:
         xs.append(rng.choice(xs))  # a repeated variable: like terms merge
+    if rng.random() < 0.12:
+        return [(rng.choice([-4096, -3072, -2048, -1024, 1024, 1536, 2048, 4096]), x) for x in xs]
     return [(rng.choice([-3, -2, -1, 1, 1, 2, 3]), x) for x in xs]
 
 
@@ -256,7 +272,8 @@ def brute_solutions(model):
 
 def cp_build(model):
     m = cp_model.CpModel()
-    xs = [m.NewIntVarFromDomain(cp_model.Domain.FromValues(d), f"x{i}") for i, d in enumerate(model["doms"])]
+    xs = [m.NewIntVar(d[0], d[-1], f"x{i}") if isinstance(d, range)
+          else m.NewIntVarFromDomain(cp_model.Domain.FromValues(d), f"x{i}") for i, d in enumerate(model["doms"])]
     for c in model["cons"]:
         kind = c[0]
         if kind == "lin":
@@ -409,7 +426,11 @@ def oracle_all(model):
 def encode(model, mode, search, slice_nodes=0):
     lines = []
     for d in model["doms"]:
-        lines.append("V " + " ".join(map(str, [len(d)] + d)))
+        if d and (isinstance(d, range) or len(d) == d[-1] - d[0] + 1
+                  and all(d[i] + 1 == d[i + 1] for i in range(len(d) - 1))):
+            lines.append(f"v {d[0]} {d[-1]}")
+        else:
+            lines.append("V " + " ".join(map(str, [len(d)] + d)))
     for c in model["cons"]:
         kind = c[0]
         terms = lambda ts: " ".join(map(str, [len(ts)] + [v for t in ts for v in t]))
@@ -636,9 +657,11 @@ def main():
         batch = []
         for _ in range(min(BATCH, args.iterations - done)):
             r = rng.random()
-            model = adversarial_model(rng) if r < 0.15 else constant_model(rng) if r < 0.2 else random_model(rng)
+            model = wide_large_model(rng) if r < 0.04 else adversarial_model(rng) if r < 0.19 else constant_model(rng) if r < 0.24 else random_model(rng)
             r = rng.random()
-            if r < 0.45:
+            if model.get("wide"):
+                mode = "solve"
+            elif r < 0.45:
                 mode = "solve"
             elif r < 0.65:
                 mode = f"all {rng.choice([1000000, 1000000, rng.randint(1, 5)])}"
@@ -652,7 +675,7 @@ def main():
                 mode_tag = "solve budget"
             else:
                 mode_tag = mode
-            if mode_tag.startswith("root") and model["doms"] and rng.random() < 0.5:
+            if mode_tag.startswith("root") and len(model["doms"]) > 1 and rng.random() < 0.5:
                 # A single domain-consistent constraint, to test the claim.
                 n = len(model["doms"])
                 c = None

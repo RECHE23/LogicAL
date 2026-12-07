@@ -88,10 +88,111 @@ TEST(csp_domain_errors)
   EXPECT_THROWS((void)d.add_interval(3, 2), std::invalid_argument);
   EXPECT_THROWS((void)d.add_interval(-csp::value_limit - 1, 0), std::out_of_range);
   EXPECT_THROWS((void)d.add_interval(0, csp::value_limit + 1), std::out_of_range);
-  EXPECT_THROWS((void)d.add_interval(0, csp::max_domain_width), std::length_error);
   EXPECT_THROWS((void)d.add_values({}), std::invalid_argument);
   EXPECT_THROWS((void)d.add_values({0, csp::value_limit + 1}), std::out_of_range);
   EXPECT_EQ(d.var_count(), 0);
+}
+
+TEST(csp_domain_wide)
+{
+  domain_store d;
+  const auto   x {d.add_interval(0, csp::max_domain_width)};
+  EXPECT_EQ(d.size(x), static_cast<std::uint32_t>(csp::max_domain_width + 1));
+  EXPECT(d.contains(x, csp::max_domain_width));
+  EXPECT(d.remove(x, csp::max_domain_width / 2) == change::domain);
+  EXPECT(!d.contains(x, csp::max_domain_width / 2));
+  EXPECT(d.restrict_min(x, csp::max_domain_width / 2) == change::bounds);
+  EXPECT(d.restrict_max(x, (csp::max_domain_width / 2) + 5) == change::bounds);
+  EXPECT_EQ(d.nth(x, 0), (csp::max_domain_width / 2) + 1);
+  EXPECT_EQ(d.values(x), (values {(csp::max_domain_width / 2) + 1, (csp::max_domain_width / 2) + 2,
+                                  (csp::max_domain_width / 2) + 3, (csp::max_domain_width / 2) + 4,
+                                  (csp::max_domain_width / 2) + 5}));
+  const auto assigned {d.add_interval(0, csp::max_domain_width * 2)};
+  EXPECT_EQ(d.prev(assigned, csp::max_domain_width), csp::max_domain_width - 1);
+  EXPECT(d.assign(assigned, csp::max_domain_width) == change::fixed);
+  const auto enormous {d.add_interval(-csp::value_limit, csp::value_limit)};
+  const auto width    {(static_cast<std::uint64_t>(csp::value_limit) * 2U) + 1U};
+  EXPECT_EQ(d.size(enormous), width);
+  EXPECT_EQ(d.nth(enormous, width - 1U), csp::value_limit);
+  EXPECT(d.restrict_min(enormous, 0) == change::bounds);
+  EXPECT_EQ(d.size(enormous), static_cast<std::uint64_t>(csp::value_limit) + 1U);
+}
+
+TEST(csp_domain_wide_interval_holes_and_trail)
+{
+  domain_store d;
+  const auto   x {d.add_interval(0, csp::max_domain_width)};
+  EXPECT_EQ(d.min(x), 0);
+  EXPECT_EQ(d.max(x), csp::max_domain_width);
+  EXPECT_EQ(d.size(x), static_cast<std::uint64_t>(csp::max_domain_width) + 1U);
+  const auto m0 {d.mark()};
+  EXPECT(d.remove(x, 1) == change::domain);
+  EXPECT(d.remove(x, 2) == change::domain);
+  EXPECT(d.remove(x, 100) == change::domain);
+  EXPECT(d.remove(x, 101) == change::domain);
+  EXPECT_EQ(d.next(x, 0), 3);
+  EXPECT_EQ(d.next(x, 99), 102);
+  EXPECT_EQ(d.prev(x, 3), 0);
+  EXPECT_EQ(d.prev(x, 102), 99);
+  EXPECT_EQ(d.prev(x, 1), 0);
+  EXPECT_EQ(d.nth(x, 1), 3);
+  EXPECT(d.remove(x, 2) == change::none);
+  EXPECT(d.remove(x, csp::max_domain_width + 1) == change::none);
+  const auto m1 {d.mark()};
+  EXPECT(d.trail_had_value(m0, m1, x, 2));
+  EXPECT(!d.trail_had_value(m0, m1, x, csp::max_domain_width));
+  EXPECT(d.restrict_min(x, 1) == change::bounds);
+  EXPECT(d.restrict_max(x, 3) == change::fixed);
+  EXPECT(d.assign(x, 3) == change::none);
+  EXPECT_EQ(d.values(x), (values {3}));
+  d.undo(m1);
+  EXPECT_EQ(d.min(x), 0);
+  EXPECT(!d.contains(x, 1));
+  d.undo(m0);
+  EXPECT(d.contains(x, 1));
+  EXPECT(d.remove(x, 0) == change::bounds);
+  EXPECT(d.remove(x, csp::max_domain_width - 2) == change::domain);
+  EXPECT(d.remove(x, csp::max_domain_width - 1) == change::domain);
+  EXPECT(d.remove(x, csp::max_domain_width) == change::bounds);
+}
+
+TEST(csp_domain_wide_explicit_values)
+{
+  domain_store d;
+  const auto   x {d.add_values({0, csp::max_domain_width * 4})}; // wide sparse -> explicit values
+  EXPECT_EQ(d.size(x), 2);
+  EXPECT_EQ(d.nth(x, 1), csp::max_domain_width * 4);
+  EXPECT_EQ(d.next(x, 0), csp::max_domain_width * 4);
+  EXPECT_EQ(d.prev(x, csp::max_domain_width * 4), 0);
+  EXPECT(d.remove(x, csp::max_domain_width * 4) == change::fixed);
+  EXPECT_EQ(d.min(x), 0);
+  EXPECT_EQ(d.max(x), 0);
+  EXPECT(d.remove(x, 0) == change::failed);
+  EXPECT(d.assign(x, 0) == change::none);
+  const auto y     {d.add_values({-csp::max_domain_width * 4, 0, csp::max_domain_width * 4})};
+  const auto other {d.add_values({0, csp::max_domain_width * 4})};
+  const auto m     {d.mark()};
+  EXPECT(d.remove(y, 0) == change::domain);
+  EXPECT(d.remove(other, 0) == change::fixed);
+  EXPECT(d.trail_had_value(m, d.mark(), y, 0));
+  EXPECT(!d.trail_had_value(m, d.mark(), y, 1));
+  EXPECT(!d.trail_had_value(m, d.mark(), y, -csp::max_domain_width * 8));
+  EXPECT(!d.trail_had_value(m, d.mark(), y, csp::max_domain_width * 8));
+  EXPECT(!d.trail_had_value(m, d.mark(), y, csp::max_domain_width * 4));
+  d.undo(m);
+  EXPECT(d.restrict_min(y, 0) == change::bounds);
+  EXPECT_EQ(d.values(y), (values {0, csp::max_domain_width * 4}));
+  EXPECT(d.restrict_max(y, 0) == change::fixed);
+  EXPECT_EQ(d.values(y), (values {0}));
+  const auto z {d.add_values({-csp::max_domain_width * 4, 0, csp::max_domain_width * 4})};
+  EXPECT(d.assign(z, csp::max_domain_width * 4) == change::fixed);
+  EXPECT_EQ(d.values(z), (values {csp::max_domain_width * 4}));
+  EXPECT(d.assign(z, 0) == change::failed);
+  EXPECT(d.disjoint(x, z));
+  const auto q {d.add_values({-csp::max_domain_width * 4, 0, csp::max_domain_width * 4})};
+  EXPECT(d.remove(q, -csp::max_domain_width * 4) == change::bounds);
+  EXPECT_EQ(d.prev(q, 1), 0);
+  EXPECT(d.restrict_min(q, csp::max_domain_width * 4) == change::fixed);
 }
 
 TEST(csp_domain_remove)

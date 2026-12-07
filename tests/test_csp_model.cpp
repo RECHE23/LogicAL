@@ -153,7 +153,7 @@ TEST(csp_model_errors)
     const var  u            {big.int_var(std::vector<std::int64_t> {csp::value_limit})};
     const var  v            {big.int_var(std::vector<std::int64_t> {-csp::value_limit})};
     EXPECT_THROWS(big.add((csp::linear_limit / 2) * u <= 0), std::out_of_range);
-    const std::int64_t fits {std::int64_t {1} << 31}; // 2^31 · 2^30 = linear_limit: one term fits, two do not
+    const std::int64_t fits {csp::linear_limit / csp::value_limit}; // one term fits exactly, two do not
     big.add(fits * u <= 0);
     EXPECT_THROWS(big.add(fits * u + fits * v <= 0), std::out_of_range);
     const var zero {big.int_var(0, 0)};

@@ -335,7 +335,7 @@ through `mznc2025_probs.tar.gz`, SHA-256 verified in [`fetch.sh`](fetch.sh)). Th
 (`rotating-workforce-scheduling`, `chessboard`, `kidney-exchange`, `mrcpsp`, `pennies-opt`, `roster`,
 `speck-optimisation`, `sudoku_fixed`, `table-layout`, `compression`, `neighbours`, `peacable_queens`, `portal`,
 `word-equations`, `atsp`, `fbd1`, `hitori`, `is`, `mondoku`), selected from the 58/79 families compatible with LogicAL's
-FlatZinc front-end and bitset domain limits (`max_domain_width = 2^24`, `value_limit = 2^30`) that Gecode solves well
+FlatZinc front-end and finite-domain limits (`bitset threshold = 2^24`, `value_limit = 2^52`) that Gecode solves well
 under 60 s.
 
 End-to-end MiniZinc integration works via `share/minizinc/solvers/logical.msc` and `share/minizinc/logical/`:
@@ -351,8 +351,8 @@ MZN_SOLVER_PATH="$PWD/share/minizinc/solvers" minizinc --solver logical model.mz
 - **CSP search and domain limits:** LogicAL's `logical::csp` engine is a pure `constexpr` finite-domain CP solver with
   `dom/wdeg` + Luby restarts and Régin/compact-table/bounds propagation, but without lazy clause generation (Chuffed),
   SAT clause learning or LP relaxations (CP-SAT). Search annotations in FlatZinc (`int_search`, `seq_search`, …) are
-  parsed and ignored; floating-point variables, unbounded integer variables, and domains wider than `max_domain_width`
-  (`2^24`) or outside `[-2^30, 2^30]` are outside LogicAL's scope.
+  parsed and ignored; floating-point variables and unbounded integer variables are outside LogicAL's scope. Wide
+  integer domains use bounds plus optional holes (instead of a bitset) once they exceed the `2^24` bitset threshold.
 - **SAT inprocessing:** LogicAL's `constexpr` CDCL solver implements watched literals, 1-UIP conflict analysis,
   recursive clause minimisation, EVSIDS with phase saving, LBD database reduction, and Glucose/Luby restarts, but has no
   inprocessing (bounded variable elimination, vivification, subsumption, XOR Gaussian elimination). On large industrial

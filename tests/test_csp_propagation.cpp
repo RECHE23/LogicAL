@@ -580,6 +580,38 @@ TEST(csp_propagate_times)
     m.times(z, x, y);
     EXPECT_EQ(root(m)[1], (values {-4, -3, -2}));
   }
+  {
+    // Large bounds trigger saturated endpoint products; propagation remains sound.
+    csp::model m;
+    const var  z          {m.int_var(0, csp::value_limit)};
+    const var  x          {m.int_var(values {0, csp::value_limit})};
+    const var  y          {m.int_var(values {-csp::value_limit, csp::value_limit})};
+    m.times(z, x, y);
+    csp::detail::engine e {m};
+    EXPECT(e.propagate());
+    EXPECT_EQ(e.domains().min(z.id), 0);
+    EXPECT_EQ(e.domains().max(z.id), csp::value_limit);
+    EXPECT_EQ(e.domains().values(x.id), (values {0, csp::value_limit}));
+    EXPECT_EQ(e.domains().values(y.id), (values {-csp::value_limit, csp::value_limit}));
+  }
+  {
+    csp::model m;
+    const var  z          {m.int_var(-csp::value_limit, csp::value_limit)};
+    const var  x          {m.int_var(values {-csp::value_limit})};
+    const var  y          {m.int_var(values {csp::value_limit})};
+    m.times(z, x, y);
+    csp::detail::engine e {m};
+    EXPECT(!e.propagate());
+  }
+  {
+    csp::model m;
+    const var  z          {m.int_var(-csp::value_limit, csp::value_limit)};
+    const var  x          {m.int_var(values {-csp::value_limit})};
+    const var  y          {m.int_var(values {-csp::value_limit})};
+    m.times(z, x, y);
+    csp::detail::engine e {m};
+    EXPECT(!e.propagate());
+  }
 }
 
 TEST(csp_propagate_queue)

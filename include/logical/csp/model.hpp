@@ -272,7 +272,6 @@ namespace logical::csp {
      * \brief A new integer variable with domain `[lo, hi]`.
      * \throws std::invalid_argument if `lo > hi`.
      * \throws std::out_of_range     if a bound lies outside `[-value_limit, value_limit]`.
-     * \throws std::length_error     if the domain has more than `max_domain_width` values.
      */
     constexpr var int_var(std::int64_t lo,
                           std::int64_t hi)
@@ -284,7 +283,6 @@ namespace logical::csp {
      * \brief A new integer variable whose domain is exactly \p values (in any order).
      * \throws std::invalid_argument if \p values is empty.
      * \throws std::out_of_range     if a value lies outside `[-value_limit, value_limit]`.
-     * \throws std::length_error     if the values span more than `max_domain_width` integers.
      */
     constexpr var int_var(const std::vector<std::int64_t>& values)
     {

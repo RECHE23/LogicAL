@@ -21,6 +21,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -3736,7 +3737,7 @@ namespace logical::csp::detail {
       }
       for (std::size_t k {0}; k < arity(p); ++k) {
         const std::uint32_t x        {var_at(p, k)};
-        const std::uint32_t cur_size {store_.size(x)};
+        const auto          cur_size {store_.size(x)};
         if (cur_size == store_.state(d.last_size_begin + k)) {
           continue;
         }
@@ -3944,12 +3945,45 @@ namespace logical::csp::detail {
       if (is_bool_[y] != 0U) {
         return times_bool(z, x, y, 2U);
       }
-      const std::int64_t a {store_.min(x) * store_.min(y)};
-      const std::int64_t b {store_.min(x) * store_.max(y)};
-      const std::int64_t c {store_.max(x) * store_.min(y)};
-      const std::int64_t d {store_.max(x) * store_.max(y)};
+      const std::int64_t a {sat_mul(store_.min(x), store_.min(y))};
+      const std::int64_t b {sat_mul(store_.min(x), store_.max(y))};
+      const std::int64_t c {sat_mul(store_.max(x), store_.min(y))};
+      const std::int64_t d {sat_mul(store_.max(x), store_.max(y))};
       return restrict_min(z, std::min({a, b, c, d}), 0) && restrict_max(z, std::max({a, b, c, d}), 0)
              && product_factor(x, y, z) && product_factor(y, x, z);
+    }
+
+    [[nodiscard]] static constexpr std::int64_t sat_mul(std::int64_t a,
+                                                        std::int64_t b) noexcept
+    {
+      if (a == 0 || b == 0) {
+        return 0;
+      }
+      if (a > 0) {
+        if (b > 0) {
+          if (a > std::numeric_limits<std::int64_t>::max() / b) {
+            return std::numeric_limits<std::int64_t>::max();
+          }
+        }
+        else {
+          if (b < std::numeric_limits<std::int64_t>::min() / a) {
+            return std::numeric_limits<std::int64_t>::min();
+          }
+        }
+      }
+      else {
+        if (b > 0) {
+          if (a < std::numeric_limits<std::int64_t>::min() / b) {
+            return std::numeric_limits<std::int64_t>::min();
+          }
+        }
+        else {
+          if (b < std::numeric_limits<std::int64_t>::max() / a) {
+            return std::numeric_limits<std::int64_t>::max();
+          }
+        }
+      }
+      return a * b;
     }
 
     domain_store                                        store_;

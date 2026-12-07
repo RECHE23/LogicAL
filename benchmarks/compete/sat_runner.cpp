@@ -4,7 +4,7 @@
 //
 // Usage:
 //   sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]
-//                        [--modes] [--tiers] [--no-vivify]
+//                        [--modes] [--no-modes] [--tiers] [--no-tiers] [--mode-interval <n>] [--no-vivify]
 #include "common.hpp"
 
 #include <logical/sat/sat.hpp>
@@ -45,7 +45,8 @@ int main(int    argc,
 {
   if (argc < 2) {
     (void)std::fprintf(stderr,
-                       "usage: sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]\n");
+                       "usage: sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]\n"
+                       "                  [--modes|--no-modes] [--tiers|--no-tiers] [--mode-interval <n>] [--no-vivify]\n");
     return 2;
   }
   const std::string   cnf_path {argv[1]};
@@ -67,8 +68,17 @@ int main(int    argc,
     else if (arg == "--modes") {
       options.modes = true;
     }
+    else if (arg == "--no-modes") {
+      options.modes = false;
+    }
     else if (arg == "--tiers") {
       options.tiers = true;
+    }
+    else if (arg == "--no-tiers") {
+      options.tiers = false;
+    }
+    else if (arg == "--mode-interval" && i + 1 < argc) {
+      options.mode_interval = std::stoull(argv[++i]);
     }
     else if (arg == "--simplify") {
       options.preprocess = true;

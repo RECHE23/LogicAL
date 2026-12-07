@@ -218,7 +218,7 @@ class TestAssumptions(unittest.TestCase):
 
 class TestBudgetsAndInterrupts(unittest.TestCase):
     def hard(self):
-        return Solver(bootstrap_with=sat.pigeonhole(10, 9)[1])
+        return Solver(bootstrap_with=sat.pigeonhole(11, 10)[1])
 
     def test_conflict_limit(self):
         s = self.hard()

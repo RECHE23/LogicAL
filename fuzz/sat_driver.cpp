@@ -221,8 +221,14 @@ int main()
         current.options.modes         = true;
         current.options.mode_interval = 16; // short segments, so that the small fuzz formulas switch modes
       }
+      else if (option == "no-modes") {
+        current.options.modes = false;
+      }
       else if (option == "tiers") {
         current.options.tiers = true;
+      }
+      else if (option == "no-tiers") {
+        current.options.tiers = false;
       }
       else if (option == "via-cnf") {
         current.via_cnf = true;

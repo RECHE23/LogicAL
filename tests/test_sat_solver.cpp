@@ -454,16 +454,32 @@ TEST(glucose_restart_blocking_postpones_restarts_on_deep_trails)
 
 TEST(focused_stable_modes_switch_rephase_and_keep_answers)
 {
-  // PHP(8, 7) crosses the first two mode segments: both switch directions and both rephase kinds (best phases,
-  // then target phases) occur, and the answer is unchanged. With modes off, or under Luby restarts, the mode
-  // machinery stays out of the way and no switch is counted.
+  // PHP(9, 8) crosses multiple focused/stable segments and rephases, and the answer is unchanged. With modes off, or
+  // under Luby restarts, the mode machinery stays out of the way and no switch is counted.
   sat::solver_options on;
   on.modes = true;
-  sat::solver php {sat::pigeonhole(8, 7), on};
+  sat::solver php {sat::pigeonhole(9, 8), on};
   EXPECT(php.solve() == sat::status::unsatisfiable);
   EXPECT(php.stats().mode_switches >= 2U);
-  EXPECT(php.stats().rephases >= 2U);
+  EXPECT(php.stats().rephases >= 1U);
   EXPECT(php.stats().restarts > 0U);
+  // A long stable segment on PHP(11, 10) (plus one pure variable eliminated in preprocessing so it stays unset in
+  // `best_phase_`) runs through a full 6-step rephase cycle (best, original, best, inverted, best, flipped).
+  sat::cnf            cycle_formula {sat::pigeonhole(11, 10)};
+  const std::uint32_t extra         {cycle_formula.num_vars()};
+  cycle_formula.add_clause({pos(extra), pos(extra + 1U)});
+  sat::solver_options cycle;
+  cycle.modes         = true;
+  cycle.mode_interval = 21500;
+  cycle.preprocess    = true;
+  cycle.probe         = false;
+  cycle.subsume       = false;
+  sat::solver php_cycle {cycle_formula, cycle};
+  for (std::uint32_t v {0}; v < extra; ++v) {
+    php_cycle.freeze(v);
+  }
+  EXPECT(php_cycle.solve({}, 44000) == sat::status::unknown);
+  EXPECT(php_cycle.stats().rephases >= 6U);
   sat::solver_options off;
   off.modes = false;
   sat::solver no_modes {sat::pigeonhole(8, 7), off};
@@ -479,8 +495,9 @@ TEST(focused_stable_modes_switch_rephase_and_keep_answers)
   EXPECT_EQ(luby_solver.stats().mode_switches, 0U);
   // A stable-mode entry with vivification off simply restarts.
   sat::solver_options no_vivify;
-  no_vivify.modes  = true;
-  no_vivify.vivify = false;
+  no_vivify.modes         = true;
+  no_vivify.vivify        = false;
+  no_vivify.mode_interval = 256;
   sat::solver no_vivify_solver {sat::pigeonhole(8, 7), no_vivify};
   EXPECT(no_vivify_solver.solve() == sat::status::unsatisfiable);
   EXPECT(no_vivify_solver.stats().mode_switches >= 1U);
@@ -497,9 +514,58 @@ TEST(focused_stable_modes_switch_rephase_and_keep_answers)
   }
 }
 
+TEST(restart_trail_reuse_keeps_full_assignment)
+{
+  // When a stable-mode restart triggers right after propagating an asserting literal that assigns the last remaining
+  // variable, `reuse_level()` drains the assigned heap entries and keeps the complete assignment intact.
+  const sat::cnf      php {sat::pigeonhole(10, 9)};
+  const std::uint32_t g   {php.num_vars()};
+  const std::uint32_t x   {g + 1U};
+  const std::uint32_t y   {g + 2U};
+  const std::uint32_t z   {g + 3U};
+  sat::cnf            formula;
+  for (const sat::clause& c : php.clauses()) {
+    sat::clause guarded {c};
+    guarded.push_back(neg(g));
+    formula.add_clause(guarded);
+  }
+  // Under `~g`, these four clauses enforce "at least two of {x, y, z} are true": whichever two are decided false
+  // first trigger a single conflict whose asserting literal forces the third variable true, completing a full
+  // assignment at `decision_level() == assumptions.size() + 1` for every branching order.
+  formula.add_clause({pos(g), pos(x), pos(y), pos(z)});
+  formula.add_clause({pos(g), pos(x), pos(y), neg(z)});
+  formula.add_clause({pos(g), pos(x), neg(y), pos(z)});
+  formula.add_clause({pos(g), neg(x), pos(y), pos(z)});
+  sat::solver_options options;
+  options.modes         = true;
+  options.tiers         = true;
+  options.mode_interval = 4500;
+  options.vivify        = false;
+  sat::solver solver {formula, options};
+  // Advance into stable mode until the second rephase (original-false) resets all saved phases to false and resets
+  // `conflicts_since_restart_`, then stop one conflict shy of the reluctant-doubling restart at 1024 conflicts.
+  EXPECT(solver.solve({pos(g)}, 7490) == sat::status::unknown);
+  while (solver.stats().rephases < 2U) {
+    EXPECT(solver.solve({pos(g)}, 1) == sat::status::unknown);
+  }
+  EXPECT(solver.solve({pos(g)}, 1022) == sat::status::unknown);
+  // Assign `~g` and every PHP variable via assumptions: the single conflict on `{x, y, z}` reaches 1024 conflicts
+  // since the last restart with all variables assigned, firing `reuse_level()` on an empty branchable heap.
+  std::vector<literal> assumptions;
+  assumptions.reserve(std::size_t {g} + 1U);
+  assumptions.push_back(neg(g));
+  for (std::uint32_t v {0}; v < g; ++v) {
+    assumptions.push_back(pos(v));
+  }
+  const std::uint64_t restarts_before {solver.stats().restarts};
+  EXPECT(solver.solve(assumptions) == sat::status::satisfiable);
+  EXPECT(solver.stats().restarts == restarts_before + 1U);
+  EXPECT(sat::satisfies(formula, solver.model()));
+}
+
 TEST(three_tier_reduction_keeps_answers)
 {
-  // The tiered reduction (core / tier-2 / local, opt-in) and the flat LBD sort (the default) both refute PHP(9, 8),
+  // The tiered reduction (core / tier-2 / local, default) and the flat LBD sort (opt-out) both refute PHP(9, 8),
   // with reductions on the way.
   sat::solver_options tiers_on;
   tiers_on.tiers = true;
@@ -576,34 +642,34 @@ TEST(stable_mode_vivification_can_close_a_query)
 TEST(stable_mode_vivification_skips_wide_low_lbd_clauses)
 {
   // The learnt-clause vivification pass at a stable-mode entry skips clauses wider than 64 literals, however good
-  // their LBD: under the assumptions ¬b1 … ¬b11 the gadget below learns a single clause of 71 literals with LBD 11
-  // (each ¬bi forces seven a{i,j}, and the two wide clauses then force w both ways; the first UIP keeps b11 and
-  // the seventy ¬a{i,j} of the ten earlier levels). It survives until the first stable-mode entry of the resuming
+  // their LBD: under the assumptions ¬b0 … ¬b5 the gadget below learns a single clause of 71 literals with LBD 6
+  // (each ¬bi forces fourteen a{i,j}, and the two wide clauses then force w both ways; the first UIP keeps b5 and
+  // the seventy ¬a{i,j} of the five earlier levels). It survives until the first stable-mode entry of the resuming
   // solve on PHP(8, 7), where the pass considers and skips it.
   sat::cnf   gadget;
-  const auto a_var {[](std::uint32_t i, std::uint32_t j) { return 11U + (7U * i) + j; }};
-  for (std::uint32_t i {0}; i < 11; ++i) {
-    for (std::uint32_t j {0}; j < 7; ++j) {
+  const auto a_var {[](std::uint32_t i, std::uint32_t j) { return 6U + (14U * i) + j; }};
+  for (std::uint32_t i {0}; i < 6; ++i) {
+    for (std::uint32_t j {0}; j < 14; ++j) {
       gadget.add_clause({literal::positive(i), literal::positive(a_var(i, j))});
     }
   }
   std::vector<literal> wide;
-  for (std::uint32_t i {0}; i < 11; ++i) {
-    for (std::uint32_t j {0}; j < 7; ++j) {
+  for (std::uint32_t i {0}; i < 6; ++i) {
+    for (std::uint32_t j {0}; j < 14; ++j) {
       wide.push_back(literal::negative(a_var(i, j)));
     }
   }
-  wide.push_back(literal::positive(88)); // w
+  wide.push_back(literal::positive(90)); // w
   gadget.add_clause(wide);
-  wide.back() = literal::negative(88);
+  wide.back() = literal::negative(90);
   gadget.add_clause(wide);
   sat::solver_options options;
   options.modes         = true;
   options.tiers         = true;
   options.mode_interval = 8;
-  sat::solver              solver {gadget, options};
-  std::vector<literal>     assumptions;
-  for (std::uint32_t i {0}; i < 11; ++i) {
+  sat::solver          solver {gadget, options};
+  std::vector<literal> assumptions;
+  for (std::uint32_t i {0}; i < 6; ++i) {
     assumptions.push_back(literal::negative(i));
   }
   EXPECT(solver.solve(assumptions) == sat::status::unsatisfiable);
@@ -612,7 +678,7 @@ TEST(stable_mode_vivification_skips_wide_low_lbd_clauses)
     std::vector<literal> shifted;
     shifted.reserve(c.size());
     for (const literal l : c) {
-      shifted.push_back(literal::make(l.var() + 90U, l.sign()));
+      shifted.push_back(literal::make(l.var() + 92U, l.sign()));
     }
     EXPECT(solver.add_clause(shifted));
   }

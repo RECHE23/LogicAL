@@ -310,11 +310,13 @@ class TestSearch(unittest.TestCase):
 
     def test_runs_double_without_a_node_budget(self):
         m, _ = queens(5, "value")
-        # An even sum that must be odd: no propagation or learnt clause cuts it short, so the search
-        # takes more than one slice of nodes. (The all_different pigeonhole once used here now takes a single slice.)
+        # An even sum that must equal an odd variable: no propagation or learnt clause cuts it short, so the search
+        # takes more than one slice of nodes. (The all_different pigeonhole once used here now takes a single slice;
+        # an odd constant would be refuted at once, its coefficients' gcd not dividing it.)
         m2 = Model()
         xs = m2.int_vars(20, 0, 1)
-        m2.add(sum(2 * x for x in xs) == 21)
+        odd = m2.int_var([21, 23])
+        m2.add(sum(2 * x for x in xs) == odd)
         r = csp.solve(m2)
         self.assertEqual(r.status, "unsatisfiable")
         self.assertGreater(r.stats["runs"], 1)

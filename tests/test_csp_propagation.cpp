@@ -158,7 +158,10 @@ TEST(csp_propagate_reified)
     m.reify(c1, x + y == -1);        // below the bounds
     m.reify(c2, x + y != 3);         // open
     m.reify(c3, -1 * x - y <= -5);   // negative coefficients: x + y >= 5, open
+    const var c4    {m.bool_var()};
+    m.reify(c4, 2 * x + f != 5);     // 2x != 3: not divisible, holds (an equality would be refuted by the gcd)
     const domains d {root(m)};
+    EXPECT_EQ(d[c4.id], (values {1}));
     EXPECT_EQ(d[3], (values {1}));
     EXPECT_EQ(d[4], (values {0}));
     EXPECT_EQ(d[5], (values {0}));
@@ -365,10 +368,10 @@ TEST(csp_propagate_element)
     // A wide result keeps the array's values at once; a wide result holding none of them fails at the root.
     constexpr std::int64_t big {csp::max_domain_width * 2};
     csp::model             m;
-    const var              i {m.int_var(0, 2)};
-    const var              r {m.int_var(0, big)};
-    m.element(i, {7, 5, big}, r);
-    EXPECT_EQ(root(m), (domains {{0, 1, 2}, {5, 7, big}}));
+    const var              i   {m.int_var(0, 3)};
+    const var              r   {m.int_var(0, big)};
+    m.element(i, {7, 5, big, 5}, r); // 5 twice: kept once
+    EXPECT_EQ(root(m), (domains {{0, 1, 2, 3}, {5, 7, big}}));
     csp::model none;
     const var  j {none.int_var(0, 1)};
     const var  s {none.int_var(big, 3 * big)};
@@ -478,8 +481,8 @@ TEST(csp_propagate_table)
     // A wide domain keeps its column's values at once (not tens of millions of removals).
     constexpr std::int64_t big {csp::max_domain_width * 2};
     csp::model             m;
-    const var              x {m.int_var(0, big)};
-    const var              y {m.int_var(0, 3)};
+    const var              x   {m.int_var(0, big)};
+    const var              y   {m.int_var(0, 3)};
     m.table({x, y}, {{5, 0}, {7, 1}, {big, 2}, {-1, 3}});
     EXPECT_EQ(root(m), (domains {{5, 7, big}, {0, 1, 2}}));
     // The same wide variable in two columns whose values differ: no value is left at the root.
@@ -565,19 +568,37 @@ TEST(csp_propagate_abs)
     m.abs(y, x);
     EXPECT_EQ(root(m), failed);
   }
+  {
+    // A wide result over a narrow operand: bounds bring it to the operand's reach, then the value scan finishes.
+    csp::model m;
+    const var  x {m.int_var(values {-3, 2})};
+    const var  y {m.int_var(0, csp::max_domain_width * 2)};
+    m.abs(y, x);
+    EXPECT_EQ(root(m), (domains {{-3, 2}, {2, 3}}));
+  }
+  {
+    // The operand's reach leaves the wide result above the scan limit: bounds only.
+    csp::model m;
+    const var  x {m.int_var(values {0, std::int64_t {1} << 20})};
+    const var  y {m.int_var(0, csp::max_domain_width * 2)};
+    m.abs(y, x);
+    const auto d {csp::propagate(m)};
+    EXPECT(d.has_value());
+    EXPECT_EQ((*d)[1].back(), std::int64_t {1} << 20);
+  }
 }
 
 TEST(csp_propagate_abs_wide)
 {
   // Bounds reasoning when a domain is wide; the value scan follows once both domains are small.
   constexpr std::int64_t w {csp::max_domain_width * 2};
-  const auto abs_root = [](const values& xs, const values& ys) {
-    csp::model m;
-    const var  x {m.int_var(xs)};
-    const var  y {m.int_var(ys)};
-    m.abs(y, x);
-    return root(m);
-  };
+  const auto             abs_root = [](const values& xs, const values& ys) {
+                                      csp::model m;
+                                      const var  x {m.int_var(xs)};
+                                      const var  y {m.int_var(ys)};
+                                      m.abs(y, x);
+                                      return root(m);
+                                    };
   {
     csp::model m;
     const var  x {m.int_var(-w, w)};
@@ -585,15 +606,15 @@ TEST(csp_propagate_abs_wide)
     m.abs(y, x);
     EXPECT_EQ(root(m), (domains {{-3, -2, 2, 3}, {2, 3}})); // -max y <= x <= max y, then the scan
   }
-  EXPECT_EQ(abs_root({w, w + 1, 3 * w}, {0, w, w + 1, 5 * w}), (domains {{w, w + 1}, {w, w + 1}}));     // y >= min x
+  EXPECT_EQ(abs_root({w, w + 1, 3 * w}, {0, w, w + 1, 5 * w}), (domains {{w, w + 1}, {w, w + 1}}));      // y >= min x
   EXPECT_EQ(abs_root({-3 * w, -w - 1, -w}, {0, w, w + 1, 5 * w}), (domains {{-w - 1, -w}, {w, w + 1}})); // y >= -max x
-  EXPECT_EQ(abs_root({-5, w, 2 * w}, {w, 2 * w, 9 * w}), (domains {{w, 2 * w}, {w, 2 * w}}));          // x >= min y
-  EXPECT_EQ(abs_root({-2 * w, -w, 5}, {w, 2 * w, 9 * w}), (domains {{-2 * w, -w}, {w, 2 * w}}));       // x <= -min y
-  EXPECT_EQ(abs_root({-w, w}, {3 * w, 4 * w}), failed);  // y above max |x|
-  EXPECT_EQ(abs_root({w, 3 * w}, {0, 10}), failed);      // x > 0 above max y
-  EXPECT_EQ(abs_root({-3 * w, -w}, {0, 10}), failed);    // x < 0 below -max y
-  EXPECT_EQ(abs_root({-10, 3 * w}, {0, 5}), failed);     // x's holes leave it below -max y
-  EXPECT_EQ(abs_root({-3, 3, 3 * w}, {5, 10}), failed);  // x inside (-min y, min y)
+  EXPECT_EQ(abs_root({-5, w, 2 * w}, {w, 2 * w, 9 * w}), (domains {{w, 2 * w}, {w, 2 * w}}));            // x >= min y
+  EXPECT_EQ(abs_root({-2 * w, -w, 5}, {w, 2 * w, 9 * w}), (domains {{-2 * w, -w}, {w, 2 * w}}));         // x <= -min y
+  EXPECT_EQ(abs_root({-w, w}, {3 * w, 4 * w}), failed);                                                  // y above max |x|
+  EXPECT_EQ(abs_root({w, 3 * w}, {0, 10}), failed);                                                      // x > 0 above max y
+  EXPECT_EQ(abs_root({-3 * w, -w}, {0, 10}), failed);                                                    // x < 0 below -max y
+  EXPECT_EQ(abs_root({-10, 3 * w}, {0, 5}), failed);                                                     // x's holes leave it below -max y
+  EXPECT_EQ(abs_root({-3, 3, 3 * w}, {5, 10}), failed);                                                  // x inside (-min y, min y)
   {
     // Both domains wide and large: bounds only, through a search.
     csp::model m;

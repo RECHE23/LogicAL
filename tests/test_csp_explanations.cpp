@@ -653,7 +653,7 @@ TEST(csp_explanations_element_table_extrema)
     constexpr std::int64_t w {csp::max_domain_width * 2};
     struct abs_case
     {
-      std::vector<std::pair<bool, atom_op>> on_x;  // decisions: (on x?, op) with the values below
+      std::vector<std::pair<bool, atom_op>> on_x;   // decisions: (on x?, op) with the values below
       std::vector<std::int64_t>             vals;
       bool                                  then_x; // the Boolean's bound is on x (else on y)
       bool                                  ge;     // it is a lower bound (else an upper one)
@@ -670,9 +670,9 @@ TEST(csp_explanations_element_table_extrema)
     };
     for (const abs_case& c : cases) {
       csp::model m;
-      const var  x {m.int_var(-w, w)};
-      const var  y {m.int_var(0, w)};
-      const var  b {m.bool_var()};
+      const var  x     {m.int_var(-w, w)};
+      const var  y     {m.int_var(0, w)};
+      const var  b     {m.bool_var()};
       m.abs(y, x);
       const var target {c.then_x ? x : y};
       if (c.ge) {

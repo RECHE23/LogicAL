@@ -208,7 +208,7 @@ TEST(csp_domain_wide_light_snapshots)
   // Removals and bound moves record no copy of the holes or values; the trail still tells what each removed and
   // undo still restores it.
   domain_store d;
-  const auto   x {d.add_interval(0, csp::max_domain_width)};
+  const auto   x  {d.add_interval(0, csp::max_domain_width)};
   const auto   m0 {d.mark()};
   EXPECT(d.remove(x, 2) == change::domain);
   EXPECT(d.remove(x, 3) == change::domain);
@@ -229,7 +229,7 @@ TEST(csp_domain_wide_light_snapshots)
   EXPECT(d.contains(x, 2));
   EXPECT(d.contains(x, 3));
   EXPECT_EQ(d.size(x), static_cast<std::uint64_t>(csp::max_domain_width) + 1U);
-  const auto y {d.add_values({0, 7, csp::max_domain_width * 4})};
+  const auto y  {d.add_values({0, 7, csp::max_domain_width * 4})};
   const auto m3 {d.mark()};
   EXPECT(d.remove(y, 7) == change::domain);
   EXPECT(d.remove(y, 0) == change::fixed);
@@ -241,13 +241,15 @@ TEST(csp_domain_wide_restrict_to_values)
 {
   constexpr std::int64_t far {csp::max_domain_width * 4};
   domain_store           d;
-  const auto             x {d.add_interval(0, csp::max_domain_width)};
+  const auto             x   {d.add_interval(0, csp::max_domain_width)};
   EXPECT(d.wide(x));
   EXPECT(!d.wide(d.add_interval(0, 3)));
   const auto m {d.mark()};
   EXPECT(d.restrict_to_values(x, {-1, 5, 7, csp::max_domain_width + 1}) == change::bounds);
   EXPECT_EQ(d.values(x), (values {5, 7}));
   EXPECT(d.trail_had_value(m, d.mark(), x, 6));
+  EXPECT(!d.trail_had_value(m, d.mark(), x, -1));                        // below the bounds before
+  EXPECT(!d.trail_had_value(m, d.mark(), x, csp::max_domain_width + 1)); // above them
   EXPECT(!d.trail_had_value(m, d.mark(), x, 7));
   EXPECT(d.restrict_to_values(x, {5, 7}) == change::none);
   EXPECT(d.restrict_to_values(x, {6}) == change::failed);
@@ -255,7 +257,22 @@ TEST(csp_domain_wide_restrict_to_values)
   d.undo(m);
   EXPECT_EQ(d.size(x), static_cast<std::uint64_t>(csp::max_domain_width) + 1U);
   EXPECT(d.contains(x, 6));
+  // A bound move of an interval: a value beyond the old bounds was never removed by it. Undoing a removal at either
+  // bound leaves the holes alone.
+  const auto i  {d.add_interval(0, csp::max_domain_width)};
+  const auto mi {d.mark()};
+  EXPECT(d.restrict_max(i, 10) == change::bounds);
+  EXPECT(d.trail_had_value(mi, d.mark(), i, 11));
+  EXPECT(!d.trail_had_value(mi, d.mark(), i, csp::max_domain_width + 1));
+  EXPECT(d.remove(i, 0) == change::bounds);
+  EXPECT(d.remove(i, 10) == change::bounds);
+  d.undo(mi);
+  EXPECT(d.contains(i, 0));
+  EXPECT(d.contains(i, 10));
+  EXPECT_EQ(d.size(i), static_cast<std::uint64_t>(csp::max_domain_width) + 1U);
   const auto y {d.add_values({0, 3, far})};
+  const auto z {d.add_values({0, 3, far})};
+  EXPECT(d.restrict_to_values(z, {0, 3}) == change::bounds); // the maximum alone moves
   EXPECT(d.restrict_to_values(y, {0, far}) == change::domain);
   EXPECT_EQ(d.values(y), (values {0, far}));
 }

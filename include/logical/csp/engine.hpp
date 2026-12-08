@@ -2316,12 +2316,14 @@ namespace logical::csp::detail {
       // An equality whose coefficients' gcd does not divide the constant has no integer solution: it becomes 0 = 1.
       // Bounds reasoning alone would find that out by shrinking the domains a few values at a time, which over wide
       // domains is millions of steps.
-      if (out.rel == relation::equal && !out.vars.empty()) {
+      // A disequality in the same case always holds: it becomes 0 != 1. Either way every remaining equality or
+      // disequality of one term has a coefficient dividing its constant, which `linear_truth` relies on.
+      if (out.rel != relation::less_equal && !out.vars.empty()) {
         std::int64_t g {0};
         for (const std::int64_t a : out.data) {
           g = std::gcd(g, a);
         }
-        if (out.rhs % g != 0) {
+        if (g > 1 && out.rhs % g != 0) { // a gcd of 1 divides every constant
           out.vars.clear();
           out.data.clear();
           out.rhs = 1;
@@ -3194,7 +3196,7 @@ namespace logical::csp::detail {
           }
           return low > p.rhs ? truth::fails : truth::open;
         }
-        const bool possible {p.rhs % a == 0 && store_.contains(x, p.rhs / a)};
+        const bool possible {store_.contains(x, p.rhs / a)}; // a divides rhs: the gcd normalisation saw to it
         truth      eq_t     {truth::open};
         if (!possible) {
           eq_t = truth::fails;
@@ -3937,10 +3939,10 @@ namespace logical::csp::detail {
       const std::int64_t x_lo  {store_.min(x)};
       const std::int64_t x_hi  {store_.max(x)};
       const std::int64_t reach {-x_lo > x_hi ? -x_lo : x_hi};
-      if (!restrict_max(y, reach, 3)) { // y <= max(-min x, max x)
+      if (!restrict_max(y, reach, 3)) {             // y <= max(-min x, max x)
         return false;
       }
-      if (x_lo > 0 && !restrict_min(y, x_lo, 4)) { // x >= m > 0: y >= m
+      if (x_lo > 0 && !restrict_min(y, x_lo, 4)) {  // x >= m > 0: y >= m
         return false;
       }
       if (x_hi < 0 && !restrict_min(y, -x_hi, 5)) { // x <= -m < 0: y >= m

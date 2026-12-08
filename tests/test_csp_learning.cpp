@@ -217,6 +217,12 @@ TEST(csp_learning_linear_eq_and_domain_eq)
     fail_div.add(2 * u + 2 * v == 5);
     EXPECT(!csp::propagate(fail_div).has_value());
 
+    csp::model parity;
+    const var  s {parity.int_var(values {0, 2, 4})};
+    const var  t {parity.int_var(values {0, 2, 4})};
+    parity.add(s + t == 3, csp::consistency::domain); // even plus even: no support, which bounds alone miss
+    EXPECT(!csp::propagate(parity).has_value());
+
     csp::model holes;
     const var  p {holes.int_var(values {0, 1, 2, 4})};
     const var  q {holes.int_var(values {0, 2, 3, 4})};

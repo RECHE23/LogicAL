@@ -287,6 +287,23 @@ TEST(csp_propagate_all_different_domain)
   }
 }
 
+TEST(csp_propagate_all_different_domain_over_wide_domains)
+{
+  // Over a wide domain, domain consistency gives way to bounds (no value graph of millions of values): the Hall
+  // interval {0, 1} of y and z pushes x above 1, and the search finds distinct values.
+  constexpr std::int64_t w {csp::max_domain_width * 2};
+  csp::model             m;
+  const var              x {m.int_var(0, w)};
+  const var              y {m.int_var(0, 1)};
+  const var              z {m.int_var(0, 1)};
+  m.all_different({x, y, z}, csp::consistency::domain);
+  m.add(x <= 3);
+  EXPECT_EQ(root(m), (domains {{2, 3}, {0, 1}, {0, 1}}));
+  const csp::result r {csp::solve(m)};
+  EXPECT(r.status == csp::status::satisfiable);
+  EXPECT(r.values[x.id] != r.values[y.id] && r.values[y.id] != r.values[z.id]);
+}
+
 TEST(csp_propagate_all_different_bounds)
 {
   {

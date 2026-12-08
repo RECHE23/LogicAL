@@ -2421,13 +2421,16 @@ namespace logical::csp::detail {
           }
         case constraint_kind::all_different: {
             const constraint c {remap_vars(raw)};
-            if (c.level == consistency::domain) {
+            // Domain consistency matches variables to values: over a wide domain, tens of millions of values. There
+            // the constraint keeps bounds consistency (Hall intervals), whose cost does not grow with the domains.
+            const bool any_wide {std::ranges::any_of(c.vars, [this](std::uint32_t x) { return store_.wide(x); })};
+            if (c.level == consistency::domain && !any_wide) {
               const std::uint32_t p {add_prop(c, prop_kind::all_different_domain, 3, true)};
               props_[p].state = regin_mates_.size();
               regin_mates_.resize(regin_mates_.size() + c.vars.size(), 0);
               watch_all(p, on_domain);
             }
-            else if (c.level == consistency::bounds) {
+            else if (c.level != consistency::value) {
               watch_all(add_prop(c, prop_kind::all_different_bounds, 2, false), on_bounds);
             }
             else {

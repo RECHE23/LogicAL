@@ -203,6 +203,40 @@ TEST(csp_domain_wide_explicit_values)
   EXPECT(d.restrict_min(q, csp::max_domain_width * 4) == change::fixed);
 }
 
+TEST(csp_domain_wide_light_snapshots)
+{
+  // Removals and bound moves record no copy of the holes or values; the trail still tells what each removed and
+  // undo still restores it.
+  domain_store d;
+  const auto   x {d.add_interval(0, csp::max_domain_width)};
+  const auto   m0 {d.mark()};
+  EXPECT(d.remove(x, 2) == change::domain);
+  EXPECT(d.remove(x, 3) == change::domain);
+  const auto m1 {d.mark()};
+  EXPECT(d.restrict_min(x, 5) == change::bounds);
+  EXPECT(d.restrict_max(x, 9) == change::bounds);
+  const auto m2 {d.mark()};
+  EXPECT(d.trail_had_value(m1, m2, x, 4));   // cut by the bound
+  EXPECT(!d.trail_had_value(m1, m2, x, 2));  // a hole already
+  EXPECT(!d.trail_had_value(m1, m2, x, 7));  // kept
+  EXPECT(d.trail_had_value(m1, m2, x, 10));  // cut above
+  EXPECT(d.assign(x, 6) == change::fixed);
+  d.undo(m1);
+  EXPECT_EQ(d.min(x), 0);
+  EXPECT(!d.contains(x, 3));
+  EXPECT(d.contains(x, 4));
+  d.undo(m0);
+  EXPECT(d.contains(x, 2));
+  EXPECT(d.contains(x, 3));
+  EXPECT_EQ(d.size(x), static_cast<std::uint64_t>(csp::max_domain_width) + 1U);
+  const auto y {d.add_values({0, 7, csp::max_domain_width * 4})};
+  const auto m3 {d.mark()};
+  EXPECT(d.remove(y, 7) == change::domain);
+  EXPECT(d.remove(y, 0) == change::fixed);
+  d.undo(m3);
+  EXPECT_EQ(d.values(y), (values {0, 7, csp::max_domain_width * 4}));
+}
+
 TEST(csp_domain_wide_restrict_to_values)
 {
   constexpr std::int64_t far {csp::max_domain_width * 4};

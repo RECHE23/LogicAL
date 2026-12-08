@@ -218,7 +218,8 @@ namespace logical::csp {
   enum class consistency : std::uint8_t
   {
     value,  //!< A fixed variable's value is removed from the others' domains: cheap, weak.
-    domain, //!< Every value without a support is removed (Régin's matching-based algorithm).
+    domain, //!< Every value without a support is removed (Régin's matching-based algorithm); over a wide
+            //!< domain, bounds consistency instead.
     bounds, //!< Every bound without a support among the others' intervals moves (Hall intervals): between the two.
   };
 

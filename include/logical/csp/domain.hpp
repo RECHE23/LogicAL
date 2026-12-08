@@ -582,6 +582,12 @@ namespace logical::csp {
         std::vector<std::int64_t>  holes;
         std::vector<std::int64_t>  values;
       };
+      enum class snapshot_kind : std::uint8_t
+      {
+        full,      //!< Holes or values copied before and after.
+        one_value, //!< One value removed (`removed`): holes and values change by that value alone.
+        bounds,    //!< Bounds of an interval with holes moved: its holes unchanged.
+      };
       struct wide_snapshot
       {
         domain_kind               kind      {domain_kind::interval_holes};
@@ -593,6 +599,10 @@ namespace logical::csp {
         domain_kind               next_kind {domain_kind::interval_holes};
         std::vector<std::int64_t> holes_after;
         std::vector<std::int64_t> values_after;
+        //! What the snapshot copied: `full` copies the holes or values before and after; the light kinds copy
+        //! nothing, so that a search that removes many values one by one does not copy them all at each step.
+        snapshot_kind             light     {snapshot_kind::full};
+        std::int64_t              removed   {0}; //!< The value a `one_value` snapshot removed.
       };
 
       [[nodiscard]] static constexpr std::size_t lower_bound_index(const std::vector<std::int64_t>& v,
@@ -765,14 +775,20 @@ namespace logical::csp {
       }
 
       [[nodiscard]] constexpr std::size_t save_wide_before(std::uint32_t  x,
-                                                           const var_dom& d)
+                                                           const var_dom& d,
+                                                           snapshot_kind  light   = snapshot_kind::full,
+                                                           std::int64_t   removed = 0)
       {
         const std::size_t pos {trail_.size()};
         wide_snapshot     s;
-        s.kind          = d.kind;
-        s.size          = wide_data(d).size;
-        s.holes_before  = wide_data(d).holes;
-        s.values_before = wide_data(d).values;
+        s.kind    = d.kind;
+        s.size    = wide_data(d).size;
+        s.light   = light;
+        s.removed = removed;
+        if (light == snapshot_kind::full) {
+          s.holes_before  = wide_data(d).holes;
+          s.values_before = wide_data(d).values;
+        }
         const std::size_t snapshot {wide_trail_.size()};
         wide_trail_.push_back(std::move(s));
         trail_entry e              {};
@@ -785,16 +801,25 @@ namespace logical::csp {
         return pos;
       }
 
+      // A bound move or an assignment leaves an interval's holes as they are: nothing to copy. Sorted values lose
+      // some of theirs: copied.
+      [[nodiscard]] static constexpr snapshot_kind bounds_or_full(const var_dom& d) noexcept
+      {
+        return d.kind == domain_kind::interval_holes ? snapshot_kind::bounds : snapshot_kind::full;
+      }
+
       constexpr void finish_wide_after(std::size_t    pos,
                                        const var_dom& d)
       {
         const trail_entry& e {trail_[pos]};
         wide_snapshot&     s {wide_trail_[e.index]};
-        s.next_min     = d.min;
-        s.next_max     = d.max;
-        s.next_kind    = d.kind;
-        s.holes_after  = wide_data(d).holes;
-        s.values_after = wide_data(d).values;
+        s.next_min  = d.min;
+        s.next_max  = d.max;
+        s.next_kind = d.kind;
+        if (s.light == snapshot_kind::full) {
+          s.holes_after  = wide_data(d).holes;
+          s.values_after = wide_data(d).values;
+        }
       }
 
       // Clears the bits [from, to) of x's bitset domain, word by word, and updates size (not bounds).
@@ -954,7 +979,7 @@ namespace logical::csp {
         if (wide_data(d).size == 1U) {
           return change::failed;
         }
-        const std::size_t t {save_wide_before(x, d)};
+        const std::size_t t {save_wide_before(x, d, snapshot_kind::one_value, v)};
         --wide_data(d).size;
         sync_wide_size(d);
         if (d.kind == domain_kind::interval_holes) {
@@ -1002,7 +1027,7 @@ namespace logical::csp {
                                                                             var_dom&      d,
                                                                             std::int64_t  lo)
       {
-        const std::size_t t {save_wide_before(x, d)};
+        const std::size_t t {save_wide_before(x, d, bounds_or_full(d))};
         if (d.kind == domain_kind::interval_holes) {
           const std::uint64_t removed {present_count_in_closed_interval(d, d.min, lo - 1)};
           wide_data(d).size -= removed;
@@ -1026,7 +1051,7 @@ namespace logical::csp {
                                                                             var_dom&      d,
                                                                             std::int64_t  hi)
       {
-        const std::size_t t {save_wide_before(x, d)};
+        const std::size_t t {save_wide_before(x, d, bounds_or_full(d))};
         if (d.kind == domain_kind::interval_holes) {
           const std::uint64_t removed {present_count_in_closed_interval(d, hi + 1, d.max)};
           wide_data(d).size -= removed;
@@ -1053,7 +1078,7 @@ namespace logical::csp {
         if (!contains_wide(d, v)) {
           return change::failed;
         }
-        const std::size_t t {save_wide_before(x, d)};
+        const std::size_t t {save_wide_before(x, d, bounds_or_full(d))};
         if (d.kind == domain_kind::explicit_values) {
           wide_data(d).values.assign(1U, v);
         }
@@ -1069,6 +1094,16 @@ namespace logical::csp {
                                                                                        std::int64_t       v) const noexcept
       {
         const wide_snapshot& s      {wide_trail_[e.index]};
+        if (s.light == snapshot_kind::one_value) {
+          return v == s.removed;
+        }
+        if (s.light == snapshot_kind::bounds) {
+          // The values between the old and the new bounds that were not holes. The holes then are holes still:
+          // the entries after this one only add holes inside the new bounds, and only `restrict_to_values`, at
+          // the root, before any search, changes an interval into sorted values.
+          const bool cut {(v >= e.min && v < s.next_min) || (v > s.next_max && v <= e.max)};
+          return cut && !contains_sorted(wide_data(doms_[e.var]).holes, v);
+        }
         const bool           before {contains_snapshot(e.min, e.max, s.kind, s.holes_before, s.values_before, v)};
         const bool           after  {contains_snapshot(s.next_min, s.next_max, s.next_kind, s.holes_after, s.values_after, v)};
         return before && !after;
@@ -1097,8 +1132,20 @@ namespace logical::csp {
         d.max               = e.max;
         wide_data(d).size   = s.size;
         sync_wide_size(d);
-        wide_data(d).holes  = s.holes_before;
-        wide_data(d).values = s.values_before;
+        if (s.light == snapshot_kind::one_value) {
+          if (s.kind == domain_kind::explicit_values) {
+            insert_sorted_unique(wide_data(d).values, s.removed);
+          }
+          else if (s.removed != e.min && s.removed != e.max) {
+            auto&             holes {wide_data(d).holes};
+            const std::size_t i     {lower_bound_index(holes, s.removed)};
+            holes.erase(holes.begin() + static_cast<std::ptrdiff_t>(i));
+          }
+        }
+        else if (s.light == snapshot_kind::full) {
+          wide_data(d).holes  = s.holes_before;
+          wide_data(d).values = s.values_before;
+        }
         wide_trail_.pop_back();
       }
 

@@ -7,6 +7,11 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+## 2026.12.3 — 2026-12-08
+
+A modern default SAT search (focused/stable modes, tiered learnt clauses, bounded variable-elimination
+preprocessing) and constraint-solver domains beyond 2^24 values, with values up to 2^52.
+
 ### Changed
 
 - **SAT preprocessing is on by default** (`logical::sat::solver`): a bounded preprocessing-only
@@ -24,7 +29,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   `table` and `element` reduce it to their values at the root, `abs` reasons on bounds, and `all_different` asked
   for domain consistency gives bounds consistency (no matching over millions of values).
 - **Linear equalities** (`logical::csp`): one whose coefficients' gcd does not divide the constant is refuted when
-  the model is compiled, instead of by bounds reasoning that shrinks the domains a few values at a time.
+  the model is compiled, instead of by bounds reasoning that shrinks the domains a few values at a time; a
+  disequality in the same case is dropped, as it always holds.
 - **SAT search** (`logical::sat::solver`): the focused/stable modes and the tiered learnt clauses are now on by
   default (`solver_options::modes` and `tiers` turn them off to get the classical search back), and improved:
   reluctant-doubling restarts and trail reuse in stable mode, target and best phases with diverse rephasing

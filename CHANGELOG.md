@@ -20,7 +20,11 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - **Wide domains** (`logical::csp`): a domain wider than `max_domain_width` (2^24 values) is no longer refused but
   kept as an interval with holes (or its sorted values), with bounds reasoning, and `value_limit` rises from 2^30 to
   2^52 with overflow-checked products; narrow domains keep their bitset, at no measurable cost. Four held-out
-  MiniZinc Challenge models that were refused now load, and two of them are proved optimal.
+  MiniZinc Challenge models that were refused now load, and two of them are proved optimal. Over a wide domain,
+  `table` and `element` reduce it to their values at the root, `abs` reasons on bounds, and `all_different` asked
+  for domain consistency gives bounds consistency (no matching over millions of values).
+- **Linear equalities** (`logical::csp`): one whose coefficients' gcd does not divide the constant is refuted when
+  the model is compiled, instead of by bounds reasoning that shrinks the domains a few values at a time.
 - **SAT search** (`logical::sat::solver`): the focused/stable modes and the tiered learnt clauses are now on by
   default (`solver_options::modes` and `tiers` turn them off to get the classical search back), and improved:
   reluctant-doubling restarts and trail reuse in stable mode, target and best phases with diverse rephasing

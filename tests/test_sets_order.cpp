@@ -226,7 +226,7 @@ TEST(sets_order_dilworth_random)
 {
   logical::splitmix64 rng {2024};
   for (int round {0}; round < 300; ++round) {
-    const std::size_t n         {1 + rng.below(10)};
+    const std::size_t n         {static_cast<std::size_t>(1 + rng.below(10))};
     const relation    order     {random_order(rng, n, 10 + rng.below(60))};
     EXPECT(order.is_partial_order());
     const std::size_t width     {brute_force_width(order)};

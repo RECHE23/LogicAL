@@ -575,7 +575,7 @@ namespace logical::csp {
         std::uint32_t              begin  {0};
         domain_kind                kind   {domain_kind::bitset};
       };
-      static_assert(sizeof(var_dom) == 40U, "domain_store::var_dom must stay compact on the narrow path");
+      static_assert(sizeof(var_dom) <= 40U, "domain_store::var_dom must stay compact on the narrow path");
       struct wide_domain
       {
         std::uint64_t              size {0};
@@ -949,7 +949,7 @@ namespace logical::csp {
             ++i;
           }
         }
-        return wide_data(d).values[k];
+        return wide_data(d).values[static_cast<std::size_t>(k)];
       }
 
       LOGICAL_CSP_NOINLINE constexpr void append_values_wide(const var_dom&                 d,

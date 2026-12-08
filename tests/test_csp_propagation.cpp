@@ -545,6 +545,44 @@ TEST(csp_propagate_extrema)
   }
 }
 
+TEST(csp_propagate_linear_domain_wide_third)
+{
+  // Domain consistency over three variables lists the largest domain's values; a wide one that stays large after
+  // bounds is left to bounds, and one that bounds bring down is filtered as usual.
+  constexpr std::int64_t step {std::int64_t {1} << 22};
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 3)};
+    const var  y {m.int_var(0, 3)};
+    const var  z {m.int_var(0, csp::max_domain_width * 2)};
+    m.add(step * x + step * y - z == 0, csp::consistency::domain);
+    const auto d {csp::propagate(m)};
+    EXPECT(d.has_value());
+    EXPECT_EQ((*d)[2].back(), 6 * step);
+    EXPECT_EQ((*d)[2].size(), static_cast<std::size_t>(6 * step) + 1U); // bounds only
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(values {0, 2})};
+    const var  y {m.int_var(values {0, 2})};
+    const var  z {m.int_var(0, csp::max_domain_width * 2)};
+    m.add(x + y - z == 0, csp::consistency::domain);
+    EXPECT_EQ(root(m), (domains {{0, 2}, {0, 2}, {0, 2, 4}}));
+  }
+  {
+    // Two domains of 2^32 values: the product of their sizes wraps to 0 in 64 bits, never taken for a small one.
+    constexpr std::int64_t span {std::int64_t {1} << 32};
+    csp::model             m;
+    const var              x    {m.int_var(0, span - 1)};
+    const var              y    {m.int_var(0, span - 1)};
+    const var              z    {m.int_var(0, 4 * span)};
+    m.add(x + y - z == 0, csp::consistency::domain);
+    csp::solve_options options;
+    options.max_nodes = 1000;
+    EXPECT(csp::solve(m, options).status == csp::status::satisfiable);
+  }
+}
+
 TEST(csp_propagate_abs)
 {
   {

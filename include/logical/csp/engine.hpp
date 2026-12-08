@@ -3081,12 +3081,15 @@ namespace logical::csp::detail {
       const std::uint32_t x0 {var_at(p, idx[0])};
       const std::uint32_t x1 {var_at(p, idx[1])};
       const std::uint32_t x2 {var_at(p, idx[2])};
-      const std::size_t   s0 {store_.size(x0)};
-      const std::size_t   s1 {store_.size(x1)};
-      const std::size_t   s2 {store_.size(x2)};
-      if (s0 * s1 > 1024U) {
+      // Enumerated pairs of the two smallest domains, checked against the largest, which a wide domain may leave
+      // too large to list: bounds then (linear_eq above) suffice.
+      if (store_.size(x1) > 1024U || store_.size(x0) * store_.size(x1) > 1024U // sizes ordered: x0's <= x1's
+          || (store_.wide(x2) && store_.size(x2) > wide_scan_limit)) {
         return true;
       }
+      const auto s0 {static_cast<std::size_t>(store_.size(x0))};
+      const auto s1 {static_cast<std::size_t>(store_.size(x1))};
+      const auto s2 {static_cast<std::size_t>(store_.size(x2))};
       lin_dom_vals_[0].clear();
       lin_dom_vals_[1].clear();
       lin_dom_vals_[2].clear();
@@ -3914,7 +3917,7 @@ namespace logical::csp::detail {
       if ((store_.wide(x) || store_.wide(y)) && !absolute_bounds(x, y)) {
         return false;
       }
-      if ((store_.wide(x) || store_.wide(y)) && (store_.size(x) > abs_scan_limit || store_.size(y) > abs_scan_limit)) {
+      if ((store_.wide(x) || store_.wide(y)) && (store_.size(x) > wide_scan_limit || store_.size(y) > wide_scan_limit)) {
         return true; // bounds only: scanning millions of values, one removal each, is what this avoids
       }
       for (std::int64_t v {store_.min(y)}; v <= store_.max(y); v = store_.next(y, v)) {
@@ -3930,7 +3933,7 @@ namespace logical::csp::detail {
       return true;
     }
 
-    static constexpr std::uint64_t abs_scan_limit {65536}; //!< Wide domains this small still get abs's value scan.
+    static constexpr std::uint64_t wide_scan_limit {65536}; //!< Wide domains this small are still scanned value by value.
 
     // Bounds reasoning for y = |x| when a domain is wide. The aux codes 3 to 8 name the rule, for the explanations.
     constexpr bool absolute_bounds(std::uint32_t x,

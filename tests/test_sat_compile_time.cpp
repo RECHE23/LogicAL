@@ -122,8 +122,10 @@ TEST(the_frozen_model_satisfies_the_formula_at_run_time)
     first_true += model[v] ? std::size_t {1} : std::size_t {0};
   }
   EXPECT_EQ(first_true, 1U);
-  // The run-time solver, deterministic, finds the same model.
-  sat::solver solver {formula};
+  // The run-time solver, deterministic, finds the same model when it skips preprocessing as constant evaluation does.
+  sat::solver_options options;
+  options.preprocess = false;
+  sat::solver solver {formula, options};
   EXPECT(solver.solve() == sat::status::satisfiable);
   EXPECT(solver.model() == model);
 }

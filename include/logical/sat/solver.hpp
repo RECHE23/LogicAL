@@ -33,6 +33,7 @@
 #include <initializer_list>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -80,7 +81,8 @@ namespace logical::sat {
     bool           tiers            {true};                    //!< Whether to reduce the learnt clauses by tiers
                                                                //!< (core / tier-2 / local) rather than one LBD sort
                                                                //!< (on by default).
-    bool           preprocess       {true};                    //!< Whether to simplify before the first solve (on by default).
+    bool           preprocess       {true};                    //!< Whether to simplify before the first solve (on by default;
+                                                               //!< off during constant evaluation).
     bool           inprocess        {false};                   //!< Whether to simplify during search (off by default).
     bool           probe            {false};                   //!< Whether to run failed-literal probing.
     bool           subsume          {false};                   //!< Whether to run subsumption and self-subsuming strengthening.
@@ -308,7 +310,7 @@ namespace logical::sat {
       if (!ok_) {
         return false;
       }
-      if (!options_.preprocess && !options_.inprocess) {
+      if (!preprocessing() && !options_.inprocess) {
         scratch_.assign(literals.begin(), literals.end());
         std::ranges::sort(scratch_);
         const auto duplicates {std::ranges::unique(scratch_)};
@@ -442,7 +444,7 @@ namespace logical::sat {
                     ? unlimited
                     : stats_.conflicts + max_conflicts;
       status answer {status::unsatisfiable};
-      if (ok_ && !preprocessed_ && options_.preprocess) {
+      if (ok_ && !preprocessed_ && preprocessing()) {
         preprocess();
       }
       has_solved_ = true;
@@ -1559,6 +1561,13 @@ namespace logical::sat {
       }
     }
 
+    // Whether preprocessing is on: never during constant evaluation, where its bookkeeping would cost a compile-time
+    // solve more evaluation steps than compilers allow (clang's limit), for formulas that small.
+    [[nodiscard]] constexpr bool preprocessing() const noexcept
+    {
+      return options_.preprocess && !std::is_constant_evaluated();
+    }
+
     //! \brief Removes root-satisfied clauses and strips root-false literals (when the root assignment grew).
     constexpr void simplify()
     {
@@ -1566,7 +1575,7 @@ namespace logical::sat {
       if (trail_.size() == simplified_trail_) {
         return;
       }
-      const bool simplify_clauses {options_.preprocess || options_.inprocess};
+      const bool simplify_clauses {preprocessing() || options_.inprocess};
       simplified_trail_ = trail_.size();
       // Shortening clauses by their root-false literals is part of the opt-in simplification: without it the default
       // search keeps the clause database, hence the search path, of the plain solver.
@@ -3048,7 +3057,7 @@ namespace logical::sat {
     [[nodiscard]] constexpr bool is_branchable(std::uint32_t v) const noexcept
     {
       return values_[std::size_t {v} *2U] == 0
-             && ((!options_.preprocess && !options_.inprocess) || eliminated_[v] == 0);
+             && ((!preprocessing() && !options_.inprocess) || eliminated_[v] == 0);
     }
 
     //! \brief Partial-restart backtrack level: keeps decision levels whose decision variable still outranks the next

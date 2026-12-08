@@ -16,6 +16,16 @@ permissions:
   contents: read
 
 jobs:
+  # Authorship: no commit credits an AI tool or carries an agent's identity (tools/check_commits.sh).
+  commits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - run: sh tools/check_commits.sh
+
   # Format (Uncrustify) and MISRA (clang-tidy) through SciForge's reusable lint spine, against its shared lint/.
   # LogicAL is a leaf: no dependency siblings.
   lint:

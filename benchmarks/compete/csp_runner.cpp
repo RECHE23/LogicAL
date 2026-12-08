@@ -11,6 +11,8 @@
 //   --instance <name>            Override instance name in stderr JSON
 //   --heuristic <name>           Variable selection: first_fail | dom_wdeg | input_order (default: dom_wdeg)
 //   --no-restarts                Disable Luby restarts
+//   --restart-scale <n>          Failures per unit of the Luby sequence (default: 1000 following the model's
+//                                search annotations, 100 in free search)
 #include "common.hpp"
 
 #include <logical/csp/csp.hpp>
@@ -80,6 +82,7 @@ int main(int    argc,
   options.variables     = csp::variable_selection::dom_wdeg;
   options.restarts      = true;
   options.restart_scale = 100;
+  bool scale_given {false};
 
   try {
     for (int i {1}; i < argc; ++i) {
@@ -115,6 +118,10 @@ int main(int    argc,
       else if (arg == "--no-restarts") {
         options.restarts = false;
       }
+      else if (arg == "--restart-scale" && i + 1 < argc) {
+        options.restart_scale = compete::parse_u64(argv[++i]);
+        scale_given           = true;
+      }
       else if (!arg.empty() && arg[0] != '-' && fzn_path.empty()) {
         fzn_path = std::string {arg};
       }
@@ -143,6 +150,12 @@ int main(int    argc,
     const std::string      text         {compete::read_file_text(fzn_path)};
     const csp::fzn_problem problem      {csp::parse_flatzinc(text)};
     if (!free_search && !problem.search_groups.empty()) {
+      // The model's own search goes first: restarts are rarer (Luby unit of 1000 failures) so that it has room to
+      // work, as Gecode and Chuffed follow a fixed search without restarting; they still rescue a fixed search that
+      // goes astray. Free search restarts often (unit 100).
+      if (!scale_given) {
+        options.restart_scale = 1000;
+      }
       csp::branch_group primary;
       primary.variables = options.variables;
       primary.values    = options.values;

@@ -7,6 +7,14 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Changed
+
+- **Benchmark runner** (`csp_runner`): following a model's search annotations, Luby restarts now use a unit of 1000
+  failures instead of 100 (free search keeps 100), and `--restart-scale` sets it. On the lab box (60 s, the 25 main
+  and 16 held-out MiniZinc instances): 31 finished instead of 30 (peacable_queens n7 proved optimal), 0.78x the
+  time in geometric mean on the instances both finish; pennies-opt n7 8.1 s to 2.3 s, black-hole 32.8 s to 4.1 s,
+  rws 1.2 s to 1.8 s. The library's defaults do not change.
+
 ## 2026.12.3 — 2026-12-08
 
 A modern default SAT search (focused/stable modes, tiered learnt clauses, bounded variable-elimination

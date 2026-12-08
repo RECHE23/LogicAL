@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <limits>
 #include <utility>
+#include <numeric>
 #include <vector>
 
 #include "../core/bitset.hpp"
@@ -2073,11 +2074,36 @@ namespace logical::csp::detail {
         case prop_kind::abs: {
             const std::uint32_t y {var_at(p, 0)};
             const std::uint32_t x {var_at(p, 1)};
+            const std::int64_t  v {e_atom.val};
             if (aux == 1U) {
-              out.push_back(atom {.var = x, .op = atom_op::ne, .val = e_atom.val});
-              if (e_atom.val != 0) {
-                out.push_back(atom {.var = x, .op = atom_op::ne, .val = -e_atom.val});
+              out.push_back(atom {.var = x, .op = atom_op::ne, .val = v});
+              if (v != 0) {
+                out.push_back(atom {.var = x, .op = atom_op::ne, .val = -v});
               }
+            }
+            else if (aux == 3U) { // y <= v from -v <= x <= v
+              out.push_back(atom {.var = x, .op = atom_op::ge, .val = -v});
+              out.push_back(atom {.var = x, .op = atom_op::le, .val = v});
+            }
+            else if (aux == 4U) { // y >= v from x >= v
+              out.push_back(atom {.var = x, .op = atom_op::ge, .val = v});
+            }
+            else if (aux == 5U) { // y >= v from x <= -v
+              out.push_back(atom {.var = x, .op = atom_op::le, .val = -v});
+            }
+            else if (aux == 6U) { // x <= v from y <= v
+              out.push_back(atom {.var = y, .op = atom_op::le, .val = v});
+            }
+            else if (aux == 7U) { // x >= v from y <= -v
+              out.push_back(atom {.var = y, .op = atom_op::le, .val = -v});
+            }
+            else if (aux == 8U) { // x >= v from y >= v and x > -v
+              out.push_back(atom {.var = y, .op = atom_op::ge, .val = v});
+              out.push_back(atom {.var = x, .op = atom_op::ge, .val = 1 - v});
+            }
+            else if (aux == 9U) { // x <= v from y >= -v and x < -v
+              out.push_back(atom {.var = y, .op = atom_op::ge, .val = -v});
+              out.push_back(atom {.var = x, .op = atom_op::le, .val = -v - 1});
             }
             else {
               out.push_back(atom {.var = y, .op = atom_op::ne, .val = e_atom.val < 0 ? -e_atom.val : e_atom.val});
@@ -2287,6 +2313,20 @@ namespace logical::csp::detail {
         }
         i = j;
       }
+      // An equality whose coefficients' gcd does not divide the constant has no integer solution: it becomes 0 = 1.
+      // Bounds reasoning alone would find that out by shrinking the domains a few values at a time, which over wide
+      // domains is millions of steps.
+      if (out.rel == relation::equal && !out.vars.empty()) {
+        std::int64_t g {0};
+        for (const std::int64_t a : out.data) {
+          g = std::gcd(g, a);
+        }
+        if (out.rhs % g != 0) {
+          out.vars.clear();
+          out.data.clear();
+          out.rhs = 1;
+        }
+      }
       return out;
     }
 
@@ -2436,6 +2476,18 @@ namespace logical::csp::detail {
         ed.pairs.emplace_back(c.data[i], static_cast<std::int64_t>(i));
       }
       std::ranges::sort(ed.pairs);
+      // A wide result keeps only the array's values, at the root and in one change (as a table's columns do).
+      if (store_.wide(c.vars[1])) {
+        std::vector<std::int64_t> array_values;
+        for (const auto& pair : ed.pairs) {
+          if (array_values.empty() || array_values.back() != pair.first) {
+            array_values.push_back(pair.first);
+          }
+        }
+        if (store_.restrict_to_values(c.vars[1], array_values) == change::failed) {
+          root_unsat_ = true;
+        }
+      }
       const std::uint32_t p {add_prop(c, prop_kind::element, 2, true)};
       props_[p].aux = static_cast<std::uint32_t>(elements_.size());
       elements_.push_back(std::move(ed));
@@ -2522,6 +2574,11 @@ namespace logical::csp::detail {
           std::ranges::sort(col_vals);
           const auto dup          {std::ranges::unique(col_vals)};
           col_vals.erase(dup.begin(), dup.end());
+          // A wide domain keeps only its column's values, here at the root and in one change: the propagator
+          // then scans as many values as the table has, never the millions of a wide domain one by one.
+          if (store_.wide(c.vars[k]) && store_.restrict_to_values(c.vars[k], col_vals) == change::failed) {
+            root_unsat_ = true;
+          }
           table_column&      col  {d.cols[k]};
           const std::int64_t lo   {col_vals.front()};
           const std::int64_t hi   {col_vals.back()};
@@ -3849,6 +3906,12 @@ namespace logical::csp::detail {
       if (!restrict_min(y, 0, 0)) {
         return false;
       }
+      if ((store_.wide(x) || store_.wide(y)) && !absolute_bounds(x, y)) {
+        return false;
+      }
+      if ((store_.wide(x) || store_.wide(y)) && (store_.size(x) > abs_scan_limit || store_.size(y) > abs_scan_limit)) {
+        return true; // bounds only: scanning millions of values, one removal each, is what this avoids
+      }
       for (std::int64_t v {store_.min(y)}; v <= store_.max(y); v = store_.next(y, v)) {
         if (!store_.contains(x, v) && !store_.contains(x, -v) && !remove(y, v, 1)) {
           return false;
@@ -3858,6 +3921,43 @@ namespace logical::csp::detail {
         if (!store_.contains(y, u < 0 ? -u : u)) {
           (void)remove(x, u, 2);
         }
+      }
+      return true;
+    }
+
+    static constexpr std::uint64_t abs_scan_limit {65536}; //!< Wide domains this small still get abs's value scan.
+
+    // Bounds reasoning for y = |x| when a domain is wide. The aux codes 3 to 8 name the rule, for the explanations.
+    constexpr bool absolute_bounds(std::uint32_t x,
+                                   std::uint32_t y)
+    {
+      const std::int64_t x_lo  {store_.min(x)};
+      const std::int64_t x_hi  {store_.max(x)};
+      const std::int64_t reach {-x_lo > x_hi ? -x_lo : x_hi};
+      if (!restrict_max(y, reach, 3)) { // y <= max(-min x, max x)
+        return false;
+      }
+      if (x_lo > 0 && !restrict_min(y, x_lo, 4)) { // x >= m > 0: y >= m
+        return false;
+      }
+      if (x_hi < 0 && !restrict_min(y, -x_hi, 5)) { // x <= -m < 0: y >= m
+        return false;
+      }
+      // -max y <= x <= max y. The first cannot empty x: every x above max y would make min y exceed it above.
+      // The second can, when the holes of x leave only values below -max y.
+      const std::int64_t y_hi {store_.max(y)};
+      (void)restrict_max(x, y_hi, 6);
+      if (!restrict_min(x, -y_hi, 7)) {
+        return false;
+      }
+      // |x| >= min y. When x has no value <= -min y, x >= min y, which fails if x lies in (-min y, min y).
+      // Otherwise x keeps a value <= -min y, so x <= -min y cannot fail.
+      const std::int64_t y_lo {store_.min(y)};
+      if (y_lo > 0 && store_.min(x) > -y_lo) {
+        return restrict_min(x, y_lo, 8);
+      }
+      if (y_lo > 0 && store_.max(x) < y_lo) {
+        (void)restrict_max(x, -y_lo, 9);
       }
       return true;
     }

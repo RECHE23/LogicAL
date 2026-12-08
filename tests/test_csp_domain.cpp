@@ -203,6 +203,29 @@ TEST(csp_domain_wide_explicit_values)
   EXPECT(d.restrict_min(q, csp::max_domain_width * 4) == change::fixed);
 }
 
+TEST(csp_domain_wide_restrict_to_values)
+{
+  constexpr std::int64_t far {csp::max_domain_width * 4};
+  domain_store           d;
+  const auto             x {d.add_interval(0, csp::max_domain_width)};
+  EXPECT(d.wide(x));
+  EXPECT(!d.wide(d.add_interval(0, 3)));
+  const auto m {d.mark()};
+  EXPECT(d.restrict_to_values(x, {-1, 5, 7, csp::max_domain_width + 1}) == change::bounds);
+  EXPECT_EQ(d.values(x), (values {5, 7}));
+  EXPECT(d.trail_had_value(m, d.mark(), x, 6));
+  EXPECT(!d.trail_had_value(m, d.mark(), x, 7));
+  EXPECT(d.restrict_to_values(x, {5, 7}) == change::none);
+  EXPECT(d.restrict_to_values(x, {6}) == change::failed);
+  EXPECT(d.restrict_to_values(x, {7}) == change::fixed);
+  d.undo(m);
+  EXPECT_EQ(d.size(x), static_cast<std::uint64_t>(csp::max_domain_width) + 1U);
+  EXPECT(d.contains(x, 6));
+  const auto y {d.add_values({0, 3, far})};
+  EXPECT(d.restrict_to_values(y, {0, far}) == change::domain);
+  EXPECT_EQ(d.values(y), (values {0, far}));
+}
+
 TEST(csp_domain_remove)
 {
   domain_store d;

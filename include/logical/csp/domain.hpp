@@ -129,7 +129,7 @@ namespace logical::csp {
         }
         const std::uint32_t x {allocate(lo, hi, domain_kind::interval_holes)};
         wide_data(doms_[x]).size = static_cast<std::uint64_t>(width);
-        doms_[x].size            = ~std::uint32_t {0};
+        sync_wide_size(doms_[x]);
         return x;
       }
 
@@ -431,6 +431,50 @@ namespace logical::csp {
           return change::fixed;
         }
         return assign_wide(x, d, v);
+      }
+
+      //! \brief Whether `x`'s domain uses a wide representation (wider than `max_domain_width`).
+      [[nodiscard]] constexpr bool wide(std::uint32_t x) const noexcept
+      {
+        return doms_[x].kind != domain_kind::bitset;
+      }
+
+      /*!
+       * \brief Reduces the wide domain of `x` to the values of \p keep (sorted, without repetition) that it holds,
+       *        in one change and one trail entry, whatever the number of values removed.
+       * \pre   `wide(x)`.
+       */
+      LOGICAL_CSP_NOINLINE constexpr change restrict_to_values(std::uint32_t                    x,
+                                                               const std::vector<std::int64_t>& keep)
+      {
+        var_dom&                  d {doms_[x]};
+        std::vector<std::int64_t> kept;
+        for (const std::int64_t v : keep) {
+          if (v >= d.min && v <= d.max && contains_wide(d, v)) {
+            kept.push_back(v);
+          }
+        }
+        if (kept.empty()) {
+          return change::failed;
+        }
+        if (static_cast<std::uint64_t>(kept.size()) == wide_data(d).size) {
+          return change::none;
+        }
+        const std::size_t  t       {save_wide_before(x, d)};
+        const std::int64_t old_min {d.min};
+        const std::int64_t old_max {d.max};
+        d.kind              = domain_kind::explicit_values;
+        wide_data(d).holes.clear();
+        wide_data(d).values = std::move(kept);
+        wide_data(d).size   = static_cast<std::uint64_t>(wide_data(d).values.size());
+        sync_wide_size(d);
+        d.min = wide_data(d).values.front();
+        d.max = wide_data(d).values.back();
+        finish_wide_after(t, d);
+        if (wide_data(d).size == 1U) {
+          return change::fixed;
+        }
+        return d.min != old_min || d.max != old_max ? change::bounds : change::domain;
       }
 
       //! \brief Allocates `count` words of backtrackable state, all zero; returns the index of the first.

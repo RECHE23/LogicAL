@@ -709,10 +709,10 @@ namespace logical::csp {
             out.value = floor_div(d.min(x) + d.max(x), 2);
             break;
           case value_selection::median:
-            out.value = d.nth(x, (d.heuristic_size(x) - 1U) / 2U);
+            out.value = d.nth(x, (d.size(x) - 1U) / 2U); // the exact size: heuristic_size saturates
             break;
           default: // value_selection::random
-            out.value = d.nth(x, random_.below(d.heuristic_size(x)));
+            out.value = d.nth(x, random_.below(d.size(x)));
             break;
         }
         return out;

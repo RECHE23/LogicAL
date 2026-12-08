@@ -110,6 +110,24 @@ TEST(csp_search_restarts_count)
   EXPECT(u.status == csp::status::unsatisfiable);
 }
 
+TEST(csp_search_value_choice_on_wide_domains)
+{
+  // Random and median values over domains wider than 2^32 values (and over a fresh wide interval): the chosen value
+  // is in the domain, where the saturated heuristic size used to ask for one beyond it, forever.
+  constexpr std::int64_t big {std::int64_t {1} << 40};
+  for (const auto values : {csp::value_selection::random, csp::value_selection::median}) {
+    csp::model m;
+    const var  x {m.int_var(-big, big)};
+    const var  y {m.int_var(0, csp::max_domain_width * 2)};
+    m.add(x + y >= 3);
+    csp::solve_options options;
+    options.values = values;
+    const csp::result r {csp::solve(m, options)};
+    EXPECT(r.status == csp::status::satisfiable);
+    EXPECT(r.values[x.id] + r.values[y.id] >= 3);
+  }
+}
+
 TEST(csp_search_unconstrained_variable)
 {
   // dom/wdeg on a variable no constraint watches (weighted degree taken as 1).

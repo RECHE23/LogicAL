@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <utility>
 #include <vector>
 
 #include <sciforge/test/framework.hpp>
@@ -646,6 +647,53 @@ TEST(csp_explanations_element_table_extrema)
     m.abs(y, b);
     require_when_d1(m, d, y, {0, 1}, {1});
     must_explain_single(m, d, __LINE__);
+  }
+  // abs on wide domains: each bounds rule (aux 3 to 9) records a reason that a Boolean then contradicts.
+  {
+    constexpr std::int64_t w {csp::max_domain_width * 2};
+    struct abs_case
+    {
+      std::vector<std::pair<bool, atom_op>> on_x;  // decisions: (on x?, op) with the values below
+      std::vector<std::int64_t>             vals;
+      bool                                  then_x; // the Boolean's bound is on x (else on y)
+      bool                                  ge;     // it is a lower bound (else an upper one)
+      std::int64_t                          bound;
+    };
+    const std::vector<abs_case> cases {
+      {{{true, atom_op::ge}, {true, atom_op::le}}, {-5, 5}, false, true, 6},  // aux 3: y <= 5
+      {{{true, atom_op::ge}}, {7}, false, false, 6},                          // aux 4: y >= 7
+      {{{true, atom_op::le}}, {-7}, false, false, 6},                         // aux 5: y >= 7
+      {{{false, atom_op::le}}, {5}, true, true, 6},                           // aux 6: x <= 5
+      {{{false, atom_op::le}}, {5}, true, false, -6},                         // aux 7: x >= -5
+      {{{false, atom_op::ge}, {true, atom_op::ge}}, {5, -4}, true, false, 4}, // aux 8: x >= 5
+      {{{false, atom_op::ge}, {true, atom_op::le}}, {5, 4}, true, true, -4},  // aux 9: x <= -5
+    };
+    for (const abs_case& c : cases) {
+      csp::model m;
+      const var  x {m.int_var(-w, w)};
+      const var  y {m.int_var(0, w)};
+      const var  b {m.bool_var()};
+      m.abs(y, x);
+      const var target {c.then_x ? x : y};
+      if (c.ge) {
+        m.imply(b, target >= c.bound);
+      }
+      else {
+        m.imply(b, target <= c.bound);
+      }
+      engine            e {rooted(m)};
+      std::vector<atom> decisions;
+      for (std::size_t k {0}; k < c.on_x.size(); ++k) {
+        decisions.push_back(at(c.on_x[k].first ? x : y, c.on_x[k].second, c.vals[k]));
+      }
+      e.set_level(1);
+      for (const atom a : decisions) {
+        e.decide(a);
+      }
+      e.decide(at(b, atom_op::eq, 1));
+      EXPECT(!e.propagate());
+      EXPECT(!e.analyze_conflict().unsat);
+    }
   }
   // element aux == 3 (unsupported value removed from result, explained lazily before band-3 conflict).
   {

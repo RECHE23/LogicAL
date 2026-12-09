@@ -3,19 +3,23 @@
 //   {"tool":"logical","instance":...,"answer":...,"seconds":...,"peak_rss_kb":...}
 //
 // Usage:
-//   sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]
+//   sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>] [-t <ms>]
 //                        [--modes] [--no-modes] [--tiers] [--no-tiers] [--mode-interval <n>] [--no-vivify]
 #include "common.hpp"
 
 #include <logical/sat/sat.hpp>
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -53,6 +57,7 @@ int main(int    argc,
   std::string         instance {compete::base_name(cnf_path)};
   std::string         model_out;
   sat::solver_options options  {};
+  std::uint64_t       limit_ms {0};
 
   for (int i {2}; i < argc; ++i) {
     const std::string_view arg {argv[i]};
@@ -61,6 +66,9 @@ int main(int    argc,
     }
     else if (arg == "--instance" && i + 1 < argc) {
       instance = argv[++i];
+    }
+    else if ((arg == "-t" || arg == "--time-limit") && i + 1 < argc) {
+      limit_ms = std::stoull(argv[++i]);
     }
     else if (arg == "--luby") {
       options.restarts = sat::restart_policy::luby;
@@ -118,7 +126,30 @@ int main(int    argc,
     const sat::cnf                      formula   {sat::parse_dimacs(text)};
     sat::solver                         solver    {formula, options};
     const auto                          t_solve_0 {std::chrono::steady_clock::now()};
-    const sat::status                   status    {solver.solve()};
+    // With a time limit, a watchdog thread raises the stop flag at the deadline: the solver returns `unknown` and the
+    // statistics of the interrupted run are still reported.
+    std::atomic<bool>       stop {false};
+    std::mutex              lock;
+    std::condition_variable wake;
+    bool                    done {false};
+    std::thread             watchdog;
+    if (limit_ms > 0U) {
+      watchdog = std::thread {[&] {
+                                std::unique_lock<std::mutex> guard {lock};
+                                if (!wake.wait_until(guard, t_start + std::chrono::milliseconds(limit_ms), [&] { return done; })) {
+                                  stop.store(true);
+                                }
+                              }};
+    }
+    const sat::status status {solver.solve({}, sat::unlimited, &stop)};
+    if (watchdog.joinable()) {
+      {
+        const std::lock_guard<std::mutex> guard {lock};
+        done = true;
+      }
+      wake.notify_one();
+      watchdog.join();
+    }
     const auto                          t_end     {std::chrono::steady_clock::now()};
     const std::chrono::duration<double> total_s   {t_end - t_start};
     const std::chrono::duration<double> solve_s   {t_end - t_solve_0};

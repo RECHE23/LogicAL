@@ -230,6 +230,12 @@ int main()
       else if (option == "no-tiers") {
         current.options.tiers = false;
       }
+      else if (option == "congruence") {
+        current.options.congruence = true;
+      }
+      else if (option == "no-congruence") {
+        current.options.congruence = false;
+      }
       else if (option == "via-cnf") {
         current.via_cnf = true;
       }

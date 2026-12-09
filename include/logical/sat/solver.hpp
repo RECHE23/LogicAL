@@ -17,8 +17,9 @@
  *        tiers: the glue core (LBD ≤ 2), kept and demoted to tier 2 once idle; tier 2 (LBD ≤ 6), kept for two
  *        reductions after each conflict use and otherwise placed behind the local tier; and the local tier, reduced
  *        by activity. Before the first solve, preprocessing by default substitutes equivalent literals (strongly
- *        connected components of the binary implication graph), probes failed literals and common implications over
- *        binary clauses, and runs bounded variable elimination, gate-aware for AND, OR, XOR and if-then-else
+ *        connected components of the binary implication graph), runs clausal congruence closure over extracted AND /
+ *        XOR / if-then-else gates, probes failed literals and common implications over binary clauses, and runs bounded
+ *        variable elimination, gate-aware for AND, OR, XOR and if-then-else
  *        definitions; subsumption and inprocessing remain opt-in. Amortised root simplification and dirty-literal
  *        watch sweeping keep both small combinatorial and large industrial formulas fast. Assumptions, incremental clause
  *        addition, a conflict budget, the failed-assumption core and a DRAT proof make it a building block for the
@@ -88,6 +89,8 @@ namespace logical::sat {
     bool           inprocess        {false};                   //!< Whether to simplify during search (off by default).
     bool           substitute       {true};                    //!< Whether to substitute equivalent literals found in the
                                                                //!< binary implication graph.
+    bool           congruence       {true};                    //!< Whether to run clausal congruence closure over
+                                                               //!< extracted gates during preprocessing.
     bool           probe            {true};                    //!< Whether to run failed-literal probing.
     bool           subsume          {false};                   //!< Whether to run subsumption and self-subsuming strengthening.
     bool           eliminate        {true};                    //!< Whether to run bounded variable elimination (BVE).
@@ -112,6 +115,12 @@ namespace logical::sat {
     std::uint64_t learnt_literals      {0}; //!< Literals in learnt clauses, after minimisation.
     std::uint64_t minimised_literals   {0}; //!< Literals removed from learnt clauses by minimisation.
     std::uint64_t substituted_vars     {0}; //!< Variables substituted by binary implication SCCs.
+    std::uint64_t congruent_vars       {0}; //!< Variables merged by congruence closure.
+    std::uint64_t congruence_gates     {0}; //!< Gates extracted for congruence closure.
+    std::uint64_t congruence_and_gates {0}; //!< AND/OR gates extracted for congruence closure.
+    std::uint64_t congruence_xor_gates {0}; //!< XOR/XNOR gates extracted for congruence closure.
+    std::uint64_t congruence_ite_gates {0}; //!< ITE gates extracted for congruence closure.
+    std::uint64_t congruence_ticks     {0}; //!< Work ticks spent in congruence extraction and closure.
     std::uint64_t probed_units         {0}; //!< Root units found by failed-literal probing.
     std::uint64_t subsumed_clauses     {0}; //!< Clauses removed by subsumption.
     std::uint64_t strengthened_clauses {0}; //!< Clauses shortened by self-subsuming strengthening.
@@ -689,6 +698,22 @@ namespace logical::sat {
       std::uint64_t sig  {0};
       std::uint32_t ref  {0};
       std::uint32_t size {0};
+    };
+
+    enum class congruence_gate_kind : std::uint8_t
+    {
+      and_gate,
+      xor_gate,
+      ite_gate,
+    };
+
+    struct congruence_gate
+    {
+      congruence_gate_kind kind      {congruence_gate_kind::and_gate};
+      literal              output    {};
+      std::vector<literal> inputs;
+      literal              condition {};      //!< The condition of the ITE this gate was extracted as, if any.
+      bool                 from_ite  {false}; //!< Whether it was: its lemmas then split on `condition`.
     };
 
     //! \brief A binary clause watching a literal: when the watched literal is false, `implied` must hold.
@@ -2075,6 +2100,520 @@ namespace logical::sat {
       }
     }
 
+    [[nodiscard]] constexpr static std::uint64_t binary_key(literal a,
+                                                            literal b) noexcept
+    {
+      const std::uint32_t lo {std::min(a.code, b.code)};
+      const std::uint32_t hi {std::max(a.code, b.code)};
+      return (std::uint64_t {lo} << 32U) | std::uint64_t {hi};
+    }
+
+    [[nodiscard]] constexpr bool has_binary_clause(const std::vector<std::uint64_t>&  binaries,
+                                                   literal                            a,
+                                                   literal                            b) const noexcept
+    {
+      return std::ranges::binary_search(binaries, binary_key(a, b));
+    }
+
+    //! \brief Extracts the gates the irredundant clauses define, as `y = AND(x1, ..., xn)` (up to 8 inputs), `y =
+    //!        XOR(x1, ..., xn)` (2 to 4 inputs) and `y = ITE(c, a, b)`. `occ[l]` lists the clauses holding literal `l`;
+    //!        `binaries` the sorted keys of the binary clauses. ITE extraction skips the variables whose negation is
+    //!        in more than 4096 ternary clauses, a guard against its quadratic worst case.
+    constexpr void extract_congruence_gates(const std::vector<std::vector<std::uint32_t>>&  occ,
+                                            const std::vector<std::uint64_t>&               binaries,
+                                            std::vector<congruence_gate>&                   out)
+    {
+      constexpr std::uint32_t max_and_arity   {8};
+      constexpr std::uint32_t max_xor_arity   {4};
+      constexpr std::size_t   max_occurrences {4096};
+      // AND: `(y v l1 v ... v ln)` with every binary `(~y v ~li)` defines `y = AND(~l1, ..., ~ln)`.
+      for (const std::uint32_t c : clauses_) {
+        const std::uint32_t size {size_of(c)};
+        if (size < 3U || size > max_and_arity + 1U) {
+          continue;
+        }
+        for (std::uint32_t k {0}; k < size; ++k) {
+          const literal        output   {lit(c, k)};
+          std::vector<literal> inputs;
+          bool                 complete {true};
+          for (std::uint32_t m {0}; m < size && complete; ++m) {
+            if (m != k) {
+              inputs.push_back(~lit(c, m));
+              complete = has_binary_clause(binaries, ~output, inputs.back());
+            }
+          }
+          if (complete) {
+            ++stats_.congruence_gates;
+            ++stats_.congruence_and_gates;
+            out.push_back(congruence_gate {.kind   = congruence_gate_kind::and_gate, .output = output,
+                                           .inputs = std::move(inputs)});
+          }
+        }
+      }
+      struct row
+      {
+        std::array<std::uint32_t, max_xor_arity + 1U>  vars {};  // the clause's variables, ascending
+        std::uint32_t                                  size {0};
+        std::uint32_t                                  mask {0}; // bit k: the k-th literal is negative
+      };
+      std::vector<row>                          rows;
+      std::vector<std::array<std::uint32_t, 3>> ternaries;
+      std::vector<std::array<literal, 2>>       half_edges;
+      for (std::uint32_t v {0}; v < num_vars(); ++v) {
+        const std::vector<std::uint32_t>& pos {occ[literal::positive(v).code]};
+        const std::vector<std::uint32_t>& neg {occ[literal::negative(v).code]};
+        rows.clear();
+        ternaries.clear();
+        for (const std::vector<std::uint32_t>* list : {&pos, &neg}) {
+          for (const std::uint32_t c : *list) {
+            const std::uint32_t size {size_of(c)};
+            if (size < 3U || size > max_xor_arity + 1U) {
+              continue;
+            }
+            row r {.size = size};
+            for (std::uint32_t k {0}; k < size; ++k) { // a clause's literals are sorted, so are its variables
+              r.vars[k]  = lit(c, k).var();
+              r.mask    |= std::uint32_t {lit(c, k).sign() ? 1U : 0U} << k;
+            }
+            rows.push_back(r);
+            if (size == 3U) {
+              ternaries.push_back({lit(c, 0).code, lit(c, 1).code, lit(c, 2).code});
+            }
+          }
+        }
+        // XOR over the variables `S` (v among them): the clauses over `S` whose number of negative literals has one
+        // parity `q`, all 2^(|S|-1) of them, forbid every assignment of parity `q`: the XOR of `S` is `~q`.
+        std::ranges::sort(rows, [](const row& a, const row& b) {
+                            return std::tie(a.size, a.vars, a.mask) < std::tie(b.size, b.vars, b.mask);
+                          });
+        for (std::size_t i {0}; i < rows.size();) {
+          std::size_t                  j        {i};
+          std::array<std::uint32_t, 2> distinct {};
+          for (; j < rows.size() && rows[j].size == rows[i].size && rows[j].vars == rows[i].vars; ++j) {
+            if (j == i || rows[j].mask != rows[j - 1U].mask) {
+              ++distinct[static_cast<std::uint32_t>(std::popcount(rows[j].mask)) & 1U];
+            }
+          }
+          const std::uint32_t size {rows[i].size};
+          for (std::uint32_t q {0}; q < 2U; ++q) {
+            if (distinct[q] == std::uint32_t {1} << (size - 1U)) {
+              congruence_gate gate {.kind = congruence_gate_kind::xor_gate, .output = literal::make(v, q == 0U), .inputs = {}};
+              for (std::uint32_t k {0}; k < size; ++k) {
+                if (rows[i].vars[k] != v) {
+                  gate.inputs.push_back(literal::positive(rows[i].vars[k]));
+                }
+              }
+              ++stats_.congruence_gates;
+              ++stats_.congruence_xor_gates;
+              out.push_back(std::move(gate));
+            }
+          }
+          i = j;
+        }
+        // ITE `y = c ? a : b` (y = v): the clauses `(~y v ~c v a)`, `(~y v c v b)`, `(y v ~c v ~a)`, `(y v c v ~b)`.
+        std::ranges::sort(ternaries);
+        const auto holds {[&ternaries](literal x, literal y, literal z) {
+                            std::array<std::uint32_t, 3> key {x.code, y.code, z.code};
+                            std::ranges::sort(key);
+                            return std::ranges::binary_search(ternaries, key);
+                          }};
+        const literal y {literal::positive(v)};
+        // Each clause `(~y v p v q)` gives the half-edges `(p, q)` and `(q, p)`; the half-edges of `~c` and of `c`
+        // pair into the first two clauses (c positive, so each ITE is found once).
+        half_edges.clear();
+        for (const std::uint32_t c : neg) {
+          if (size_of(c) == 3U) {
+            std::array<literal, 2> rest {};
+            std::size_t            n    {0};
+            for (std::uint32_t k {0}; k < 3U; ++k) {
+              if (lit(c, k) != ~y) {
+                rest[n++] = lit(c, k);
+              }
+            }
+            half_edges.push_back({rest[0], rest[1]});
+            half_edges.push_back({rest[1], rest[0]});
+          }
+        }
+        if (half_edges.size() > 2U * max_occurrences) {
+          continue;
+        }
+        std::ranges::sort(half_edges, [](const std::array<literal, 2>& a, const std::array<literal, 2>& b) {
+                            return a[0].code != b[0].code ? a[0].code < b[0].code : a[1].code < b[1].code;
+                          });
+        for (const std::array<literal, 2>& edge : half_edges) {
+          const literal c {~edge[0]}; // `(~y v ~c v a)`
+          if (c.sign()) {
+            continue;
+          }
+          const literal a {edge[1]};
+          for (const std::array<literal, 2>& partner :
+               std::ranges::equal_range(half_edges, c.code, {}, [](const std::array<literal, 2>& h) { return h[0].code; })) {
+            const literal b {partner[1]}; // `(~y v c v b)`
+            if (holds(y, ~c, ~a) && holds(y, c, ~b)) {
+              ++stats_.congruence_gates;
+              ++stats_.congruence_ite_gates;
+              out.push_back(congruence_gate {.kind      = congruence_gate_kind::ite_gate,
+                                             .output    = y,
+                                             .inputs    = {c, a, b},
+                                             .condition = c,
+                                             .from_ite  = true});
+            }
+          }
+        }
+      }
+    }
+
+    [[nodiscard]] static constexpr literal congruence_repr_literal(std::uint32_t                       code,
+                                                                   std::vector<std::uint32_t>&         parent,
+                                                                   std::vector<std::uint8_t>&          parity)
+    {
+      const std::uint32_t var {code >> 1U};
+      const auto [root, rel] {congruence_find(var, parent, parity)};
+      const std::uint8_t sign {static_cast<std::uint8_t>((code & 1U) ^ rel)};
+      return literal::make(root, sign != 0U);
+    }
+
+    [[nodiscard]] static constexpr std::pair<std::uint32_t, std::uint8_t>
+    congruence_find(std::uint32_t               v,
+                    std::vector<std::uint32_t>& parent,
+                    std::vector<std::uint8_t>&  parity)
+    {
+      std::uint8_t rel {0};
+      while (parent[v] != v) {
+        rel ^= parity[v];
+        v    = parent[v];
+      }
+      const std::uint32_t root {v};
+      return {root, rel};
+    }
+
+    static constexpr bool congruence_union(literal                       a,
+                                           literal                       b,
+                                           std::vector<std::uint32_t>&   parent,
+                                           std::vector<std::uint8_t>&    parity,
+                                           std::vector<std::uint32_t>&   size,
+                                           bool&                         changed)
+    {
+      const auto [ra, pa] {congruence_find(a.var(), parent, parity)};
+      const auto [rb, pb] {congruence_find(b.var(), parent, parity)};
+      const bool relation {a.sign() != b.sign()}; // the parities of the two roots must differ by `relation`
+      if (ra == rb) {
+        return (pa != pb) == relation;
+      }
+      changed = true;
+      std::uint32_t root_a  {ra};
+      std::uint32_t root_b  {rb};
+      std::uint8_t  pa_root {pa};
+      std::uint8_t  pb_root {pb};
+      if (size[root_a] < size[root_b]) {
+        std::swap(root_a, root_b);
+        std::swap(pa_root, pb_root);
+      }
+      parent[root_b] = root_a;
+      parity[root_b] = static_cast<std::uint8_t>((pa_root != pb_root) != relation);
+      size[root_a]  += size[root_b];
+      return true;
+    }
+
+    [[nodiscard]] constexpr bool same_congruence_signature(const congruence_gate& a,
+                                                           const congruence_gate& b) const noexcept
+    {
+      return std::tie(a.kind, a.inputs) == std::tie(b.kind, b.inputs);
+    }
+
+    //! \brief Normalises `gate` against the merges so far: 0 drops it, 1 hashes it, 2 makes its output equal to
+    //!        `alias` (an AND left with one input, an ITE with equal branches), 3 makes its output false (an AND of
+    //!        `x` and `~x`).
+    static constexpr std::uint8_t normalize_congruence_gate(congruence_gate&            gate,
+                                                            std::vector<std::uint32_t>& parent,
+                                                            std::vector<std::uint8_t>&  parity,
+                                                            literal&                    alias)
+    {
+      gate.output = congruence_repr_literal(gate.output.code, parent, parity);
+      for (literal& input : gate.inputs) {
+        input = congruence_repr_literal(input.code, parent, parity);
+      }
+      if (gate.kind == congruence_gate_kind::and_gate) {
+        std::ranges::sort(gate.inputs);
+        const auto duplicates {std::ranges::unique(gate.inputs)};
+        gate.inputs.erase(duplicates.begin(), duplicates.end());
+        for (std::size_t i {1}; i < gate.inputs.size(); ++i) {
+          if (gate.inputs[i] == ~gate.inputs[i - 1U]) {
+            return 3U;
+          }
+        }
+        if (gate.inputs.size() == 1U) {
+          alias = gate.inputs[0];
+          return 2U;
+        }
+        return 1U;
+      }
+      if (gate.kind == congruence_gate_kind::xor_gate) {
+        // `~x xor rest = ~(x xor rest)`: inputs are kept positive, the negations move to the output. A repeated
+        // variable (`x xor x`, `x xor ~x`) drops the gate: its case-split lemmas would not be RUP.
+        for (literal& input : gate.inputs) {
+          if (input.sign()) {
+            input       = ~input;
+            gate.output = ~gate.output;
+          }
+        }
+        std::ranges::sort(gate.inputs);
+        return std::ranges::adjacent_find(gate.inputs) == gate.inputs.end() ? 1U : 0U;
+      }
+      literal& c {gate.inputs[0]};
+      literal& t {gate.inputs[1]};
+      literal& e {gate.inputs[2]};
+      if (c.sign()) {
+        c = ~c;
+        std::swap(t, e);
+      }
+      if (t == e) {
+        alias = t;
+        return 2U;
+      }
+      // An ITE reading its own condition, or with opposite branches, is an AND or an XOR: rewriting it lets it meet
+      // the same function written with the other gate kind.
+      const auto rewrite {[&](congruence_gate_kind kind, literal output, literal x, literal y) {
+                            gate.kind   = kind;
+                            gate.output = output;
+                            gate.inputs = {x, y};
+                            return normalize_congruence_gate(gate, parent, parity, alias);
+                          }};
+      if (t == c) {
+        return rewrite(congruence_gate_kind::and_gate, ~gate.output, ~c, ~e); // y = c | e
+      }
+      if (t == ~c) {
+        return rewrite(congruence_gate_kind::and_gate, gate.output, ~c, e);   // y = ~c & e
+      }
+      if (e == c) {
+        return rewrite(congruence_gate_kind::and_gate, gate.output, c, t);    // y = c & t
+      }
+      if (e == ~c) {
+        return rewrite(congruence_gate_kind::and_gate, ~gate.output, c, ~t);  // y = ~c | t
+      }
+      if (t == ~e) {
+        return rewrite(congruence_gate_kind::xor_gate, ~gate.output, c, t);   // y = ~(c xor t)
+      }
+      if (t.sign()) {
+        // `ITE(c, ~t, ~e) = ~ITE(c, t, e)`: the then-branch is kept positive, the negation moves to the output.
+        t           = ~t;
+        e           = ~e;
+        gate.output = ~gate.output;
+      }
+      return 1U;
+    }
+
+    constexpr bool run_congruence_closure()
+    {
+      const std::size_t                       lit_count {std::size_t {2} *num_vars()};
+      std::vector<std::vector<std::uint32_t>> occ(lit_count);
+      std::vector<std::uint64_t>              binaries;
+      binaries.reserve(clauses_.size());
+      for (const std::uint32_t c : clauses_) { // irredundant, live: `simplify` has just run
+        for (std::uint32_t k {0}; k < size_of(c); ++k) {
+          occ[lit(c, k).code].push_back(c);
+        }
+        if (size_of(c) == 2U) {
+          binaries.push_back(binary_key(lit(c, 0), lit(c, 1)));
+        }
+      }
+      std::ranges::sort(binaries);
+      const auto duplicate_binaries {std::ranges::unique(binaries)};
+      binaries.erase(duplicate_binaries.begin(), duplicate_binaries.end());
+
+      std::vector<congruence_gate> gates;
+      gates.reserve((clauses_.size() / 2U) + 1U);
+      extract_congruence_gates(occ, binaries, gates);
+      if (gates.empty()) {
+        return true;
+      }
+      const std::uint32_t        n {num_vars()};
+      std::vector<std::uint32_t> parent(n, 0);
+      std::vector<std::uint8_t>  parity(n, 0);
+      std::vector<std::uint32_t> uf_size(n, 1);
+      for (std::uint32_t v {0}; v < n; ++v) {
+        parent[v] = v;
+      }
+      // Worklist closure: a hash table of the normalised gates; a merge re-normalises only the gates reading the
+      // merged class (`uses`, kept at each class's root), so the closure runs in about one pass over the gates.
+      // Equivalences the formula states as two binary clauses seed the classes (their lemmas are those clauses).
+      for (const std::uint64_t key : binaries) {
+        const literal x {static_cast<std::uint32_t>(key >> 32U)};
+        const literal y {static_cast<std::uint32_t>(key & 0xffffffffU)};
+        if (has_binary_clause(binaries, ~x, ~y)) {
+          bool changed {false};
+          if (!congruence_union(x, ~y, parent, parity, uf_size, changed)) {
+            // `x <=> ~y` and `x <=> y` both follow by RUP: `x` and `~x` follow, hence the empty clause.
+            ok_ = false;
+            log_addition(clause {x});
+            log_addition({});
+            return false;
+          }
+        }
+      }
+      const auto                              gate_count {static_cast<std::uint32_t>(gates.size())};
+      std::vector<std::vector<std::uint32_t>> uses(n);
+      for (std::uint32_t g {0}; g < gate_count; ++g) {
+        for (const literal input : gates[g].inputs) {
+          uses[congruence_find(input.var(), parent, parity).first].push_back(g);
+        }
+      }
+      std::size_t bucket_count {1};
+      while (bucket_count < 2U * std::size_t {gate_count}) {
+        bucket_count <<= 1U;
+      }
+      std::vector<std::vector<std::uint32_t>> table(bucket_count);
+      std::vector<std::uint64_t>              hash_of(gate_count, 0);
+      std::vector<std::uint8_t>               state(gate_count, 3); // 0 dropped, 1 hashed, 2 queued, 3 new
+      std::vector<std::uint32_t>              queue;
+      std::uint64_t                           ticks  {0};
+      const auto                              unlink {[&](std::uint32_t g) {
+                                                        std::vector<std::uint32_t>& bucket {table[hash_of[g] & (bucket_count - 1U)]};
+                                                        const auto                  it     {std::ranges::find(bucket, g)};
+                                                        *it = bucket.back();
+                                                        bucket.pop_back();
+                                                      }};
+      // Merges `x` and `y`, equal by `gate` (which also names the case split of the lemmas).
+      // Merges `x` and `y`, equal by gates `gate` and `other` (whose kinds name the case splits of the lemmas).
+      const auto merge {[&](const congruence_gate& gate, const congruence_gate& other, literal x, literal y) {
+                          const literal o1 {congruence_repr_literal(x.code, parent, parity)};
+                          const literal o2 {congruence_repr_literal(y.code, parent, parity)};
+                          if (o1 == o2) {
+                            return true;
+                          }
+                          ++stats_.congruent_vars;
+                          // `o1 == ~o2` fails here: its lemmas are the units `~o1` and `o1`.
+                          if (!emit_congruence_equivalence(gate, other, o1, o2)) {
+                            return false;
+                          }
+                          bool changed               {false};
+                          static_cast<void>(congruence_union(o1, o2, parent, parity, uf_size, changed));
+                          const std::uint32_t loser  {parent[o1.var()] == o1.var() ? o2.var() : o1.var()};
+                          const std::uint32_t winner {loser == o1.var() ? o2.var() : o1.var()};
+                          for (const std::uint32_t k : uses[loser]) {
+                            if (state[k] == 1U) {
+                              unlink(k);
+                              state[k] = 2U;
+                              queue.push_back(k);
+                            }
+                            if (state[k] != 0U) {
+                              uses[winner].push_back(k);
+                            }
+                          }
+                          uses[loser].clear();
+                          uses[loser].shrink_to_fit();
+                          return true;
+                        }};
+      const auto insert {[&](std::uint32_t g) {
+                           literal alias           {};
+                           // NOLINTNEXTLINE(clang-analyzer-core.NonNullParamChecker): `g < gates.size()`
+                           const std::uint8_t kind {normalize_congruence_gate(gates[g], parent, parity, alias)};
+                           if (kind != 1U) {
+                             state[g] = 0;
+                             if (kind == 2U) {
+                               return merge(gates[g], gates[g], gates[g].output, alias);
+                             }
+                             if (kind == 3U) {
+                               // `y = x & ~x & ...`: assigning `y` propagates both `x` and `~x`.
+                               const clause unit {~gates[g].output};
+                               if (!emit_congruence_lemma(unit, gates[g], gates[g])) {
+                                 return false;
+                               }
+                             }
+                             return true;
+                           }
+                           std::uint64_t h {static_cast<std::uint64_t>(gates[g].kind) + 0x9e3779b97f4a7c15U};
+                           for (const literal l : gates[g].inputs) {
+                             h  = (h ^ l.code) * 0x100000001b3U;
+                             h ^= h >> 29U;
+                           }
+                           std::vector<std::uint32_t>& bucket {table[h & (bucket_count - 1U)]};
+                           for (const std::uint32_t other : bucket) {
+                             ++ticks;
+                             if (same_congruence_signature(gates[g], gates[other])) {
+                               state[g] = 0;
+                               return merge(gates[g], gates[other], gates[g].output, gates[other].output);
+                             }
+                           }
+                           hash_of[g] = h;
+                           state[g]   = 1;
+                           bucket.push_back(g);
+                           return true;
+                         }};
+      for (std::uint32_t g {0}; g < gate_count; ++g) {
+        ++ticks;
+        if (!insert(g)) {
+          return false;
+        }
+        while (!queue.empty()) {
+          const std::uint32_t k {queue.back()};
+          queue.pop_back();
+          ++ticks;
+          if (!insert(k)) {
+            return false;
+          }
+        }
+      }
+      stats_.congruence_ticks += ticks;
+      return true; // a lemma that became a unit was propagated by `add_clause_raw`
+    }
+
+    //! \brief Adds the binary clauses `a <=> b` for the outputs `a` and `b` of gates `g` and `h` with the same
+    //!        normalised signature. Returns false when the root assignment refutes them.
+    constexpr bool emit_congruence_equivalence(const congruence_gate& g,
+                                               const congruence_gate& h,
+                                               literal                a,
+                                               literal                b)
+    {
+      const clause forward  {~a, b};
+      const clause backward {a, ~b};
+      return emit_congruence_lemma(forward, g, h) && emit_congruence_lemma(backward, g, h);
+    }
+
+    //! \brief Adds `target`, implied by gates `g` and `h`, after the DRAT lemmas that make it RUP: case splits on
+    //!        the condition of a gate extracted as an ITE and on all inputs but the last of an XOR, resolved level by
+    //!        level (with those literals fixed, the gates' clauses propagate `target`). Returns false when the root
+    //!        assignment refutes it.
+    constexpr bool emit_congruence_lemma(const clause&          target,
+                                         const congruence_gate& g,
+                                         const congruence_gate& h)
+    {
+      if (options_.record_proof) {
+        std::vector<literal> split;
+        const auto           add_split {[&split](literal l) {
+                                          if (std::ranges::none_of(split, [l](literal m) { return m.var() == l.var(); })) {
+                                            split.push_back(l);
+                                          }
+                                        }};
+        for (const congruence_gate* gate : {&g, &h}) {
+          if (gate->from_ite) {
+            add_split(gate->condition);
+          }
+          if (gate->kind == congruence_gate_kind::xor_gate) {
+            for (std::size_t i {0}; i + 1U < gate->inputs.size(); ++i) {
+              add_split(gate->inputs[i]);
+            }
+          }
+        }
+        std::vector<clause> steps;
+        for (std::size_t level {split.size()}; level > 0; --level) {
+          for (std::uint32_t mask {0}; mask < (std::uint32_t {1} << level); ++mask) {
+            clause step {target};
+            for (std::size_t i {0}; i < level; ++i) {
+              step.push_back(((mask >> i) & 1U) != 0U ? ~split[i] : split[i]);
+            }
+            log_addition(step);
+            steps.push_back(std::move(step));
+          }
+        }
+        log_addition(target);
+        for (clause& step : steps) {
+          proof_.push_back(proof_step {.deletion = true, .literals = std::move(step)});
+        }
+      }
+      return add_clause_raw(target);
+    }
+
     //! \brief Propagates root units queued on `trail_` from `prop_head` across `occ` while watches are disconnected.
     constexpr bool propagate_occ_units(std::vector<std::vector<occ_entry>>& occ,
                                        std::vector<std::uint32_t>&          worklist,
@@ -2863,12 +3402,19 @@ namespace logical::sat {
       return true;
     }
 
-    //! \brief Preprocessing before the first solve: root simplification, failed-literal probing, subsumption /
-    //!        self-subsuming strengthening, and bounded variable elimination.
+    //! \brief Preprocessing before the first solve: root simplification, gate congruence closure, failed-literal
+    //!        probing, subsumption / self-subsuming strengthening, and bounded variable elimination.
     constexpr void preprocess()
     {
       preprocessed_ = true;
       simplify();
+      if (options_.congruence) {
+        // The merges become binary equivalences, which the occurrence-list pass below substitutes.
+        if (!run_congruence_closure()) {
+          return;
+        }
+        simplify();
+      }
       if (options_.probe) {
         const std::uint64_t p_budget {std::clamp<std::uint64_t>(std::uint64_t {clauses_.size()} *8U, 2000U, 200000U)};
         if (!probe_failed_literals(p_budget)) {

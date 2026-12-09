@@ -9,6 +9,17 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Changed
 
+- **SAT congruence closure** (`logical::sat::solver`): before the first solve, preprocessing now extracts the AND,
+  XOR and if-then-else gates of the formula, merges the outputs of gates with the same inputs up to equivalence (a
+  hash table and a worklist: each merge rehashes the gates using the merged variables) and adds the equivalences
+  as binary clauses, which literal substitution then removes. An ITE whose branches or condition coincide is
+  rewritten as the AND or XOR it is, so two encodings of one circuit still meet; each equivalence is logged in the
+  DRAT proof with the case-split lemmas that make it RUP. New option `congruence` (on), statistics `congruent_vars`,
+  `congruence_gates` (and per kind), `sat_runner --no-congruence`. On the lab container (120 s): SAT Competition
+  group 23 solved instead of 19, PAR-2 2209 s instead of 3149 s; the three hardware miters are now refuted by
+  preprocessing alone, 0 conflicts (6s111 1.9 s, oski15 3.6 s, 6s281 6.4 s, against 13 to 38 s for Kissat 4.0.3),
+  PRP_20_40 is solved (43 s) and PRP_20_50 takes 40 s instead of 88 s; the main and held-out groups, all solved,
+  take 1.02x and 1.03x the time. Every model checked.
 - **SAT preprocessing** (`logical::sat::solver`): before the first solve, the default preprocessing now also
   substitutes equivalent literals (strongly connected components of the binary implication graph, with model
   reconstruction and DRAT steps), probes failed literals and the common implications of both polarities over binary

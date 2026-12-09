@@ -1,6 +1,6 @@
 // Differential, incremental, proof, and edge-case tests for logical::sat::solver's preprocessing and inprocessing
-// (failed-literal probing, subsumption, self-subsuming strengthening, bounded variable elimination with model
-// reconstruction and transitive restoration, freeze/melt, and vivification).
+// (congruence closure, failed-literal probing, subsumption, self-subsuming strengthening, bounded variable
+// elimination with model reconstruction and transitive restoration, freeze/melt, and vivification).
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -23,6 +23,109 @@ namespace {
   constexpr literal neg(std::uint32_t v)
   {
     return literal::negative(v);
+  }
+
+  constexpr void add_equivalence(sat::cnf& formula,
+                                 literal   a,
+                                 literal   b)
+  {
+    formula.add_clause({~a, b});
+    formula.add_clause({a, ~b});
+  }
+
+  constexpr void add_anti_equivalence(sat::cnf& formula,
+                                      literal   a,
+                                      literal   b)
+  {
+    formula.add_clause({~a, ~b});
+    formula.add_clause({a, b});
+  }
+
+  constexpr void add_inequality(sat::cnf& formula,
+                                literal   a,
+                                literal   b)
+  {
+    formula.add_clause({a, b});
+    formula.add_clause({~a, ~b});
+  }
+
+  constexpr void add_and_gate(sat::cnf&                      formula,
+                              literal                        output,
+                              std::initializer_list<literal> inputs)
+  {
+    sat::clause head {output};
+    for (const literal x : inputs) {
+      head.push_back(~x);
+    }
+    formula.add_clause(head);
+    for (const literal x : inputs) {
+      formula.add_clause({~output, x});
+    }
+  }
+
+  constexpr void add_xor2_gate(sat::cnf& formula,
+                               literal   output,
+                               literal   a,
+                               literal   b)
+  {
+    formula.add_clause({output, a, b});
+    formula.add_clause({output, ~a, ~b});
+    formula.add_clause({~output, a, ~b});
+    formula.add_clause({~output, ~a, b});
+  }
+
+  constexpr void add_ite_gate(sat::cnf& formula,
+                              literal   output,
+                              literal   condition,
+                              literal   then_branch,
+                              literal   else_branch)
+  {
+    formula.add_clause({~output, ~condition, then_branch});
+    formula.add_clause({~output, condition, else_branch});
+    formula.add_clause({output, ~condition, ~then_branch});
+    formula.add_clause({output, condition, ~else_branch});
+  }
+
+  [[nodiscard]] sat::status brute_force_status(const sat::cnf& formula)
+  {
+    const std::uint32_t n {formula.num_vars()};
+    std::vector<bool>   assignment(n, false);
+    if (n >= 63U) {
+      return sat::status::unknown;
+    }
+    const std::uint64_t total {std::uint64_t {1} << n};
+    for (std::uint64_t mask {0}; mask < total; ++mask) {
+      for (std::uint32_t v {0}; v < n; ++v) {
+        assignment[v] = ((mask >> v) & 1U) != 0U;
+      }
+      if (sat::satisfies(formula, assignment)) {
+        return sat::status::satisfiable;
+      }
+    }
+    return sat::status::unsatisfiable;
+  }
+
+  void expect_congruence_case(const sat::cnf& formula)
+  {
+    const sat::status expected {brute_force_status(formula)};
+    EXPECT(expected != sat::status::unknown);
+    for (const bool with_proof : {false, true}) {
+      sat::solver_options opt;
+      opt.record_proof = with_proof;
+      opt.substitute   = false;
+      opt.probe        = false;
+      opt.subsume      = false;
+      opt.eliminate    = false;
+      sat::solver       solver {formula, opt};
+      const sat::status ans    {solver.solve()};
+      EXPECT(ans == expected);
+      if (ans == sat::status::satisfiable) {
+        EXPECT(sat::satisfies(formula, solver.model()));
+      }
+      else if (with_proof) {
+        EXPECT(sat::check_rup_proof(formula, solver.proof()));
+      }
+    }
   }
 
   //! \brief Options with every preprocessing and inprocessing technique switched on, in the classical single-mode
@@ -55,7 +158,23 @@ namespace {
   {
     const sat::solver_options opt;
     return opt.preprocess && !opt.inprocess && opt.substitute && opt.probe && !opt.subsume && opt.eliminate
-           && opt.vivify;
+           && opt.vivify && opt.congruence;
+  }
+
+  constexpr bool constexpr_congruence_miter_unsat()
+  {
+    sat::solver_options opt;
+    opt.record_proof = false;
+    sat::solver s {opt};
+    s.add_clause({neg(0), pos(1)});
+    s.add_clause({neg(0), pos(2)});
+    s.add_clause({pos(0), neg(1), neg(2)});
+    s.add_clause({neg(3), pos(1)});
+    s.add_clause({neg(3), pos(2)});
+    s.add_clause({pos(3), neg(1), neg(2)});
+    s.add_clause({pos(0), pos(3)});
+    s.add_clause({neg(0), neg(3)});
+    return s.solve() == sat::status::unsatisfiable;
   }
 
   //! \brief Compile-time smoke test exercising freeze/melt, BVE model reconstruction, and incremental restoration.
@@ -97,6 +216,7 @@ namespace {
   static_assert(constexpr_inprocessing_roundtrip());
   static_assert(default_simplification_has_substitution_and_probing());
   static_assert(constexpr_tarjan_components_are_correct());
+  static_assert(constexpr_congruence_miter_unsat());
 } // namespace
 
 TEST(equivalent_literal_substitution_reconstructs_models_and_proofs)
@@ -211,6 +331,331 @@ TEST(equivalent_literal_substitution_reconstructs_models_and_proofs)
   opposite_units.add_clause({neg(0), neg(1), neg(2)});
   sat::solver opposite_solver {opposite_units, options};
   EXPECT(opposite_solver.solve() == sat::status::unsatisfiable);
+}
+
+TEST(congruence_closure_merges_miter_gates_and_checks_proofs)
+{
+  const auto solve_and_check = [](const std::vector<sat::clause>& clauses,
+                                  std::uint32_t                   vars,
+                                  bool                            with_proof) {
+                                 sat::cnf formula {vars};
+                                 for (const sat::clause& c : clauses) {
+                                   formula.add_clause(c);
+                                 }
+                                 sat::solver_options opt;
+                                 opt.record_proof = with_proof;
+                                 sat::solver solver {formula, opt};
+                                 EXPECT(solver.solve() == sat::status::unsatisfiable);
+                                 EXPECT(solver.stats().congruent_vars >= 1U);
+                                 if (with_proof) {
+                                   EXPECT(sat::check_rup_proof(formula, solver.proof()));
+                                 }
+                               };
+
+  solve_and_check({
+    {neg(0), pos(1)},
+    {neg(0), pos(2)},
+    {pos(0), neg(1), neg(2)},
+    {neg(3), pos(1)},
+    {neg(3), pos(2)},
+    {pos(3), neg(1), neg(2)},
+    {pos(0), pos(3)},
+    {neg(0), neg(3)},
+  },
+                  4,
+                  true);
+
+  solve_and_check({
+    {pos(2), pos(0), pos(1)},
+    {pos(2), neg(0), neg(1)},
+    {neg(2), pos(0), neg(1)},
+    {neg(2), neg(0), pos(1)},
+    {pos(3), pos(0), pos(1)},
+    {pos(3), neg(0), neg(1)},
+    {neg(3), pos(0), neg(1)},
+    {neg(3), neg(0), pos(1)},
+    {pos(2), pos(3)},
+    {neg(2), neg(3)},
+  },
+                  4,
+                  false);
+
+  solve_and_check({
+    {pos(3), neg(0), neg(1)},
+    {neg(3), neg(0), pos(1)},
+    {pos(3), pos(0), neg(2)},
+    {neg(3), pos(0), pos(2)},
+    {pos(4), neg(0), neg(1)},
+    {neg(4), neg(0), pos(1)},
+    {pos(4), pos(0), neg(2)},
+    {neg(4), pos(0), pos(2)},
+    {pos(3), pos(4)},
+    {neg(3), neg(4)},
+  },
+                  5,
+                  false);
+}
+
+TEST(congruence_closure_chains_merges_and_detects_literal_contradictions)
+{
+  sat::solver_options chain_opt;
+  chain_opt.record_proof = true;
+  sat::cnf chain {7};
+  chain.add_clause({neg(0), pos(2)});
+  chain.add_clause({neg(0), pos(3)});
+  chain.add_clause({pos(0), neg(2), neg(3)});
+  chain.add_clause({neg(1), pos(2)});
+  chain.add_clause({neg(1), pos(3)});
+  chain.add_clause({pos(1), neg(2), neg(3)});
+  chain.add_clause({neg(4), pos(0)});
+  chain.add_clause({neg(4), pos(5)});
+  chain.add_clause({pos(4), neg(0), neg(5)});
+  chain.add_clause({neg(6), pos(1)});
+  chain.add_clause({neg(6), pos(5)});
+  chain.add_clause({pos(6), neg(1), neg(5)});
+  chain.add_clause({pos(4), pos(6)});
+  chain.add_clause({neg(4), neg(6)});
+  sat::solver chain_solver {chain, chain_opt};
+  EXPECT(chain_solver.solve() == sat::status::unsatisfiable);
+  EXPECT(chain_solver.stats().congruent_vars >= 2U);
+  EXPECT(sat::check_rup_proof(chain, chain_solver.proof()));
+
+  sat::cnf contradiction {3};
+  contradiction.add_clause({pos(0), neg(1), neg(2)});
+  contradiction.add_clause({neg(0), pos(1)});
+  contradiction.add_clause({neg(0), pos(2)});
+  contradiction.add_clause({neg(0), neg(1), neg(2)});
+  contradiction.add_clause({pos(0), pos(1)});
+  contradiction.add_clause({pos(0), pos(2)});
+  sat::solver_options contradiction_opt {chain_opt};
+  contradiction_opt.record_proof = false;
+  sat::solver contradiction_solver      {contradiction, contradiction_opt};
+  EXPECT(contradiction_solver.solve() == sat::status::unsatisfiable);
+}
+
+TEST(congruence_closure_normalizes_and_rewrites_corner_cases)
+{
+  {
+    sat::cnf f {4};
+    add_and_gate(f, pos(2), {pos(0), neg(1)});
+    add_and_gate(f, pos(3), {neg(1), pos(0)});
+    add_inequality(f, pos(2), pos(3));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {3};
+    add_and_gate(f, pos(2), {pos(0), pos(1)});
+    add_equivalence(f, pos(0), pos(1)); // AND collapses to one input after merges.
+    add_anti_equivalence(f, pos(2), pos(0));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {3};
+    add_and_gate(f, pos(2), {pos(0), pos(1)});
+    add_anti_equivalence(f, pos(0), pos(1)); // AND becomes x & ~x after merges.
+    f.add_clause({pos(2)});
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {4};
+    add_xor2_gate(f, pos(2), pos(0), neg(1));
+    add_xor2_gate(f, pos(3), neg(1), pos(0));
+    add_inequality(f, pos(2), pos(3));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {3};
+    add_xor2_gate(f, pos(2), pos(0), pos(1));
+    add_equivalence(f, pos(0), pos(1)); // Repeated XOR inputs after merges.
+    f.add_clause({pos(2)});
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {3};
+    add_xor2_gate(f, pos(2), pos(0), pos(1));
+    add_anti_equivalence(f, pos(0), pos(1)); // Complementary XOR inputs after merges.
+    f.add_clause({neg(2)});
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {5};
+    add_ite_gate(f, pos(3), neg(0), pos(1), pos(2)); // Negated condition.
+    add_ite_gate(f, pos(4), pos(0), pos(2), pos(1));
+    add_inequality(f, pos(3), pos(4));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {4};
+    add_ite_gate(f, pos(3), pos(0), neg(1), pos(2)); // Negated then-branch.
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {4};
+    add_ite_gate(f, pos(3), pos(0), pos(1), pos(2)); // ITE(c, c, e) after merges.
+    add_equivalence(f, pos(1), pos(0));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {4};
+    add_ite_gate(f, pos(3), pos(0), pos(1), pos(2)); // ITE(c, ~c, e) after merges.
+    add_anti_equivalence(f, pos(1), pos(0));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {4};
+    add_ite_gate(f, pos(3), pos(0), pos(1), pos(2)); // ITE(c, t, c) after merges.
+    add_equivalence(f, pos(2), pos(0));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {4};
+    add_ite_gate(f, pos(3), pos(0), pos(1), pos(2)); // ITE(c, t, ~c) after merges.
+    add_anti_equivalence(f, pos(2), pos(0));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {4};
+    add_ite_gate(f, pos(3), pos(0), pos(1), pos(2)); // ITE(c, t, ~t) after merges.
+    add_anti_equivalence(f, pos(2), pos(1));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {4};
+    add_ite_gate(f, pos(3), pos(0), pos(1), pos(2)); // ITE(c, t, t) after merges.
+    add_equivalence(f, pos(2), pos(1));
+    add_inequality(f, pos(3), pos(1));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {2};
+    add_equivalence(f, pos(0), pos(1));      // x <=> y
+    add_anti_equivalence(f, pos(0), pos(1)); // x <=> ~y
+    expect_congruence_case(f);
+  }
+}
+
+TEST(congruence_closure_cascades_through_hashed_gates_and_degenerate_ones)
+{
+  // A merge reaching gates already in the hash table: the upper gates are extracted (hashed) before the lower ones
+  // merge, and the first lower output is tied to an extra variable, so the union-find swaps its roots.
+  {
+    sat::cnf f {8};
+    add_and_gate(f, pos(5), {pos(2), pos(4)});
+    add_and_gate(f, pos(6), {pos(3), pos(4)});
+    add_and_gate(f, pos(2), {pos(0), pos(1)});
+    add_and_gate(f, pos(3), {pos(0), pos(1)});
+    add_equivalence(f, pos(2), pos(7));
+    add_inequality(f, pos(5), pos(6));
+    expect_congruence_case(f);
+  }
+  // `y = AND(a, b)` with `a <=> ~b` is false: the unit `~y`, then a conflict when it propagates.
+  {
+    sat::cnf f {4};
+    add_and_gate(f, pos(2), {pos(0), pos(1)});
+    add_anti_equivalence(f, pos(0), pos(1));
+    f.add_clause({pos(2), pos(3)});
+    f.add_clause({pos(2), neg(3)});
+    expect_congruence_case(f);
+  }
+  // XORs whose inputs become equal or opposite are dropped (their case-split lemmas would not be RUP).
+  for (const bool opposite : {false, true}) {
+    sat::cnf f {5};
+    add_xor2_gate(f, pos(2), pos(0), pos(1));
+    add_xor2_gate(f, pos(3), pos(0), pos(4));
+    if (opposite) {
+      add_anti_equivalence(f, pos(0), pos(1));
+    }
+    else {
+      add_equivalence(f, pos(0), pos(1));
+    }
+    add_inequality(f, pos(2), pos(3));
+    expect_congruence_case(f);
+  }
+  // An ITE whose condition's representative is negative: `ITE(c, a, b)` with `c <=> ~d` meets `ITE(d, b, a)`.
+  {
+    sat::cnf f {7};
+    add_anti_equivalence(f, pos(0), pos(1));
+    add_ite_gate(f, pos(4), pos(1), pos(2), pos(3));
+    add_ite_gate(f, pos(5), pos(0), pos(3), pos(2));
+    add_inequality(f, pos(4), pos(5));
+    add_and_gate(f, pos(6), {pos(2), pos(3)});
+    expect_congruence_case(f);
+  }
+  // Two outputs fixed at the root with opposite values (`y1 = a & ~a`, `~y2 = c & ~c`) then shown equal (as the
+  // same XOR): the merge's lemma is refuted at the root. Without congruence the search refutes it instead.
+  {
+    sat::cnf f {8};
+    add_and_gate(f, pos(0), {pos(2), pos(3)});
+    add_anti_equivalence(f, pos(2), pos(3));
+    add_and_gate(f, neg(1), {pos(4), pos(5)});
+    add_anti_equivalence(f, pos(4), pos(5));
+    add_xor2_gate(f, pos(0), pos(6), pos(7));
+    add_xor2_gate(f, pos(1), pos(6), pos(7));
+    expect_congruence_case(f);
+    sat::solver_options off;
+    off.congruence = false;
+    sat::solver plain {f, off};
+    EXPECT(plain.solve() == sat::status::unsatisfiable);
+    EXPECT(plain.stats().congruence_gates == 0U);
+  }
+  // ITE extraction skips a variable whose negation is in more than 4096 ternary clauses.
+  {
+    constexpr std::uint32_t n {4200};
+    sat::cnf                f {n + 1U};
+    for (std::uint32_t i {1}; i < n; ++i) {
+      f.add_clause({neg(0), pos(i), pos(i + 1U)});
+    }
+    sat::solver solver {f};
+    EXPECT(solver.solve() == sat::status::satisfiable);
+    EXPECT(sat::satisfies(f, solver.model()));
+    EXPECT(solver.stats().congruence_ite_gates == 0U);
+  }
+}
+
+TEST(congruence_closure_worklist_and_preprocess_edge_paths)
+{
+  for (const bool with_proof : {false, true}) {
+    sat::cnf impossible {1};
+    impossible.add_clause({});
+    sat::solver_options opt;
+    opt.record_proof = with_proof;
+    sat::solver       s {impossible, opt};
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+    if (with_proof) {
+      EXPECT(sat::check_rup_proof(impossible, s.proof()));
+    }
+  }
+  {
+    sat::cnf f {5};
+    add_and_gate(f, pos(4), {pos(2), pos(3)}); // Keep at least one extracted gate.
+    add_equivalence(f, pos(0), pos(1));
+    add_anti_equivalence(f, pos(0), pos(1));   // x <=> y and x <=> ~y contradiction from binary seeds.
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {6};
+    add_and_gate(f, pos(5), {pos(3), pos(2)}); // Consumer gate inserted before the merge below.
+    add_and_gate(f, pos(3), {pos(0), pos(1)});
+    add_and_gate(f, pos(4), {pos(0), pos(1)});
+    add_inequality(f, pos(3), pos(4));
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf f {4};
+    add_and_gate(f, pos(2), {pos(0), pos(1)});
+    add_anti_equivalence(f, pos(0), pos(1)); // Normalises to x & ~x and emits unit ~output.
+    f.add_clause({pos(2)});
+    f.add_clause({neg(2), pos(3)});
+    f.add_clause({neg(3)});
+    expect_congruence_case(f);
+  }
+  {
+    sat::cnf    f             {4};
+    sat::clause malformed_xor {pos(0), pos(2), pos(1), neg(2)};
+    f.add_clause(malformed_xor);              // Duplicate input variable for XOR-row validation paths.
+    add_and_gate(f, pos(3), {pos(1), pos(2)});
+    expect_congruence_case(f);
+  }
 }
 
 TEST(gate_aware_bve_eliminates_and_or_xor_and_ite_outputs)

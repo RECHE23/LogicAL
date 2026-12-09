@@ -5,7 +5,7 @@
 // Usage:
 //   sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>] [-t <ms>]
 //                        [--modes] [--no-modes] [--tiers] [--no-tiers] [--mode-interval <n>]
-//                        [--no-substitute] [--no-gates] [--no-vivify]
+//                        [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify]
 #include "common.hpp"
 
 #include <logical/sat/sat.hpp>
@@ -52,7 +52,7 @@ int main(int    argc,
     (void)std::fprintf(stderr,
                        "usage: sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]\n"
                        "                  [--modes|--no-modes] [--tiers|--no-tiers] [--mode-interval <n>]\n"
-                       "                  [--no-substitute] [--no-gates] [--no-vivify]\n");
+                       "                  [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify]\n");
     return 2;
   }
   const std::string   cnf_path {argv[1]};
@@ -109,6 +109,9 @@ int main(int    argc,
     }
     else if (arg == "--no-substitute") {
       options.substitute = false;
+    }
+    else if (arg == "--no-congruence") {
+      options.congruence = false;
     }
     else if (arg == "--no-subsume") {
       options.subsume = false;
@@ -192,6 +195,12 @@ int main(int    argc,
       {"strengthened_clauses", std::to_string(stats.strengthened_clauses)},
       {"eliminated_vars", std::to_string(stats.eliminated_vars)},
       {"substituted_vars", std::to_string(stats.substituted_vars)},
+      {"congruent_vars", std::to_string(stats.congruent_vars)},
+      {"congruence_gates", std::to_string(stats.congruence_gates)},
+      {"congruence_and_gates", std::to_string(stats.congruence_and_gates)},
+      {"congruence_xor_gates", std::to_string(stats.congruence_xor_gates)},
+      {"congruence_ite_gates", std::to_string(stats.congruence_ite_gates)},
+      {"congruence_ticks", std::to_string(stats.congruence_ticks)},
       {"gate_eliminated_vars", std::to_string(stats.gate_eliminated_vars)},
       {"vivified_clauses", std::to_string(stats.vivified_clauses)},
       {"mode_switches", std::to_string(stats.mode_switches)},

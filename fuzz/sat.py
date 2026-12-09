@@ -2,8 +2,8 @@
 of at most 16 variables, against brute force.
 
 Each case draws a formula from a family — uniform random 3-SAT at the threshold ratio 4.26 (5 to 150 variables),
-random mixed-length k-SAT, pigeonhole, parity (XOR) chains, graph colouring, and adversarial small formulas full of
-units, duplicates, tautologies and empty clauses — then a mode:
+random mixed-length k-SAT, pigeonhole, parity (XOR) chains, random miters of AND/XOR/ITE circuits, graph colouring,
+and adversarial small formulas full of units, duplicates, tautologies and empty clauses — then a mode:
 
 - plain: one solve; the answer must agree with the oracle, a model must satisfy every clause;
 - assumptions: several solves of one solver under random assumptions; a model must also satisfy the assumptions, a
@@ -151,7 +151,110 @@ def adversarial(rng):
     return n, clauses
 
 
-FAMILIES = [random_3sat, random_3sat, mixed_ksat, pigeonhole, parity_chain, colouring, adversarial, adversarial]
+def and_clauses(output, inputs):
+    return [[output] + [-x for x in inputs]] + [[-output, x] for x in inputs]
+
+
+def ite_clauses(output, c, t, e):
+    return [
+        [output, -c, -t],
+        [-output, -c, t],
+        [output, c, -e],
+        [-output, c, e],
+    ]
+
+
+def random_signed_lit(rng, vars_):
+    v = rng.choice(vars_)
+    return v if rng.random() < 0.5 else -v
+
+
+def random_miter(rng):
+    base_inputs = rng.randint(2, 8)
+    gates = rng.randint(2, 14)
+    clauses = []
+    next_var = 1
+    inputs_a = list(range(next_var, next_var + base_inputs))
+    next_var += base_inputs
+    inputs_b = list(range(next_var, next_var + base_inputs))
+    next_var += base_inputs
+    for a, b in zip(inputs_a, inputs_b):
+        clauses += [[-a, b], [a, -b]]
+
+    def build_copy(input_vars):
+        nonlocal next_var, clauses
+        available = input_vars[:]
+        produced = []
+        for _ in range(gates):
+            output = next_var
+            next_var += 1
+            kind = rng.choice(["and", "xor", "ite"])
+            if kind == "and":
+                arity = rng.choice([2, 2, 3])
+                picks = [v if rng.random() < 0.5 else -v for v in rng.sample(available, min(arity, len(available)))]
+                clauses += and_clauses(output, picks)
+                descriptor = ("and", tuple(picks))
+            elif kind == "xor":
+                arity = rng.choice([2, 2, 3, 4])
+                picks = rng.sample(available, min(arity, len(available)))
+                clauses += xor_clauses([output] + picks, 0)
+                descriptor = ("xor", tuple(picks))
+            else:
+                c = random_signed_lit(rng, available)
+                t = random_signed_lit(rng, available)
+                e = random_signed_lit(rng, available)
+                clauses += ite_clauses(output, c, t, e)
+                descriptor = ("ite", (c, t, e))
+            available.append(output)
+            produced.append((output, descriptor))
+        return produced, available[-1]
+
+    copy_a, out_a = build_copy(inputs_a)
+    remap = {a: b for a, b in zip(inputs_a, inputs_b)}
+    out_b = None
+    mutated = rng.random() < 0.35
+    mutate_index = rng.randrange(len(copy_a)) if mutated else -1
+    built_b = {}
+
+    def map_lit(lit):
+        var = built_b[abs(lit)] if abs(lit) in built_b else remap[abs(lit)]
+        return var if lit > 0 else -var
+
+    for idx, (out_a_gate, descriptor) in enumerate(copy_a):
+        out_b_gate = next_var
+        next_var += 1
+        built_b[out_a_gate] = out_b_gate
+        vars_pool = sorted(set(list(remap.values()) + list(built_b.values())))
+        kind = descriptor[0]
+        if idx == mutate_index:
+            kind = rng.choice(["and", "xor", "ite"])
+            if kind == "and":
+                arity = min(len(vars_pool), rng.choice([2, 3]))
+                picks = rng.sample(vars_pool, arity)
+                clauses += and_clauses(out_b_gate, picks)
+            elif kind == "xor":
+                arity = min(len(vars_pool), rng.choice([2, 3, 4]))
+                picks = rng.sample(vars_pool, arity)
+                clauses += xor_clauses([out_b_gate] + picks, 0)
+            else:
+                c = random_signed_lit(rng, vars_pool)
+                t = random_signed_lit(rng, vars_pool)
+                e = random_signed_lit(rng, vars_pool)
+                clauses += ite_clauses(out_b_gate, c, t, e)
+        elif kind == "and":
+            clauses += and_clauses(out_b_gate, [map_lit(l) for l in descriptor[1]])
+        elif kind == "xor":
+            clauses += xor_clauses([out_b_gate] + [map_lit(l) for l in descriptor[1]], 0)
+        else:
+            c, t, e = [map_lit(l) for l in descriptor[1]]
+            clauses += ite_clauses(out_b_gate, c, t, e)
+        out_b = out_b_gate
+    clauses += [[out_a, out_b], [-out_a, -out_b]]
+    return next_var - 1, clauses
+
+
+FAMILIES = [random_3sat, random_3sat, mixed_ksat, pigeonhole, parity_chain, random_miter, colouring, adversarial,
+            adversarial]
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -346,6 +449,7 @@ def make_case(rng):
     # Focused/stable modes (with short mode segments) and tiered learnt clauses, each on or off in half the cases.
     for option in ("modes", "tiers"):
         case["options"].append(option if rng.random() < 0.5 else f"no-{option}")
+    case["options"].append("no-congruence" if rng.random() < 0.25 else "congruence")
     if mode == "proof":
         case["options"].append("proof")
         case["commands"].append(("s", []))

@@ -40,8 +40,12 @@ REPO_ROOT = SCRIPT_DIR.parent.parent
 
 
 # ---------------------------------------------------------------------------
-# Subprocess execution with exact per-child peak RSS via os.wait4 + timeout
+# Subprocess execution with exact per-child peak RSS + timeout
 # ---------------------------------------------------------------------------
+# On Linux, `exec` folds the high-water RSS of the address space it replaces into the new program's `ru_maxrss`: a
+# child forked (or vforked) from this Python process reports at least our own RSS, which grows with the CNF files read
+# to verify models. GNU time forks the measured program from its own small process, so its `%M` is the program's
+# peak alone; `wait4` (and a runner's self-reported `getrusage`) is the fallback where GNU time is missing.
 @dataclass
 class ProcResult:
     returncode: int
@@ -50,28 +54,80 @@ class ProcResult:
     wall_seconds: float
     peak_rss_kb: int
     timed_out: bool
+    rss_exact: bool = False  # measured by GNU time: no RSS inherited from this process
+
+
+def _detect_gnu_time() -> Optional[str]:
+    if not sys.platform.startswith("linux"):
+        return None
+    path = shutil.which("time") or ("/usr/bin/time" if Path("/usr/bin/time").exists() else None)
+    if path is None:
+        return None
+    try:
+        probe = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return path if "GNU" in (probe.stdout + probe.stderr) else None
+
+
+GNU_TIME: Optional[str] = _detect_gnu_time()
+
+
+def peak_rss(data: Dict[str, Any], res: ProcResult) -> int:
+    """The exact external measure when there is one, else the runner's own report, else `wait4`'s."""
+    if res.rss_exact:
+        return res.peak_rss_kb
+    return peak_rss(data, res)
 
 
 def run_proc(cmd: Sequence[str], timeout_s: float) -> ProcResult:
-    """Runs `cmd` in its own process group, enforces `timeout_s`, and measures exact child peak RSS."""
+    """Runs `cmd` in its own process group, enforces `timeout_s`, and measures the child's peak RSS."""
     out_f = tempfile.TemporaryFile(mode="w+b")
     err_f = tempfile.TemporaryFile(mode="w+b")
+    rss_fd, rss_name = tempfile.mkstemp(prefix="rss-", suffix=".txt")
+    os.close(rss_fd)
+    rss_path = Path(rss_name)
+    argv = list(cmd)
+    if GNU_TIME is not None:
+        if shutil.which(argv[0]) is None:  # as `Popen` raises without the wrapper
+            raise FileNotFoundError(f"No such file or directory: {argv[0]!r}")
+        argv = [GNU_TIME, "-q", "-f", "%M", "-o", str(rss_path), *argv]
     timed_out = [False]
+    backstop: List[threading.Timer] = []
     t0 = time.perf_counter()
     try:
         proc = subprocess.Popen(
-            list(cmd),
+            argv,
             stdout=out_f,
             stderr=err_f,
             start_new_session=True,
         )
 
-        def _kill() -> None:
-            timed_out[0] = True
+        def _kill_group() -> None:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+        def _kill() -> None:
+            timed_out[0] = True
+            if GNU_TIME is None:
+                _kill_group()
+                return
+            # Kill the measured program alone, so that GNU time still writes its peak; the group goes 5 s later at
+            # the latest (the backstop is armed first: `wait4` returns as soon as the program dies).
+            backstop.append(threading.Timer(5.0, _kill_group))
+            backstop[0].daemon = True
+            backstop[0].start()
+            try:
+                children = Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split()
+            except OSError:
+                children = []
+            for child in children:
+                try:
+                    os.kill(int(child), signal.SIGKILL)
+                except (ProcessLookupError, ValueError):
+                    pass
 
         timer = threading.Timer(timeout_s, _kill)
         timer.daemon = True
@@ -80,7 +136,10 @@ def run_proc(cmd: Sequence[str], timeout_s: float) -> ProcResult:
             _, status, rusage = os.wait4(proc.pid, 0)
         finally:
             timer.cancel()
+            for t in backstop:
+                t.cancel()
         wall = time.perf_counter() - t0
+        _kill_group()  # descendants the program left behind
         rc = os.waitstatus_to_exitcode(status)
         # Prevent Popen.__del__ from warning about an unwaited child since os.wait4 already reaped it.
         proc.returncode = rc
@@ -88,6 +147,11 @@ def run_proc(cmd: Sequence[str], timeout_s: float) -> ProcResult:
         rss = int(rusage.ru_maxrss)
         if sys.platform == "darwin":
             rss //= 1024
+        rss_exact = False
+        if GNU_TIME is not None:
+            lines = rss_path.read_text(encoding="utf-8", errors="replace").split()
+            if lines and lines[-1].isdigit():
+                rss, rss_exact = int(lines[-1]), True
 
         out_f.seek(0)
         err_f.seek(0)
@@ -100,10 +164,12 @@ def run_proc(cmd: Sequence[str], timeout_s: float) -> ProcResult:
             wall_seconds=wall,
             peak_rss_kb=rss,
             timed_out=timed_out[0],
+            rss_exact=rss_exact,
         )
     finally:
         out_f.close()
         err_f.close()
+        rss_path.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +333,7 @@ def run_sat_once(tool: str, binary: str, cnf_path: Path, instance_id: str, timeo
                 "status": "ok" if ans in ("SAT", "UNSAT") else "error",
                 "answer": ans,
                 "seconds": res.wall_seconds,  # process wall clock, as for the competitors
-                "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
+                "peak_rss_kb": peak_rss(data, res),
                 "verified": verified,
                 "verify_msg": v_msg,
                 "extra": {k: data[k] for k in ("seconds", "solve_seconds", "vars", "clauses", "conflicts") if k in data},
@@ -378,12 +444,12 @@ def run_graph_once(
     data = json.loads(res.stdout.strip().splitlines()[-1])
     ans = str(data["answer"])
     if ans == "UNSUPPORTED":
-        return {"status": "unsupported", "answer": "UNSUPPORTED", "seconds": 0.0, "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb))}
+        return {"status": "unsupported", "answer": "UNSUPPORTED", "seconds": 0.0, "peak_rss_kb": peak_rss(data, res)}
     return {
         "status": "ok" if not ans.startswith("ERROR:") else "error",
         "answer": ans,
         "seconds": float(data["seconds"]),
-        "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
+        "peak_rss_kb": peak_rss(data, res),
         "verified": True,
         "extra": {k: data[k] for k in ("load_seconds", "vertices", "edges") if k in data},
     }
@@ -420,7 +486,7 @@ def run_prolog_once(
             "status": "ok" if ok else "error",
             "answer": ans,
             "seconds": float(data["seconds"]),
-            "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
+            "peak_rss_kb": peak_rss(data, res),
             "verified": ok,
             "extra": {k: data[k] for k in ("inferences", "consult_seconds", "first_solution") if k in data},
         }
@@ -507,7 +573,7 @@ def run_datalog_once(
             "status": "ok" if ans.startswith("tuples=") else "error",
             "answer": ans,
             "seconds": res.wall_seconds,  # process wall clock, as for souffle
-            "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
+            "peak_rss_kb": peak_rss(data, res),
             "verified": ans.startswith("tuples="),
             "extra": {k: data[k] for k in ("seconds", "parse_seconds", "eval_seconds", "query_seconds", "total_facts") if k in data},
         }
@@ -568,7 +634,7 @@ def run_datalog_once(
             "status": "ok" if ans.startswith("tuples=") else "error",
             "answer": ans,
             "seconds": float(data["seconds"]),
-            "peak_rss_kb": int(data.get("peak_rss_kb", res.peak_rss_kb)),
+            "peak_rss_kb": peak_rss(data, res),
             "verified": ans.startswith("tuples="),
         }
 

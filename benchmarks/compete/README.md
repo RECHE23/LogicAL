@@ -65,7 +65,10 @@ with the same warning flags; otherwise they are left out and `run.py` skips them
 
 Outputs (gitignored under `benchmarks/compete/data/` and `benchmarks/compete/results/`):
 - `benchmarks/compete/results/{sat,graph,prolog,datalog,csp}.jsonl`: per-(tool, instance) JSONL records with median time,
-  all repetition timings, peak RSS (KiB), verified answer, and status.
+  all repetition timings, peak RSS (KiB), verified answer, and status. On Linux the peak RSS is measured by GNU time
+  (`/usr/bin/time`, package `time`), which forks the program from its own small process: `wait4` from `run.py` would
+  add `run.py`'s own RSS, which Linux folds into a child's peak at `exec`. Without GNU time, `run.py` falls back to the
+  runner's own report, else `wait4`, and the figures carry that inflation.
 - `benchmarks/compete/report.md`: Markdown tables per domain showing each tool's median time, `LogicAL / best` ratio,
   LogicAL peak RSS, answer verification status, and any timeouts or failures.
 

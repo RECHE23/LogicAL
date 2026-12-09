@@ -36,6 +36,15 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   time in geometric mean on the instances both finish; pennies-opt n7 8.1 s to 2.3 s, black-hole 32.8 s to 4.1 s,
   rws 1.2 s to 1.8 s. The library's defaults do not change.
 
+### Fixed
+
+- **Benchmark peak RSS** (`benchmarks/compete/run.py`): the peak RSS of every tool included the RSS of `run.py` itself,
+  which Linux folds into a child's `ru_maxrss` at `exec` (`wait4`, and the runners' own `getrusage`, both see it).
+  `run.py` grows with the CNF files it reads to verify models, so the inflation depended on the order of the runs:
+  MiniSat on flat200-1 read 837 MB after an 800 MB parent instead of 5.8 MB, and 17.7 MB even after a small one. On
+  Linux the peak is now measured by GNU time, which forks the program from its own process; a timed-out program is
+  killed alone so that its peak is still measured. Peak RSS in earlier reports is inflated by this amount.
+
 ## 2026.12.3 — 2026-12-08
 
 A modern default SAT search (focused/stable modes, tiered learnt clauses, bounded variable-elimination

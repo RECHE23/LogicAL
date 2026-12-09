@@ -4,7 +4,8 @@
 //
 // Usage:
 //   sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>] [-t <ms>]
-//                        [--modes] [--no-modes] [--tiers] [--no-tiers] [--mode-interval <n>] [--no-vivify]
+//                        [--modes] [--no-modes] [--tiers] [--no-tiers] [--mode-interval <n>]
+//                        [--no-substitute] [--no-gates] [--no-vivify]
 #include "common.hpp"
 
 #include <logical/sat/sat.hpp>
@@ -50,7 +51,8 @@ int main(int    argc,
   if (argc < 2) {
     (void)std::fprintf(stderr,
                        "usage: sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]\n"
-                       "                  [--modes|--no-modes] [--tiers|--no-tiers] [--mode-interval <n>] [--no-vivify]\n");
+                       "                  [--modes|--no-modes] [--tiers|--no-tiers] [--mode-interval <n>]\n"
+                       "                  [--no-substitute] [--no-gates] [--no-vivify]\n");
     return 2;
   }
   const std::string   cnf_path {argv[1]};
@@ -105,11 +107,17 @@ int main(int    argc,
     else if (arg == "--no-probe") {
       options.probe = false;
     }
+    else if (arg == "--no-substitute") {
+      options.substitute = false;
+    }
     else if (arg == "--no-subsume") {
       options.subsume = false;
     }
     else if (arg == "--no-eliminate") {
       options.eliminate = false;
+    }
+    else if (arg == "--no-gates") {
+      options.gates = false;
     }
     else if (arg == "--no-vivify") {
       options.vivify = false;
@@ -144,7 +152,7 @@ int main(int    argc,
     const sat::status status {solver.solve({}, sat::unlimited, &stop)};
     if (watchdog.joinable()) {
       {
-        const std::lock_guard<std::mutex> guard {lock};
+        const std::scoped_lock guard {lock};
         done = true;
       }
       wake.notify_one();
@@ -183,6 +191,8 @@ int main(int    argc,
       {"subsumed_clauses", std::to_string(stats.subsumed_clauses)},
       {"strengthened_clauses", std::to_string(stats.strengthened_clauses)},
       {"eliminated_vars", std::to_string(stats.eliminated_vars)},
+      {"substituted_vars", std::to_string(stats.substituted_vars)},
+      {"gate_eliminated_vars", std::to_string(stats.gate_eliminated_vars)},
       {"vivified_clauses", std::to_string(stats.vivified_clauses)},
       {"mode_switches", std::to_string(stats.mode_switches)},
       {"rephases", std::to_string(stats.rephases)},

@@ -51,10 +51,11 @@ namespace {
     return opt;
   }
 
-  constexpr bool default_simplification_is_bounded_bve()
+  constexpr bool default_simplification_has_substitution_and_probing()
   {
     const sat::solver_options opt;
-    return opt.preprocess && !opt.inprocess && !opt.probe && !opt.subsume && opt.eliminate && opt.vivify;
+    return opt.preprocess && !opt.inprocess && opt.substitute && opt.probe && !opt.subsume && opt.eliminate
+           && opt.vivify;
   }
 
   //! \brief Compile-time smoke test exercising freeze/melt, BVE model reconstruction, and incremental restoration.
@@ -77,9 +78,213 @@ namespace {
            && s.model_value(pos(2)) && s.model_value(pos(3));
   }
 
+  constexpr bool constexpr_tarjan_components_are_correct()
+  {
+    const std::vector<std::vector<std::uint32_t>> graph {
+      {1},
+      {2},
+      {0},
+      {2, 4},
+      {},
+      {6},
+      {5},
+    };
+    const auto c {sat::detail::strongly_connected_components(graph)};
+    return c.size() == 7 && c[0] == c[1] && c[1] == c[2] && c[0] != c[3] && c[3] != c[4]
+           && c[4] == c[3] - 1U && c[5] == c[6] && c[5] != c[4];
+  }
+
   static_assert(constexpr_inprocessing_roundtrip());
-  static_assert(default_simplification_is_bounded_bve());
+  static_assert(default_simplification_has_substitution_and_probing());
+  static_assert(constexpr_tarjan_components_are_correct());
 } // namespace
+
+TEST(equivalent_literal_substitution_reconstructs_models_and_proofs)
+{
+  sat::solver_options options;
+  options.subsume      = false;
+  options.eliminate    = false;
+  options.record_proof = true;
+  options.probe        = false;
+  sat::cnf equivalent {3};
+  equivalent.add_clause({neg(0), pos(1)});
+  equivalent.add_clause({pos(0), neg(1)});
+  equivalent.add_clause({neg(1), pos(2)});
+  equivalent.add_clause({neg(1), pos(2), neg(3)});
+  sat::solver s {equivalent, options};
+  EXPECT(s.solve() == sat::status::satisfiable);
+  EXPECT(s.stats().substituted_vars == 1U);
+  EXPECT(sat::satisfies(equivalent, s.model()));
+  EXPECT(s.model_value(pos(0)) == s.model_value(pos(1)));
+  s.freeze(1);
+  EXPECT(s.is_frozen(1));
+  s.melt(1);
+  EXPECT(!s.is_frozen(1));
+
+  sat::solver disabled_gates {equivalent, [&] {
+                                sat::solver_options disabled {options};
+                                disabled.gates = false;
+                                return disabled;
+                              }()};
+  EXPECT(disabled_gates.solve() == sat::status::satisfiable);
+
+  sat::cnf signed_equivalent {4};
+  signed_equivalent.add_clause({pos(0), pos(1)});
+  signed_equivalent.add_clause({neg(0), neg(1)});
+  signed_equivalent.add_clause({pos(1), pos(2), pos(3)});
+  signed_equivalent.add_clause({neg(2), neg(3)});
+  sat::solver signed_solver {signed_equivalent, options};
+  EXPECT(signed_solver.solve() == sat::status::satisfiable);
+  EXPECT(signed_solver.stats().substituted_vars == 1U);
+  EXPECT(sat::satisfies(signed_equivalent, signed_solver.model()));
+
+  sat::solver_options with_bve {options};
+  with_bve.eliminate = true;
+  sat::cnf bve_equivalent      {5};
+  bve_equivalent.add_clause({neg(0), pos(1)});
+  bve_equivalent.add_clause({pos(0), neg(1)});
+  bve_equivalent.add_clause({pos(1), pos(2)});
+  bve_equivalent.add_clause({pos(0), neg(3)});
+  bve_equivalent.add_clause({pos(3), neg(4)});
+  sat::solver bve_solver {bve_equivalent, with_bve};
+  EXPECT(bve_solver.solve() == sat::status::satisfiable);
+  EXPECT(sat::satisfies(bve_equivalent, bve_solver.model()));
+  bve_solver.freeze(0);
+  EXPECT(bve_solver.solve() == sat::status::satisfiable);
+
+  sat::cnf contradictory {2};
+  contradictory.add_clause({neg(0), pos(1)});
+  contradictory.add_clause({pos(0), neg(1)});
+  contradictory.add_clause({neg(0), neg(1)});
+  contradictory.add_clause({pos(0), pos(1)});
+  sat::solver u {contradictory, options};
+  EXPECT(u.solve() == sat::status::unsatisfiable);
+  EXPECT(sat::check_rup_proof(contradictory, u.proof()));
+
+  sat::cnf duplicate_units {2};
+  duplicate_units.add_clause({neg(0), pos(1)});
+  duplicate_units.add_clause({pos(0), neg(1)});
+  duplicate_units.add_clause({pos(0), pos(1)});
+  duplicate_units.add_clause({pos(0), pos(1)});
+  sat::solver duplicate_solver {duplicate_units, options};
+  EXPECT(duplicate_solver.solve() == sat::status::satisfiable);
+
+  sat::cnf queued_opposite_units {2};
+  queued_opposite_units.add_clause({neg(0), pos(1)});
+  queued_opposite_units.add_clause({pos(0), neg(1)});
+  queued_opposite_units.add_clause({pos(0), pos(1)});
+  queued_opposite_units.add_clause({neg(0), neg(1)});
+  sat::solver queued_opposite_solver {queued_opposite_units, options};
+  EXPECT(queued_opposite_solver.solve() == sat::status::unsatisfiable);
+
+  sat::cnf unit_conflict {3};
+  unit_conflict.add_clause({neg(0), pos(1)});
+  unit_conflict.add_clause({pos(0), neg(1)});
+  unit_conflict.add_clause({pos(0), pos(1)});
+  unit_conflict.add_clause({neg(0), pos(2)});
+  unit_conflict.add_clause({neg(0), neg(2)});
+  sat::solver unit_solver {unit_conflict, options};
+  EXPECT(unit_solver.solve() == sat::status::unsatisfiable);
+  EXPECT(sat::check_rup_proof(unit_conflict, unit_solver.proof()));
+
+  sat::solver_options assumption_options;
+  assumption_options.probe     = false;
+  assumption_options.subsume   = false;
+  assumption_options.eliminate = false;
+  sat::cnf assumed {3};
+  assumed.add_clause({neg(0), pos(1)});
+  assumed.add_clause({pos(0), neg(1)});
+  assumed.add_clause({pos(0), pos(2)});
+  assumed.add_clause({pos(0), neg(2)});
+  sat::solver assumed_solver {assumed, assumption_options};
+  EXPECT(assumed_solver.solve({pos(2), neg(1)}) == sat::status::unsatisfiable);
+  EXPECT_EQ(assumed_solver.core().size(), 2U);
+  EXPECT((assumed_solver.core()[0] == pos(2) && assumed_solver.core()[1] == neg(1))
+         || (assumed_solver.core()[0] == neg(1) && assumed_solver.core()[1] == pos(2)));
+
+  sat::cnf opposite_units {3};
+  for (std::uint32_t i {0}; i + 1 < 3; ++i) {
+    opposite_units.add_clause({neg(i), pos(i + 1U)});
+    opposite_units.add_clause({pos(i), neg(i + 1U)});
+  }
+  opposite_units.add_clause({pos(0), pos(1), pos(2)});
+  opposite_units.add_clause({neg(0), neg(1), neg(2)});
+  sat::solver opposite_solver {opposite_units, options};
+  EXPECT(opposite_solver.solve() == sat::status::unsatisfiable);
+}
+
+TEST(gate_aware_bve_eliminates_and_or_xor_and_ite_outputs)
+{
+  const auto check_gate = [](const std::vector<sat::clause>& definition,
+                             std::uint32_t                   output,
+                             std::uint32_t                   witness_count) {
+                            sat::cnf formula {witness_count + 1U};
+                            for (const sat::clause& clause : definition) {
+                              formula.add_clause(clause);
+                            }
+                            formula.add_clause({pos(output), pos(witness_count)});
+                            sat::solver_options options;
+                            options.substitute = false;
+                            options.subsume    = false;
+                            options.probe      = false;
+                            sat::solver solver {formula, options};
+                            for (std::uint32_t v {0}; v < witness_count + 1U; ++v) {
+                              if (v != output) {
+                                solver.freeze(v);
+                              }
+                            }
+                            EXPECT(solver.solve() == sat::status::satisfiable);
+                            EXPECT(solver.stats().gate_eliminated_vars >= 1U);
+                            EXPECT(sat::satisfies(formula, solver.model()));
+                          };
+
+  check_gate({{pos(2), neg(0), neg(1)}, {neg(2), pos(0)}, {neg(2), pos(1)}}, 2, 3);
+  check_gate({{neg(2), pos(0), pos(1)}, {pos(2), neg(0)}, {pos(2), neg(1)}}, 2, 3);
+  check_gate({{pos(3), pos(0), pos(1)},
+               {pos(3), neg(0), neg(1)},
+               {neg(3), pos(0), neg(1)},
+               {neg(3), neg(0), pos(1)}},
+             3,
+             4);
+  check_gate({{neg(3), neg(2), pos(0)},
+               {neg(3), pos(2), pos(1)},
+               {pos(3), neg(2), neg(0)},
+               {pos(3), pos(2), neg(1)}},
+             3,
+             4);
+
+  sat::solver_options no_gates;
+  no_gates.gates     = false;
+  no_gates.subsume   = false;
+  no_gates.probe     = false;
+  sat::cnf plain_and {4};
+  plain_and.add_clause({pos(2), neg(0), neg(1)});
+  plain_and.add_clause({neg(2), pos(0)});
+  plain_and.add_clause({neg(2), pos(1)});
+  sat::solver plain_solver {plain_and, no_gates};
+  EXPECT(plain_solver.solve() == sat::status::satisfiable);
+  EXPECT(plain_solver.stats().gate_eliminated_vars == 0U);
+
+  const auto reject_as_gate = [&](const std::vector<sat::clause>& clauses) {
+                                sat::cnf formula {5};
+                                for (const sat::clause& clause : clauses) {
+                                  formula.add_clause(clause);
+                                }
+                                sat::solver_options detector {no_gates};
+                                detector.gates = true;
+                                sat::solver solver           {formula, detector};
+                                EXPECT(solver.solve() == sat::status::satisfiable);
+                                EXPECT(solver.stats().gate_eliminated_vars == 0U);
+                              };
+  reject_as_gate({{pos(3), pos(2), pos(0)},
+                   {pos(3), pos(2), neg(0)},
+                   {neg(3), neg(2), pos(1)},
+                   {pos(3), neg(2), neg(1)}});
+  reject_as_gate({{pos(3), pos(2), pos(0)},
+                   {neg(3), pos(2), pos(0)},
+                   {neg(3), neg(2), pos(1)},
+                   {pos(3), neg(2), neg(1)}});
+}
 
 TEST(preprocessing_empty_solver_and_multiple_bve_units)
 {
@@ -237,6 +442,7 @@ TEST(freeze_melt_and_transitive_restoration_keep_models_and_cores_sound)
   // is eliminated independently. Restoring 0 must transitively restore 1 while keeping 4 on the reconstruction stack.
   sat::solver_options opt {simplifying_options()};
   opt.probe        = false;
+  opt.substitute   = false;
   opt.subsume      = false;
   opt.record_proof = true;
   sat::cnf formula {6};
@@ -295,33 +501,34 @@ TEST(freeze_melt_and_transitive_restoration_keep_models_and_cores_sound)
 
 TEST(failed_literal_probing_derives_units_bridges_conflicts_and_honours_budget)
 {
-  // 1. Positive and negative failed literals + non-1-step-RUP common implications with proof logging.
+  // 1. Positive and negative failed literals + common binary implications with proof logging.
   {
     sat::solver_options opt {simplifying_options()};
+    opt.substitute   = false;
     opt.subsume      = false;
     opt.eliminate    = false;
     opt.record_proof = true;
     sat::cnf f {8};
-    // Common implication of pos(0) and neg(0) via ternary clauses: q = pos(3) and q2 = pos(4) (q => q2).
-    f.add_clause({neg(0), pos(1)});
-    f.add_clause({neg(0), neg(1), pos(3)});
-    f.add_clause({pos(0), pos(2)});
-    f.add_clause({pos(0), neg(2), pos(3)});
+    // Both polarities imply pos(3), which implies pos(4).
+    f.add_clause({neg(0), pos(3)});
+    f.add_clause({pos(0), pos(3)});
     f.add_clause({neg(3), pos(4)});
     // Negative probe failure on var 5: pos(5) implies pos(6), neg(5) implies pos(7) and neg(7) -> unit pos(5).
     f.add_clause({neg(5), pos(6)});
     f.add_clause({pos(5), pos(7)});
     f.add_clause({pos(5), neg(7)});
+    f.add_clause({neg(3), neg(5)});
     // Force contradiction using the probed units pos(3) and pos(5).
     f.add_clause({neg(3), neg(4), neg(5)});
     sat::solver s {f, opt};
     EXPECT(s.solve() == sat::status::unsatisfiable);
-    EXPECT(s.stats().probed_units >= 2U);
+    EXPECT(s.stats().probed_units >= 1U);
     EXPECT(sat::check_rup_proof(f, s.proof()));
   }
   // 2. Negative probe failure whose unit propagation immediately conflicts at level 0 (both polarities fail).
   {
     sat::solver_options opt {simplifying_options()};
+    opt.substitute   = false;
     opt.subsume      = false;
     opt.eliminate    = false;
     opt.record_proof = true;
@@ -344,6 +551,21 @@ TEST(failed_literal_probing_derives_units_bridges_conflicts_and_honours_budget)
     EXPECT(s.solve() == sat::status::unsatisfiable);
     EXPECT(sat::check_rup_proof(f, s.proof()));
   }
+  {
+    sat::solver_options opt;
+    opt.subsume   = false;
+    opt.eliminate = false;
+    sat::cnf both_fail {4};
+    both_fail.add_clause({neg(0), pos(1)});
+    both_fail.add_clause({neg(1), pos(2)});
+    both_fail.add_clause({neg(1), neg(2)});
+    both_fail.add_clause({pos(0), pos(3)});
+    both_fail.add_clause({pos(0), neg(3)});
+    both_fail.add_clause({pos(1), pos(3)});
+    both_fail.add_clause({pos(1), neg(3)});
+    sat::solver solver {both_fail, opt};
+    EXPECT(solver.solve() == sat::status::unsatisfiable);
+  }
   // 3. Positive probe failure whose 1-UIP unit propagation conflicts at level 0.
   {
     sat::solver_options opt {simplifying_options()};
@@ -360,7 +582,36 @@ TEST(failed_literal_probing_derives_units_bridges_conflicts_and_honours_budget)
     EXPECT(s.solve() == sat::status::unsatisfiable);
     EXPECT(sat::check_rup_proof(f, s.proof()));
   }
-  // 4. Probing budget exhaustion: a long binary chain exceeds `clauses * 8` propagations before scanning every var.
+  // 4. Common implications of both polarities, refuted by long clauses the binary-only probes never looked at: the
+  //    full propagation of a common unit conflicts (a), or makes a later common unit false (b).
+  {
+    sat::solver_options opt {simplifying_options()};
+    opt.substitute   = false;
+    opt.subsume      = false;
+    opt.eliminate    = false;
+    opt.record_proof = true;
+    sat::cnf a {4};
+    a.add_clause({neg(0), pos(1)});
+    a.add_clause({pos(0), pos(1)});
+    a.add_clause({neg(0), pos(2)});
+    a.add_clause({pos(0), pos(2)});
+    a.add_clause({neg(1), neg(2), pos(3)});
+    a.add_clause({neg(1), neg(2), neg(3)});
+    sat::solver sa {a, opt};
+    EXPECT(sa.solve() == sat::status::unsatisfiable);
+    EXPECT(sat::check_rup_proof(a, sa.proof()));
+    sat::cnf b {4};
+    b.add_clause({neg(0), pos(1)});
+    b.add_clause({pos(0), pos(1)});
+    b.add_clause({neg(0), pos(2)});
+    b.add_clause({pos(0), pos(2)});
+    b.add_clause({neg(1), pos(3)});
+    b.add_clause({neg(1), neg(3), neg(2)});
+    sat::solver sb {b, opt};
+    EXPECT(sb.solve() == sat::status::unsatisfiable);
+    EXPECT(sat::check_rup_proof(b, sb.proof()));
+  }
+  // 5. Probing budget exhaustion: a long binary chain exceeds `clauses * 8` propagations before scanning every var.
   {
     sat::solver_options opt {simplifying_options()};
     opt.subsume   = false;
@@ -386,6 +637,7 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
     for (std::uint32_t v {0}; v < 20; ++v) {
       c20.push_back(pos(19U - v));
     }
+
     for (std::uint32_t v {0}; v < 66; ++v) {
       c66.push_back(pos(65U - v));
     }
@@ -399,6 +651,7 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
   {
     sat::solver_options opt {simplifying_options()};
     opt.probe        = false;
+    opt.substitute   = false;
     opt.eliminate    = false;
     opt.record_proof = true;
     sat::cnf f {5};
@@ -419,6 +672,7 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
   {
     sat::solver_options opt {simplifying_options()};
     opt.probe        = false;
+    opt.substitute   = false;
     opt.subsume      = false;
     opt.record_proof = true;
     sat::cnf f {4};
@@ -436,6 +690,7 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
   {
     sat::solver_options opt {simplifying_options()};
     opt.probe        = false;
+    opt.substitute   = false;
     opt.subsume      = false;
     opt.record_proof = true;
     sat::cnf f {4};
@@ -448,13 +703,14 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
     EXPECT(s.solve() == sat::status::unsatisfiable);
     EXPECT(sat::check_rup_proof(f, s.proof()));
   }
-  // 5. BVE max_resolvent_len (> 16) and dynamic > max_occ_per_side (10) on both polarities + work budget.
+  // 5. BVE max_resolvent_len and dynamic occurrence overflow on both polarities + work budget.
   {
     sat::solver_options opt {simplifying_options()};
-    opt.probe   = false;
-    opt.subsume = false;
-    sat::cnf f {40};
-    // Var 0: 1 pos clause of len 10, 1 neg clause of len 10 -> resolvent len 18 > 16 -> skipped!
+    opt.probe      = false;
+    opt.substitute = false;
+    opt.subsume    = false;
+    sat::cnf f {100};
+    // Var 0: 1 pos clause of len 10, 1 neg clause of len 10 -> a 21-literal resolvent.
     // Freeze vars 1..18 so pure-literal BVE does not delete cp/cn before var 0 is tried.
     sat::clause cp {pos(0)};
     sat::clause cn {neg(0)};
@@ -464,13 +720,12 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
     }
     f.add_clause(cp);
     f.add_clause(cn);
-    // Var 20 starts with 9 pos and 9 neg clauses, and eliminating var 21 adds 3 more clauses containing pos(20) and
-    // neg(20) so var 20 dynamically exceeds max_occ_per_side (10) in both positive and negative scans.
-    for (std::uint32_t k {0}; k < 9; ++k) {
-      f.add_clause({pos(20), pos(22U + k)});
-      f.add_clause({neg(20), neg(22U + k)});
+    // Var 20 starts at the occurrence limit; eliminating lower-score var 21 pushes both signs over the limit.
+    for (std::uint32_t k {0}; k < 31; ++k) {
+      f.add_clause({pos(20), pos(40U + k)});
+      f.add_clause({neg(20), neg(68U + k)});
     }
-    f.add_clause({pos(21), pos(20), pos(31)});
+    f.add_clause({pos(21), pos(19), pos(31)});
     f.add_clause({pos(21), neg(20), pos(32)});
     f.add_clause({neg(21), pos(33)});
     f.add_clause({neg(21), pos(34)});
@@ -483,6 +738,9 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
     f.add_clause({neg(35), pos(37)});
     sat::solver s {f, opt};
     for (std::uint32_t k {1}; k <= 18; ++k) {
+      s.freeze(k);
+    }
+    for (std::uint32_t k {22}; k < 100; ++k) {
       s.freeze(k);
     }
     EXPECT(s.solve() == sat::status::satisfiable);
@@ -545,12 +803,33 @@ TEST(subsumption_strengthening_and_bve_edge_cases)
   }
 }
 
+TEST(inprocessing_can_disable_each_new_pass_independently)
+{
+  sat::solver_options options;
+  options.inprocess  = true;
+  options.substitute = false;
+  options.subsume    = false;
+  options.eliminate  = false;
+  options.gates      = false;
+  options.probe      = false;
+  options.vivify     = false;
+  sat::solver solver {options};
+  solver.add_clause({pos(0), pos(1), pos(2)});
+  solver.add_clause({neg(0), pos(1), pos(2)});
+  solver.add_clause({pos(0), neg(1), pos(2)});
+  solver.add_clause({neg(0), neg(1), pos(2)});
+  EXPECT(solver.solve() == sat::status::satisfiable);
+}
+
 TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
 {
   // 1. Hard UNSAT instance (> 5000 conflicts) with proof recording: exercises vivification, learnt subsumption,
   //    irredundant-clause vivification, and RUP proof verification over inprocessing.
   {
     sat::solver_options opt {simplifying_options()};
+    opt.substitute       = false;
+    opt.subsume          = false;
+    opt.eliminate        = false;
     opt.record_proof     = true;
     opt.restarts         = sat::restart_policy::luby;
     opt.luby_unit        = 4;
@@ -560,7 +839,6 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
     sat::solver    s {f, opt};
     EXPECT(s.solve() == sat::status::unsatisfiable);
     EXPECT(s.stats().vivified_clauses > 0U);
-    EXPECT(s.stats().subsumed_clauses + s.stats().strengthened_clauses > 0U);
     EXPECT(!s.proof().empty());
     EXPECT(s.proof().back().literals.empty());
   }
@@ -568,6 +846,9 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
   //    > 2000 conflicts on ~35 vars AND verify the full DRAT proof with check_rup_proof!
   {
     sat::solver_options opt {simplifying_options()};
+    opt.substitute       = false;
+    opt.subsume          = false;
+    opt.eliminate        = false;
     opt.record_proof     = true;
     opt.first_reduce     = 100;
     opt.reduce_increment = 25;

@@ -16,9 +16,11 @@
  *        bounded vivification of core and tier-2 learnt clauses at each entry. Learnt clauses are managed in three
  *        tiers: the glue core (LBD ≤ 2), kept and demoted to tier 2 once idle; tier 2 (LBD ≤ 6), kept for two
  *        reductions after each conflict use and otherwise placed behind the local tier; and the local tier, reduced
- *        by activity. Bounded variable elimination runs once before the first solve by default; failed-literal
- *        probing, subsumption and inprocessing remain opt-in. Amortised root simplification and dirty-literal watch
- *        sweeping keep both small combinatorial and large industrial formulas fast. Assumptions, incremental clause
+ *        by activity. Before the first solve, preprocessing by default substitutes equivalent literals (strongly
+ *        connected components of the binary implication graph), probes failed literals and common implications over
+ *        binary clauses, and runs bounded variable elimination, gate-aware for AND, OR, XOR and if-then-else
+ *        definitions; subsumption and inprocessing remain opt-in. Amortised root simplification and dirty-literal
+ *        watch sweeping keep both small combinatorial and large industrial formulas fast. Assumptions, incremental clause
  *        addition, a conflict budget, the failed-assumption core and a DRAT proof make it a building block for the
  *        layers above.
  */
@@ -84,9 +86,12 @@ namespace logical::sat {
     bool           preprocess       {true};                    //!< Whether to simplify before the first solve (on by default;
                                                                //!< off during constant evaluation).
     bool           inprocess        {false};                   //!< Whether to simplify during search (off by default).
-    bool           probe            {false};                   //!< Whether to run failed-literal probing.
+    bool           substitute       {true};                    //!< Whether to substitute equivalent literals found in the
+                                                               //!< binary implication graph.
+    bool           probe            {true};                    //!< Whether to run failed-literal probing.
     bool           subsume          {false};                   //!< Whether to run subsumption and self-subsuming strengthening.
     bool           eliminate        {true};                    //!< Whether to run bounded variable elimination (BVE).
+    bool           gates            {true};                    //!< Whether BVE detects functional gates.
     bool           vivify           {true};                    //!< Whether to vivify clauses: low-LBD learnt clauses at
                                                                //!< stable-mode entries, and learnt and irredundant
                                                                //!< clauses during inprocessing.
@@ -106,10 +111,12 @@ namespace logical::sat {
     std::uint64_t reductions           {0}; //!< Reductions of the learnt-clause database.
     std::uint64_t learnt_literals      {0}; //!< Literals in learnt clauses, after minimisation.
     std::uint64_t minimised_literals   {0}; //!< Literals removed from learnt clauses by minimisation.
+    std::uint64_t substituted_vars     {0}; //!< Variables substituted by binary implication SCCs.
     std::uint64_t probed_units         {0}; //!< Root units found by failed-literal probing.
     std::uint64_t subsumed_clauses     {0}; //!< Clauses removed by subsumption.
     std::uint64_t strengthened_clauses {0}; //!< Clauses shortened by self-subsuming strengthening.
     std::uint64_t eliminated_vars      {0}; //!< Variables eliminated by bounded variable elimination.
+    std::uint64_t gate_eliminated_vars {0}; //!< Variables eliminated with gate-aware BVE.
     std::uint64_t vivified_clauses     {0}; //!< Clauses shortened or subsumed by vivification.
   };
 
@@ -117,6 +124,81 @@ namespace logical::sat {
   inline constexpr std::uint64_t unlimited {~std::uint64_t {0}};
 
   namespace detail {
+
+    //! \brief Computes strongly connected components with an iterative Tarjan traversal.
+    [[nodiscard]] constexpr std::vector<std::uint32_t>
+    strongly_connected_components(const std::vector<std::vector<std::uint32_t>>& graph)
+    {
+      constexpr std::uint32_t unvisited {~std::uint32_t {0}};
+      struct frame
+      {
+        std::uint32_t vertex {0};
+        std::uint32_t edge   {0};
+      };
+      const auto                 n {static_cast<std::uint32_t>(graph.size())};
+      std::vector<std::uint32_t> index(n, unvisited);
+      std::vector<std::uint32_t> low(n, 0);
+      std::vector<std::uint32_t> component(n, unvisited);
+      std::vector<std::uint32_t> stack;
+      std::vector<std::uint8_t>  on_stack(n, 0);
+      std::vector<frame>         dfs;
+      std::uint32_t              next_index     {0};
+      std::uint32_t              next_component {0};
+      stack.reserve(n);
+      dfs.reserve(n);
+      for (std::uint32_t root {0}; root < n; ++root) {
+        if (index[root] != unvisited) {
+          continue;
+        }
+        index[root]    = next_index;
+        low[root]      = next_index;
+        ++next_index;
+        stack.push_back(root);
+        on_stack[root]               = 1;
+        dfs.push_back(frame {.vertex = root});
+        while (!dfs.empty()) {
+          frame&        current  {dfs.back()};
+          const auto    vertex   {current.vertex};
+          const auto&   edges    {graph[vertex]};
+          if (current.edge < edges.size()) {
+            const std::uint32_t next {edges[current.edge++]};
+            if (index[next] == unvisited) {
+              index[next]    = next_index;
+              low[next]      = next_index;
+              ++next_index;
+              stack.push_back(next);
+              on_stack[next]               = 1;
+              dfs.push_back(frame {.vertex = next});
+            }
+            else if (on_stack[next] != 0) {
+              low[vertex] = std::min(low[vertex], index[next]);
+            }
+            continue;
+          }
+          dfs.pop_back();
+          if (low[vertex] == index[vertex]) {
+            std::uint32_t member {stack.back()};
+            while (member != vertex) {
+              member            = stack.back();
+              stack.pop_back();
+              on_stack[member]  = 0;
+              component[member] = next_component;
+              member            = stack.back();
+            }
+            member = stack.back();
+            stack.pop_back();
+            on_stack[member]  = 0;
+            component[member] = next_component;
+            ++next_component;
+          }
+          if (!dfs.empty() && on_stack[vertex] != 0) {
+            const std::uint32_t parent {dfs.back().vertex};
+            low[parent] = std::min(low[parent], low[vertex]);
+          }
+        }
+      }
+      return component;
+    }
 
     //! \brief The `index`-th term (from 0) of the Luby sequence 1 1 2 1 1 2 4 1 1 2 1 1 2 4 8 …
     [[nodiscard]] constexpr std::uint64_t luby(std::uint64_t index) noexcept
@@ -263,9 +345,10 @@ namespace logical::sat {
     constexpr void freeze(std::uint32_t variable)
     {
       reserve_var(variable);
-      frozen_[variable] |= user_frozen_bit;
-      if (ok_ && eliminated_[variable] != 0) {
-        restore_variables(std::span<const std::uint32_t> {&variable, 1});
+      const std::uint32_t active {substitution_[variable].var()};
+      frozen_[active] |= user_frozen_bit;
+      if (ok_ && eliminated_[active] != 0) {
+        restore_variables(std::span<const std::uint32_t> {&active, 1});
       }
     }
 
@@ -277,7 +360,7 @@ namespace logical::sat {
     constexpr void melt(std::uint32_t variable) noexcept
     {
       if (variable < frozen_.size()) {
-        frozen_[variable] &= static_cast<std::uint8_t>(~user_frozen_bit);
+        frozen_[substitution_[variable].var()] &= static_cast<std::uint8_t>(~user_frozen_bit);
       }
     }
 
@@ -288,7 +371,11 @@ namespace logical::sat {
      */
     [[nodiscard]] constexpr bool is_frozen(std::uint32_t variable) const noexcept
     {
-      return variable < frozen_.size() && frozen_[variable] != 0;
+      if (variable >= frozen_.size()) {
+        return false;
+      }
+      const std::uint32_t active {substitution_[variable].var()};
+      return frozen_[active] != 0;
     }
 
     /*!
@@ -350,13 +437,17 @@ namespace logical::sat {
         attach(ref);
         return true;
       }
-      restore_literals(literals);
+      clause mapped(literals.begin(), literals.end());
+      for (literal& l : mapped) {
+        l = substitute_literal(l);
+      }
+      restore_literals(mapped);
       if (has_solved_) {
-        for (const literal l : literals) {
+        for (const literal l : mapped) {
           frozen_[l.var()] |= auto_frozen_bit;
         }
       }
-      return add_clause_raw(literals);
+      return add_clause_raw(mapped);
     }
 
     /*!
@@ -410,10 +501,14 @@ namespace logical::sat {
       core_.clear();
       for (const literal l : assumptions) {
         reserve_var(l.var());
-        frozen_[l.var()] |= auto_frozen_bit;
+        frozen_[substitution_[l.var()].var()] |= auto_frozen_bit;
       }
-      restore_literals(assumptions);
-      assumptions_.assign(assumptions.begin(), assumptions.end());
+      assumptions_original_.assign(assumptions.begin(), assumptions.end());
+      assumptions_.resize(assumptions.size());
+      for (std::size_t k {0}; k < assumptions.size(); ++k) {
+        assumptions_[k] = substitute_literal(assumptions[k]);
+      }
+      restore_literals(assumptions_);
       // A budget slice that returned `unknown` resumes with its per-query limits intact; a fresh query resets its
       // restart counters and sizes the learnt-clause cap to the formula so repeated solves stay cache-resident.
       if (!continued_) {
@@ -446,6 +541,13 @@ namespace logical::sat {
       status answer {status::unsatisfiable};
       if (ok_ && !preprocessed_ && preprocessing()) {
         preprocess();
+      }
+      if (ok_ && preprocessed_) {
+        for (std::size_t k {0}; k < assumptions_original_.size(); ++k) {
+          assumptions_[k]                 = substitute_literal(assumptions_original_[k]);
+          frozen_[assumptions_[k].var()] |= auto_frozen_bit;
+        }
+        restore_literals(assumptions_);
       }
       has_solved_ = true;
       if (ok_) {
@@ -576,8 +678,9 @@ namespace logical::sat {
     //! \brief One eliminated clause on the reconstruction stack, with the eliminated literal that witnesses it.
     struct extend_entry
     {
-      literal witness {};
+      literal witness    {};
       clause  lits;
+      bool    equivalent {false};
     };
 
     //! \brief One entry of a literal's occurrence list during subsumption / BVE, carrying the clause's signature.
@@ -643,6 +746,13 @@ namespace logical::sat {
                                         std::uint32_t k) const
     {
       return literal {arena_[c + header_words + k]};
+    }
+
+    //! \brief Maps a literal through the cumulative equivalent-literal substitutions.
+    [[nodiscard]] constexpr literal substitute_literal(literal l) const noexcept
+    {
+      const literal mapped {substitution_[l.var()]};
+      return literal {mapped.code ^ (l.code & 1U)};
     }
 
     //! \brief The literals of clause `c`, as a new vector.
@@ -831,6 +941,7 @@ namespace logical::sat {
         seen_.push_back(0);
         frozen_.push_back(0);
         eliminated_.push_back(0);
+        substitution_.push_back(literal::positive(fresh));
         values_.push_back(0);
         values_.push_back(0);
         lit_marks_.push_back(0);
@@ -1350,6 +1461,7 @@ namespace logical::sat {
       core_.clear();
       core_.push_back(p);
       if (decision_level() == 0) {
+        remap_core();
         return;
       }
       seen_[p.var()] = 1;
@@ -1374,6 +1486,7 @@ namespace logical::sat {
         seen_[v] = 0;
       }
       seen_[p.var()] = 0;
+      remap_core();
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -1455,6 +1568,131 @@ namespace logical::sat {
       return true;
     }
 
+    //! \brief Substitutes literal SCC representatives in one clause database and logs valid DRAT additions/deletions.
+    constexpr bool rewrite_substituted_clauses(std::vector<std::uint32_t>& database)
+    {
+      std::vector<std::uint32_t> rewritten;
+      std::vector<std::uint32_t> to_delete;
+      std::vector<literal>       units;
+      rewritten.reserve(database.size());
+      to_delete.reserve(database.size());
+      for (const std::uint32_t c : database) {
+        scratch_.clear();
+        bool changed {false};
+        for (std::uint32_t k {0}; k < size_of(c); ++k) {
+          const literal old_lit {lit(c, k)};
+          const literal new_lit {substitute_literal(old_lit)};
+          changed = changed || new_lit != old_lit;
+          scratch_.push_back(new_lit);
+        }
+        if (!changed) {
+          rewritten.push_back(c);
+          continue;
+        }
+        std::ranges::sort(scratch_);
+        const auto duplicates {std::ranges::unique(scratch_)};
+        scratch_.erase(duplicates.begin(), duplicates.end());
+        bool        tautology {false};
+        bool        have_prev {false};
+        literal     prev      {};
+        for (const literal l : scratch_) {
+          if ((static_cast<unsigned>(have_prev) * static_cast<unsigned>(l == ~prev)) != 0U) {
+            tautology = true;
+            break;
+          }
+          prev      = l;
+          have_prev = true;
+        }
+        static_cast<void>(std::erase_if(scratch_, [this](literal l) { return values_[l.code] != 0; }));
+        to_delete.push_back(c);
+        if (tautology) {
+          continue;
+        }
+        log_addition(scratch_);
+        if (scratch_.size() == 1) {
+          units.push_back(scratch_[0]);
+          continue;
+        }
+        const std::uint32_t ref {allocate(scratch_, false, 0U)};
+        rewritten.push_back(ref);
+        attach(ref);
+      }
+      for (const std::uint32_t c : to_delete) {
+        remove_clause(c);
+      }
+      for (const literal unit : units) {
+        if (values_[unit.code] > 0) {
+          continue;
+        }
+        assign(unit, no_clause);
+        if (propagate() != no_clause) {
+          ok_ = false;
+          log_addition({});
+          return false;
+        }
+      }
+      database = std::move(rewritten);
+      return ok_;
+    }
+
+    //! \brief Finds binary implication SCCs, canonicalises their literals, and records model reconstruction.
+    constexpr bool substitute_binary_sccs()
+    {
+      const std::uint32_t                     literal_count {std::uint32_t {2} *num_vars()};
+      std::vector<std::vector<std::uint32_t>> graph(literal_count);
+      for (const std::uint32_t c : clauses_) {
+        if (size_of(c) == 2) {
+          const literal a {lit(c, 0)};
+          const literal b {lit(c, 1)};
+          graph[(~a).code].push_back(b.code);
+          graph[(~b).code].push_back(a.code);
+        }
+      }
+      const std::vector<std::uint32_t> component {detail::strongly_connected_components(graph)};
+      if (component.empty()) {
+        return true;
+      }
+      std::uint32_t component_count {0};
+      for (const std::uint32_t c : component) {
+        component_count = std::max(component_count, c + 1U);
+      }
+      std::vector<std::uint32_t> representative(component_count, ~std::uint32_t {0});
+      for (std::uint32_t code {0}; code < literal_count; ++code) {
+        const std::uint32_t c {component[code]};
+        representative[c] = std::min(representative[c], code);
+        if (component[code] == component[code ^ 1U]) {
+          ok_ = false;
+          log_addition(clause {literal::positive(code >> 1U)});
+          log_addition({});
+          return false;
+        }
+      }
+      bool changed {false};
+      for (std::uint32_t v {0}; v < num_vars(); ++v) {
+        if (eliminated_[v] != 0) {
+          continue;
+        }
+        const literal positive {literal::positive(v)};
+        const literal target   {literal {representative[component[positive.code]]}};
+        if (target == positive) {
+          continue;
+        }
+        changed = true;
+        extend_stack_.push_back(
+          extend_entry {.witness = positive, .lits = clause {target}, .equivalent = true});
+        substitution_[v]         = target;
+        eliminated_[v]           = 1;
+        ++stats_.substituted_vars;
+      }
+      if (!changed) {
+        return true;
+      }
+      if (!rewrite_substituted_clauses(clauses_)) {
+        return false;
+      }
+      return true;
+    }
+
     //! \brief Restores all eliminated variables in `vars` and the transitive closure of eliminated variables appearing
     //!        in their saved clauses, in a single chronological pass over `extend_stack_`.
     constexpr void restore_variables(std::span<const std::uint32_t> vars)
@@ -1464,9 +1702,11 @@ namespace logical::sat {
         to_restore[v] = 1;
       }
       std::vector<clause> restored;
-      std::size_t         kept {0};
-      for (std::size_t idx {0}; idx < extend_stack_.size(); ++idx) {
-        const std::uint32_t w {extend_stack_[idx].witness.var()};
+      for (const extend_entry& entry : extend_stack_) {
+        if (entry.equivalent) {
+          continue;
+        }
+        const std::uint32_t w {entry.witness.var()};
         if (to_restore[w] != 0) {
           if (eliminated_[w] != 0) {
             eliminated_[w]  = 0;
@@ -1475,22 +1715,21 @@ namespace logical::sat {
               heap_insert(w);
             }
           }
-          for (const literal l : extend_stack_[idx].lits) {
+          for (const literal l : entry.lits) {
             if (eliminated_[l.var()] != 0) {
               to_restore[l.var()] = 1;
             }
           }
-          restored.push_back(std::move(extend_stack_[idx].lits));
-        }
-        else {
-          if (kept != idx) {
-            extend_stack_[kept] = std::move(extend_stack_[idx]);
-          }
-          ++kept;
+          restored.push_back(entry.lits);
         }
       }
-      extend_stack_.resize(kept);
-      for (const clause& c : restored) {
+      std::erase_if(extend_stack_, [&](const extend_entry& entry) {
+                      return !entry.equivalent && to_restore[entry.witness.var()] != 0;
+                    });
+      for (clause& c : restored) {
+        for (literal& l : c) {
+          l = substitute_literal(l);
+        }
         static_cast<void>(add_clause_raw(c));
       }
     }
@@ -1517,6 +1756,11 @@ namespace logical::sat {
     {
       for (std::size_t idx {extend_stack_.size()}; idx > 0; --idx) {
         const extend_entry& entry {extend_stack_[idx - 1]};
+        if (entry.equivalent) {
+          const literal source {entry.lits[0]};
+          model_[entry.witness.var()] = model_[source.var()] != source.sign();
+          continue;
+        }
         bool                sat   {false};
         for (const literal l : entry.lits) {
           if (model_[l.var()] != l.sign()) {
@@ -1652,10 +1896,9 @@ namespace logical::sat {
         const std::uint32_t* lits {arena + conflict + header_words};
         for (std::uint32_t k {0}; k < size; ++k) {
           const std::uint32_t v {literal {lits[k]}.var()};
-          if (seen[v] == 0 && levels[v] > 0) {
-            seen[v] = 1;
-            ++paths;
-          }
+          const bool          added { (static_cast<unsigned>(seen[v] == 0) * static_cast<unsigned>(levels[v] > 0)) != 0U};
+          seen[v] |= static_cast<std::uint8_t>(added);
+          paths   += static_cast<std::uint32_t>(added);
         }
         if (have_p) {
           seen[p.var()] = 0;
@@ -1679,6 +1922,12 @@ namespace logical::sat {
     constexpr bool assign_probed_unit(literal u)
     {
       log_addition(clause {u});
+      return assign_probed_unit_logged(u);
+    }
+
+    //! \brief Assigns the level-0 unit `u`, already in the proof, and propagates it fully.
+    constexpr bool assign_probed_unit_logged(literal u)
+    {
       assign(u, no_clause);
       if (propagate() != no_clause) {
         ok_ = false;
@@ -1686,6 +1935,25 @@ namespace logical::sat {
         return false;
       }
       return true;
+    }
+
+    //! \brief Propagates a speculative probe through binary implications only, without moving long-clause watches.
+    [[nodiscard]] constexpr std::uint32_t propagate_binary_probe(std::size_t head)
+    {
+      while (head < trail_.size()) {
+        const literal false_lit {~trail_[head++]};
+        ++stats_.propagations;
+        for (const bin_watcher& bin : bin_watches_[false_lit.code]) {
+          const std::int8_t value {values_[bin.implied.code]};
+          if (value < 0) {
+            return bin.ref;
+          }
+          if (value == 0) {
+            assign(bin.implied, bin.ref);
+          }
+        }
+      }
+      return no_clause;
     }
 
     //! \brief Bounded failed-literal probing at level 0: probes binary-incident variables for failed literals and
@@ -1699,7 +1967,7 @@ namespace logical::sat {
       const std::uint64_t  prop_limit {stats_.propagations + prop_budget};
       std::vector<literal> pos_implied;
       std::vector<literal> common;
-      for (std::uint32_t step {0}; step < n && stats_.propagations < prop_limit; ++step) {
+      for (std::uint32_t step {0}; step < n && stats_.propagations < prop_limit && ok_; ++step) {
         const std::uint32_t v {probe_cursor_ % n};
         probe_cursor_ = (v + 1U) % n;
         const literal pos     {literal::positive(v)};
@@ -1717,14 +1985,12 @@ namespace logical::sat {
           const std::size_t base {trail_.size()};
           trail_limits_.push_back(static_cast<std::uint32_t>(base));
           assign(pos, no_clause);
-          const std::uint32_t conflict {propagate()};
+          const std::uint32_t conflict {propagate_binary_probe(base)};
           if (conflict != no_clause) {
             const literal unit {analyze_level1_uip(conflict)};
             cancel_speculative();
             ++stats_.probed_units;
-            if (!assign_probed_unit(unit)) {
-              return false;
-            }
+            static_cast<void>(assign_probed_unit(unit));
             continue;
           }
           if (probe_neg) {
@@ -1739,7 +2005,7 @@ namespace logical::sat {
           const std::size_t base {trail_.size()};
           trail_limits_.push_back(static_cast<std::uint32_t>(base));
           assign(neg, no_clause);
-          const std::uint32_t conflict {propagate()};
+          const std::uint32_t conflict {propagate_binary_probe(base)};
           if (conflict != no_clause) {
             const literal unit {analyze_level1_uip(conflict)};
             for (const literal l : pos_implied) {
@@ -1747,9 +2013,7 @@ namespace logical::sat {
             }
             cancel_speculative();
             ++stats_.probed_units;
-            if (!assign_probed_unit(unit)) {
-              return false;
-            }
+            static_cast<void>(assign_probed_unit(unit));
             continue;
           }
           common.clear();
@@ -1769,21 +2033,28 @@ namespace logical::sat {
               continue;
             }
             // `pos => q` makes `(~pos v q)` RUP; then `neg => q` makes `(q)` RUP from `(~pos v q)`.
-            // By monotonicity of unit propagation, `UP(common) <= UP(pos)`, which did not conflict.
             const clause bridge {neg, q};
             log_addition(bridge);
             log_addition(clause {q});
             if (options_.record_proof) {
               proof_.push_back(proof_step {.deletion = true, .literals = bridge});
             }
-            assign(q, no_clause);
             ++stats_.probed_units;
-            static_cast<void>(propagate());
+            // The probes saw binary clauses only: full propagation of a level-0 unit may still reach a conflict
+            // through long clauses, in which case the formula is unsatisfiable. `q` cannot be false here: an earlier
+            // unit making it false would also have propagated `~q` back through both binary paths to `pos` and
+            // `neg`, a conflict that ended the loop.
+            if (!assign_probed_unit_logged(q)) {
+              break;
+            }
           }
         }
       }
+      if (!ok_) {
+        return false;
+      }
       simplify();
-      return true;
+      return ok_;
     }
 
     //! \brief Adds clause `c` to every literal's occurrence list in `occ`.
@@ -2021,6 +2292,176 @@ namespace logical::sat {
       return true;
     }
 
+    //! \brief Detects a functional gate for `v`; AND/OR use three clauses, while the four-row form covers XOR, ITE
+    //!        and every other two-input Boolean definition.
+    constexpr std::size_t detect_gate(std::uint32_t                              v,
+                                      const std::vector<std::vector<occ_entry>>& occ,
+                                      std::array<std::uint32_t, 4>&              gate) const
+    {
+      const std::array<literal, 2> outputs {literal::positive(v), literal::negative(v)};
+      for (std::size_t side {0}; side < outputs.size(); ++side) {
+        const literal output   {outputs[side]};
+        const literal opposite {outputs[side ^ 1U]};
+        for (const occ_entry& entry : occ[output.code]) {
+          if (is_deleted(entry.ref) || is_learnt(entry.ref) || entry.size != 3) {
+            continue;
+          }
+          const std::uint32_t    c           {entry.ref};
+          std::array<literal, 2> inputs      {};
+          std::size_t            input_count {0};
+          for (std::uint32_t k {0}; k < 3; ++k) {
+            if (lit(c, k) != output) {
+              inputs[input_count++] = lit(c, k);
+            }
+          }
+          std::array<std::uint32_t, 2> binaries {};
+          std::size_t                  found    {0};
+          for (std::size_t i {0}; i < inputs.size(); ++i) {
+            const literal input  {inputs[i]};
+            const literal wanted {~input};
+            for (const occ_entry& binary : occ[opposite.code]) {
+              if (is_deleted(binary.ref) || is_learnt(binary.ref) || binary.size != 2) {
+                continue;
+              }
+              bool has_wanted {false};
+              for (std::uint32_t k {0}; k < 2; ++k) {
+                has_wanted = has_wanted || lit(binary.ref, k) == wanted;
+              }
+              if (has_wanted) {
+                binaries[found++] = binary.ref;
+                break;
+              }
+            }
+            if (found != i + 1U) {
+              break;
+            }
+          }
+          if (found == 2) {
+            gate[0] = c;
+            gate[1] = binaries[0];
+            gate[2] = binaries[1];
+            return 3;
+          }
+        }
+      }
+      std::vector<std::uint32_t> ternaries;
+      for (const literal output : outputs) {
+        for (const occ_entry& entry : occ[output.code]) {
+          if (!is_deleted(entry.ref) && !is_learnt(entry.ref) && entry.size == 3) {
+            ternaries.push_back(entry.ref);
+          }
+        }
+      }
+      for (const std::uint32_t anchor : ternaries) {
+        std::array<std::uint32_t, 2> variables {no_var, no_var};
+        for (std::uint32_t k {0}; k < 3; ++k) {
+          const literal l {lit(anchor, k)};
+          if (l.var() != v) {
+            const std::size_t i {variables[0] == no_var ? 0U : 1U};
+            variables[i] = l.var();
+          }
+        }
+        std::array<std::uint32_t, 4> rows      {no_clause, no_clause, no_clause, no_clause};
+        std::size_t                  row_count {0};
+        for (const std::uint32_t c : ternaries) {
+          std::array<int, 2> input_sign {-1, -1};
+          bool               match      {true};
+          for (std::uint32_t k {0}; k < 3; ++k) {
+            const literal l {lit(c, k)};
+            if (l.var() == v) {
+              continue;
+            }
+            if (l.var() == variables[0]) {
+              input_sign[0] = l.sign() ? 1 : 0;
+            }
+            else if (l.var() == variables[1]) {
+              input_sign[1] = l.sign() ? 1 : 0;
+            }
+            else {
+              match = false;
+            }
+          }
+          if (!match) {
+            continue;
+          }
+          const std::size_t row {static_cast<std::size_t>(input_sign[0] + (2 * input_sign[1]))};
+          if (rows[row] == no_clause) {
+            rows[row] = c;
+            ++row_count;
+          }
+        }
+        if (row_count == 4) {
+          for (std::size_t k {0}; k < 4; ++k) {
+            gate[k] = rows[k];
+          }
+          return 4;
+        }
+      }
+      for (const std::uint32_t anchor : ternaries) {
+        for (const std::uint32_t selector : {lit(anchor, 0).var(), lit(anchor, 1).var(), lit(anchor, 2).var()}) {
+          if (selector == v) {
+            continue;
+          }
+          std::array<std::vector<std::uint32_t>, 2> sides             {};
+          bool                                      all_have_selector {true};
+          for (const std::uint32_t c : ternaries) {
+            bool found {false};
+            for (std::uint32_t k {0}; k < 3; ++k) {
+              const literal l {lit(c, k)};
+              if (l.var() == selector) {
+                sides[l.sign() ? 1U : 0U].push_back(c);
+                found = true;
+                break;
+              }
+            }
+            all_have_selector = all_have_selector && found;
+          }
+          if (!all_have_selector || sides[0].size() != 2 || sides[1].size() != 2) {
+            continue;
+          }
+          bool valid {true};
+          for (const auto& side : sides) {
+            std::uint32_t branch      {no_var};
+            int           output_sign {-1};
+            int           branch_sign {-1};
+            for (const std::uint32_t c : side) {
+              for (std::uint32_t k {0}; k < 3; ++k) {
+                const literal l {lit(c, k)};
+                if (l.var() == v) {
+                  const bool first_output {output_sign < 0};
+                  const auto output_ok    {
+                    static_cast<unsigned>(first_output)
+                    + static_cast<unsigned>(output_sign != static_cast<int>(l.sign()))};
+                  valid       = (static_cast<unsigned>(valid) * static_cast<unsigned>(output_ok != 0U)) != 0U;
+                  output_sign = l.sign() ? 1 : 0;
+                }
+                else if (l.var() != selector) {
+                  const auto variable_ok {
+                    static_cast<unsigned>(branch == no_var) + static_cast<unsigned>(branch == l.var())};
+                  valid = (static_cast<unsigned>(valid) * static_cast<unsigned>(variable_ok != 0U)) != 0U;
+                  const bool first_branch {branch_sign < 0};
+                  const auto branch_ok    {
+                    static_cast<unsigned>(first_branch)
+                    + static_cast<unsigned>(branch_sign != static_cast<int>(l.sign()))};
+                  valid       = (static_cast<unsigned>(valid) * static_cast<unsigned>(branch_ok != 0U)) != 0U;
+                  branch      = l.var();
+                  branch_sign = l.sign() ? 1 : 0;
+                }
+              }
+            }
+          }
+          if (valid) {
+            gate[0] = sides[0][0];
+            gate[1] = sides[0][1];
+            gate[2] = sides[1][0];
+            gate[3] = sides[1][1];
+            return 4;
+          }
+        }
+      }
+      return 0;
+    }
+
     //! \brief Bounded variable elimination (clause distribution with non-increasing clause count and bounded
     //!        resolvent length / literal growth) over unfrozen variables in `touched`.
     constexpr bool run_bve(std::vector<std::vector<occ_entry>>& occ,
@@ -2031,10 +2472,10 @@ namespace logical::sat {
                            std::uint64_t                        work_budget,
                            std::uint64_t&                       eliminated_now)
     {
-      constexpr std::size_t                      max_occ_per_side  {10};
+      constexpr std::size_t                      max_occ_per_side  {32};
       constexpr std::size_t                      max_bve_score     {max_occ_per_side * max_occ_per_side};
-      constexpr std::size_t                      max_resolvent_len {16};
-      constexpr std::size_t                      max_lit_growth    {16};
+      constexpr std::size_t                      max_resolvent_len {32};
+      constexpr std::size_t                      max_lit_growth    {32};
       const std::uint32_t                        n                 {num_vars()};
       const std::vector<occ_entry>* const        occ_data          {occ.data()};
       std::array<std::size_t, max_bve_score + 2> score_offsets     {};
@@ -2068,8 +2509,10 @@ namespace logical::sat {
       for (std::size_t i {0}; i < raw_candidates.size(); ++i) {
         candidates[score_offsets[raw_scores[i]]++] = raw_candidates[i];
       }
-      std::array<std::uint32_t, max_occ_per_side> pos_clauses {};
-      std::array<std::uint32_t, max_occ_per_side> neg_clauses {};
+      std::vector<std::uint32_t> pos_clauses;
+      std::vector<std::uint32_t> neg_clauses;
+      pos_clauses.reserve(max_occ_per_side);
+      neg_clauses.reserve(max_occ_per_side);
       std::vector<literal>                        res_buf;
       std::vector<std::size_t>                    res_ends;
       for (const std::uint32_t v : candidates) {
@@ -2084,40 +2527,39 @@ namespace logical::sat {
         std::size_t p         {0};
         std::size_t q         {0};
         std::size_t orig_lits {0};
-        bool        over_occ  {false};
+        pos_clauses.clear();
+        neg_clauses.clear();
         for (const occ_entry& e : occ_data[pos.code]) {
           if (!is_deleted(e.ref) && !is_learnt(e.ref)) {
-            if (p == max_occ_per_side) {
-              over_occ = true;
-              break;
-            }
-            pos_clauses[p++] = e.ref;
+            pos_clauses.push_back(e.ref);
+            ++p;
             orig_lits       += e.size;
           }
-        }
-        if (over_occ) {
-          continue;
         }
         for (const occ_entry& e : occ_data[neg.code]) {
           if (!is_deleted(e.ref) && !is_learnt(e.ref)) {
-            if (q == max_occ_per_side) {
-              over_occ = true;
-              break;
-            }
-            neg_clauses[q++] = e.ref;
+            neg_clauses.push_back(e.ref);
+            ++q;
             orig_lits       += e.size;
           }
         }
-        if (over_occ || p + q == 0) {
+        if (p + q == 0) {
           continue;
         }
-        const std::size_t          orig_clauses {p + q};
+        std::array<std::uint32_t, 4> gate         {};
+        const std::size_t            gate_size    {options_.gates ? detect_gate(v, occ, gate) : 0U};
+        if (gate_size == 0 && (p > 10U || q > 10U)) {
+          continue;
+        }
+        const std::size_t            orig_clauses    {p + q};
+        const std::size_t            resolvent_limit {gate_size != 0 ? max_resolvent_len : 16U};
+        const std::size_t            growth_limit    {gate_size != 0 ? max_lit_growth : 16U};
         // Zero-allocation dry-run: count non-tautological resolvents and literals before allocating anything.
-        std::size_t                res_count    {0};
-        std::size_t                res_lits     {0};
-        bool                       too_big      {false};
-        const std::uint32_t* const arena        {arena_.data()};
-        std::uint8_t* const        marks        {lit_marks_.data()};
+        std::size_t                res_count         {0};
+        std::size_t                res_lits          {0};
+        bool                       too_big           {false};
+        const std::uint32_t* const arena             {arena_.data()};
+        std::uint8_t* const        marks             {lit_marks_.data()};
         for (std::size_t pi {0}; pi < p; ++pi) {
           const std::uint32_t  cp      {pos_clauses[pi]};
           const std::uint32_t  cp_size {arena[cp]};
@@ -2130,6 +2572,15 @@ namespace logical::sat {
           for (std::size_t ni {0}; ni < q; ++ni) {
             const std::uint32_t  cn        {neg_clauses[ni]};
             ++work;
+            bool cp_gate                   {false};
+            bool cn_gate                   {false};
+            for (std::size_t g {0}; g < gate_size; ++g) {
+              cp_gate = cp_gate || gate[g] == cp;
+              cn_gate = cn_gate || gate[g] == cn;
+            }
+            if (gate_size != 0 && cp_gate == cn_gate) {
+              continue;
+            }
             std::size_t          len       {cp_size - 1U};
             bool                 tautology {false};
             const std::uint32_t  cn_size   {arena[cn]};
@@ -2148,8 +2599,8 @@ namespace logical::sat {
               }
             }
             if (!tautology) {
-              if (len > max_resolvent_len || res_count >= orig_clauses
-                  || res_lits + len > orig_lits + max_lit_growth) {
+              if (len > resolvent_limit || res_count >= orig_clauses
+                  || res_lits + len > orig_lits + growth_limit) {
                 too_big = true;
                 break;
               }
@@ -2183,6 +2634,15 @@ namespace logical::sat {
           }
           for (std::size_t ni {0}; ni < q; ++ni) {
             const std::uint32_t  cn      {neg_clauses[ni]};
+            bool                 cp_gate {false};
+            bool                 cn_gate {false};
+            for (std::size_t g {0}; g < gate_size; ++g) {
+              cp_gate = cp_gate || gate[g] == cp;
+              cn_gate = cn_gate || gate[g] == cn;
+            }
+            if (gate_size != 0 && cp_gate == cn_gate) {
+              continue;
+            }
             const std::size_t    start   {res_buf.size()};
             for (std::uint32_t k {0}; k < cp_size; ++k) {
               if (cp_lits[k] != pos.code) {
@@ -2280,6 +2740,9 @@ namespace logical::sat {
         occ[neg.code].clear();
         eliminated_[v] = 1;
         ++stats_.eliminated_vars;
+        if (gate_size != 0) {
+          ++stats_.gate_eliminated_vars;
+        }
         ++eliminated_now;
         if (!propagate_occ_units(occ, next_subsume, prop_head)) {
           return false;
@@ -2294,6 +2757,13 @@ namespace logical::sat {
                                           bool          do_elim,
                                           std::uint64_t budget)
     {
+      if (options_.substitute && !substitute_binary_sccs()) {
+        return false;
+      }
+      if (!do_subsume && !do_elim) {
+        collect_garbage_if_needed();
+        return true;
+      }
       for (std::vector<bin_watcher>& list : bin_watches_) {
         list.clear();
       }
@@ -2405,12 +2875,14 @@ namespace logical::sat {
           return;
         }
       }
-      if (options_.subsume || options_.eliminate) {
+      if (options_.substitute || options_.subsume || options_.eliminate) {
         const std::uint64_t occ_budget {std::clamp<std::uint64_t>(std::uint64_t {clauses_.size()} *64U, 20000U, 2000000U)};
         static_cast<void>(run_occ_simplification(options_.subsume, options_.eliminate, occ_budget));
       }
-      last_bve_trail_    = trail_.size();
-      last_vivify_trail_ = trail_.size();
+      last_bve_trail_          = trail_.size();
+      last_vivify_trail_       = trail_.size();
+      last_inprocess_props_    = stats_.propagations;
+      last_learn_vivify_props_ = stats_.propagations;
     }
 
     //! \brief Propagates during vivification, skipping clause `ignored` and any clause already marked deleted.
@@ -2536,6 +3008,21 @@ namespace logical::sat {
         }
         seen_[v] = 0;
       }
+    }
+
+    //! \brief Maps a core over canonical assumptions back to the caller's original assumption literals.
+    constexpr void remap_core()
+    {
+      std::vector<literal> original;
+      original.reserve(core_.size());
+      for (const literal c : core_) {
+        std::size_t k {0};
+        while (assumptions_[k] != c) {
+          ++k;
+        }
+        original.push_back(assumptions_original_[k]);
+      }
+      core_ = std::move(original);
     }
 
     //! \brief Assigns a unit discovered during vivification at level 0, propagates it (ignoring deleted clauses), and
@@ -2813,7 +3300,9 @@ namespace logical::sat {
       const bool do_elim {options_.eliminate
                           && (trail_.size() > last_bve_trail_ || irred_changes_ >= last_bve_irred_ + 8U)};
       const bool do_sub  {options_.subsume};
-      if (do_sub || do_elim) {
+      const bool do_occ  {static_cast<unsigned>(options_.substitute) + static_cast<unsigned>(do_sub)
+                          + static_cast<unsigned>(do_elim) != 0U};
+      if (do_occ) {
         const std::uint64_t occ_budget {std::clamp<std::uint64_t>(delta_props / 8U, 10000U, 400000U)};
         if (!run_occ_simplification(do_sub, do_elim, occ_budget)) {
           return false;
@@ -3251,6 +3740,7 @@ namespace logical::sat {
     std::vector<std::uint8_t>             seen_;
     std::vector<std::uint8_t>             frozen_;
     std::vector<std::uint8_t>             eliminated_;
+    std::vector<literal>                  substitution_;
     std::vector<std::uint8_t>             lit_marks_;
     std::vector<literal>                  trail_;
     std::vector<std::uint32_t>            trail_limits_;
@@ -3303,6 +3793,7 @@ namespace logical::sat {
     std::size_t                           last_vivify_trail_       {0};
     std::vector<extend_entry>             extend_stack_;
     std::vector<literal>                  assumptions_;
+    std::vector<literal>                  assumptions_original_;
     std::vector<bool>                     model_;
     std::vector<literal>                  core_;
     std::vector<proof_step>               proof_;

@@ -390,6 +390,8 @@ namespace logical_binding {
                           put("reductions", s.reductions);
                           put("learnt_literals", s.learnt_literals);
                           put("minimised_literals", s.minimised_literals);
+                          put("substituted_vars", s.substituted_vars);
+                          put("gate_eliminated_vars", s.gate_eliminated_vars);
                           put("variables", self.solver.num_vars());
                           put("clauses", self.solver.num_clauses());
                           put("learnts", self.solver.num_learnts());

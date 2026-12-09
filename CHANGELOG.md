@@ -9,6 +9,16 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Changed
 
+- **SAT preprocessing** (`logical::sat::solver`): before the first solve, the default preprocessing now also
+  substitutes equivalent literals (strongly connected components of the binary implication graph, with model
+  reconstruction and DRAT steps), probes failed literals and the common implications of both polarities over binary
+  clauses (`probe` is now on by default), and makes bounded variable elimination gate-aware: a variable defined by an
+  AND, OR, XOR or if-then-else gate is eliminated by resolving the gate against the rest, under wider bounds. New
+  options `substitute` and `gates` (both on) and statistics `substituted_vars` and `gate_eliminated_vars`;
+  `sat_runner` takes `--no-substitute` and `--no-gates`. On the lab container (120 s): SAT Competition group 19
+  solved instead of 18 (PRP_20_50), PAR-2 3158 s instead of 3351 s, 0.95x the time in geometric mean on the
+  instances both solve (intel046 97 s to 46 s, E02F17 25 s to 15 s, velev-vliw-b8 7.4 s to 11.4 s); the main and
+  held-out groups, all solved in milliseconds to seconds, take 1.06x and 1.05x the time. Every model checked.
 - **Benchmark runner** (`csp_runner`): following a model's search annotations, Luby restarts now use a unit of 1000
   failures instead of 100 (free search keeps 100), and `--restart-scale` sets it. On the lab box (60 s, the 25 main
   and 16 held-out MiniZinc instances): 31 finished instead of 30 (peacable_queens n7 proved optimal), 0.78x the

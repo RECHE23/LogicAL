@@ -44,6 +44,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   MiniSat on flat200-1 read 837 MB after an 800 MB parent instead of 5.8 MB, and 17.7 MB even after a small one. On
   Linux the peak is now measured by GNU time, which forks the program from its own process; a timed-out program is
   killed alone so that its peak is still measured. Peak RSS in earlier reports is inflated by this amount.
+- **Fuzzing oracles** (`fuzz/csp.py`, `fuzz/sat.py`): a CP-SAT run that times out before proving the optimum now
+  bounds it (LogicAL's optimum must be at least as good) instead of contradicting it; CP-SAT 9.15 stalls on some
+  products over wide domains. The Python RUP checker now accepts tautological lemmas, which congruence closure's
+  case splits can produce (the solver's own `check_rup_proof` already did).
 
 ## 2026.12.3 — 2026-12-08
 

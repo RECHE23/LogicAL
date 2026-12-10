@@ -125,6 +125,16 @@ namespace {
       else if (with_proof) {
         EXPECT(sat::check_rup_proof(formula, solver.proof()));
       }
+      // No added lemma mentions a variable twice: neither a repeated literal nor a tautology.
+      for (const sat::proof_step& step : solver.proof()) {
+        if (!step.deletion) {
+          for (std::size_t i {0}; i < step.literals.size(); ++i) {
+            for (std::size_t j {i + 1U}; j < step.literals.size(); ++j) {
+              EXPECT(step.literals[i].var() != step.literals[j].var());
+            }
+          }
+        }
+      }
     }
   }
 

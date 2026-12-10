@@ -7,6 +7,13 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Fixed
+
+- **SAT DRAT proofs of congruence closure** (`logical::sat::solver`): the case-split lemmas logged for an
+  equivalence no longer split on a variable of the equivalence itself (such steps were tautologies, `[-9, -9, 9]`)
+  and a target that repeats a literal (an `x <=> ~x` merge) is logged once. The proofs were already valid; they are
+  now free of steps a strict checker rejects.
+
 ## 2026.12.4 — 2026-12-10
 
 ### Changed

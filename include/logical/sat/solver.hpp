@@ -2579,9 +2579,18 @@ namespace logical::sat {
                                          const congruence_gate& h)
     {
       if (options_.record_proof) {
+        // A split on a variable of `target` is implied by the RUP check's negation of `target`: skipping it keeps the
+        // steps non-tautological (and a target that repeats a literal, from `x <=> ~x`, is logged once).
+        clause step_base;
+        for (const literal l : target) {
+          if (std::ranges::find(step_base, l) == step_base.end()) {
+            step_base.push_back(l);
+          }
+        }
         std::vector<literal> split;
-        const auto           add_split {[&split](literal l) {
-                                          if (std::ranges::none_of(split, [l](literal m) { return m.var() == l.var(); })) {
+        const auto           add_split {[&split, &step_base](literal l) {
+                                          const auto same_var {[l](literal m) { return m.var() == l.var(); }};
+                                          if (std::ranges::none_of(split, same_var) && std::ranges::none_of(step_base, same_var)) {
                                             split.push_back(l);
                                           }
                                         }};
@@ -2598,7 +2607,7 @@ namespace logical::sat {
         std::vector<clause> steps;
         for (std::size_t level {split.size()}; level > 0; --level) {
           for (std::uint32_t mask {0}; mask < (std::uint32_t {1} << level); ++mask) {
-            clause step {target};
+            clause step {step_base};
             for (std::size_t i {0}; i < level; ++i) {
               step.push_back(((mask >> i) & 1U) != 0U ? ~split[i] : split[i]);
             }
@@ -2606,7 +2615,7 @@ namespace logical::sat {
             steps.push_back(std::move(step));
           }
         }
-        log_addition(target);
+        log_addition(step_base);
         for (clause& step : steps) {
           proof_.push_back(proof_step {.deletion = true, .literals = std::move(step)});
         }

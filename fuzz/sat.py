@@ -310,7 +310,8 @@ def rup_check(n, clauses, steps):
         for l in key:
             value[-l] = True
             value[l] = False
-        if not any(value.get(l) is True and value.get(-l) is True for l in key):
+        # A tautology (x and -x both in the lemma) holds trivially; the assignment above cannot represent it.
+        if not any(-l in key for l in key):
             conflict = False
             changed = True
             while changed and not conflict:

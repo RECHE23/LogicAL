@@ -48,7 +48,7 @@ except ImportError:  # pragma: no cover - a second oracle, optional
 
 BATCH = 50
 BRUTE_LIMIT = 60000
-COUNTS = {"bounds": 0, "oracle_crash": 0, "sat": 0, "unsat": 0, "optimal": 0, "unknown": 0, "all": 0, "root": 0, "dc": 0, "pyconstraint": 0}
+COUNTS = {"bounds": 0, "oracle_crash": 0, "oracle_bound": 0, "sat": 0, "unsat": 0, "optimal": 0, "unknown": 0, "all": 0, "root": 0, "dc": 0, "pyconstraint": 0}
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -344,6 +344,10 @@ def cp_solve(model, with_objective=True):
         return "unsat", None
     if st == cp_model.OPTIMAL and model["obj"] and with_objective:
         return "optimal", round(solver.ObjectiveValue())
+    if st == cp_model.FEASIBLE and model["obj"] and with_objective:
+        # Out of time before proving the optimum (it stalls on some `times` over wide domains, seed 1796913675):
+        # its best solution only bounds the optimum.
+        return "bound", round(solver.ObjectiveValue())
     if st in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return "sat", None
     raise RuntimeError(f"CP-SAT gave up: {solver.StatusName(st)}")
@@ -626,6 +630,10 @@ def check(model, mode, answer, rng_case):
         COUNTS["optimal"] += 1
         if not model["obj"]:
             return "OPTIMAL without an objective"
+        if oracle == "bound":
+            COUNTS["oracle_bound"] += 1
+            better = obj <= best if model["obj"][0] == "minimize" else obj >= best
+            return None if better else f"optimum {obj} is worse than CP-SAT's solution {best}"
         return None if obj == best else f"objective {obj}, CP-SAT's optimum {best}"
     COUNTS["sat"] += 1
     if model["obj"] and "budget" not in mode:

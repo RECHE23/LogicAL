@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scilang-logical"
-version = "2026.12.3"
+version = "2026.12.4"
 description = "LogicAL — a header-only, constexpr C++20 library for discrete and logical problems: satisfiability, graphs, finite sets and relations, terms and resolution, finite-domain constraints"
 readme = "README.md"
 requires-python = ">=3.11"

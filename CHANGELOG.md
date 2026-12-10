@@ -7,6 +7,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+## 2026.12.4 — 2026-12-10
+
 ### Changed
 
 - **SAT congruence closure** (`logical::sat::solver`): before the first solve, preprocessing now extracts the AND,

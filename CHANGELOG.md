@@ -24,6 +24,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Changed
 
+- **SAT incremental learnt-clause cap** (`logical::sat::solver`): a new query keeps the growth earlier database
+  reductions gave the learnt-clause cap, up to half the formula's clauses, instead of restarting from the base cap,
+  as Glucose's reduction schedule (MaxSAT judgment ja-maxham 00049, the 36th unit core: 480k → 239k conflicts; small
+  incremental formulas unchanged).
 - **SAT core extraction** (`logical::sat::solver`): mapping a failed-assumption core back to the caller's assumptions
   is linear instead of a scan of the assumptions per core literal (a core of 14k literals among 810k assumptions took
   1.5 s; MaxSAT divider 37 s → 34 s, mrisc-debug 6 s → 5 s).

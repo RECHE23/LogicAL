@@ -650,7 +650,11 @@ namespace logical::sat {
         const std::size_t cap {queries_ == 1
                                ? std::size_t {options_.first_reduce}
                                : std::min<std::size_t>(options_.first_reduce, std::max<std::size_t>(clauses_.size() / 2U, 256U))};
-        max_learnts_          = cap;
+        // The growth earlier reductions gave the cap carries over, as Glucose's never-reset reduction schedule, up to
+        // half the formula: a hard query is often followed by a harder one (MaxSAT refuting one soft clause after
+        // another: judgment ja-maxham 00049, 480k conflicts to 239k at the 36th call), while small formulas keep the
+        // cache-resident cap (incremental_200_solves unchanged).
+        max_learnts_          = std::min(cap + learnt_growth_, std::max<std::size_t>(cap, clauses_.size() / 2U));
       }
       budget_end_ = (max_conflicts == unlimited || unlimited - stats_.conflicts <= max_conflicts)
                     ? unlimited
@@ -4183,7 +4187,8 @@ namespace logical::sat {
     {
       ++stats_.reductions;
       const std::size_t cap_before {max_learnts_};
-      max_learnts_ += options_.reduce_increment;
+      max_learnts_   += options_.reduce_increment;
+      learnt_growth_ += options_.reduce_increment;
       for (const std::uint32_t c : learnts_) {
         if (size_of(c) > 2 && lbd_of(c) <= 2) {
           const std::uint32_t used {(arena_[c + 1] & used_mask) >> used_shift};
@@ -5084,6 +5089,7 @@ namespace logical::sat {
     std::uint64_t                         last_learn_vivify_props_ {0};
     std::vector<std::uint32_t>            local_scratch_;
     std::size_t                           max_learnts_             {2000};
+    std::size_t                           learnt_growth_           {0}; //!< Cap growth from reductions, kept across queries.
     std::uint64_t                         budget_end_              {unlimited};
     std::uint64_t                         rand_state_              {0xC0FFEE123456789ULL};
     std::size_t                           logged_trail_            {0};

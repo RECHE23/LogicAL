@@ -169,8 +169,9 @@ namespace logical::sat {
     bool           am1             {true};     //!< Detect and process at-most-one objective cliques before the main loop.
     std::uint64_t  am1_budget      {10000000}; //!< Propagation literals spent by AM1 detection (`0` means unlimited).
     std::size_t    trim            {5};        //!< Core-trimming rounds before minimisation (`0` disables trimming).
-    bool           minimisation    {true};     //!< Deletion-based core minimisation, at 1000 conflicts per probe.
-    std::uint64_t  minimise_budget {1000};     //!< Conflict budget of each minimisation probe.
+    bool           minimisation    {true};     //!< Deletion-based core minimisation, lightest literals first.
+    std::uint64_t  minimise_budget {1000};     //!< Conflicts all the probes minimising one core may spend (as RC2).
+    std::uint64_t  minimise_ticks  {10000000}; //!< Search ticks one core's probes may spend, or the finding call's.
     solver_options sat             {};         //!< Options of the underlying SAT solver.
   };
 
@@ -339,6 +340,7 @@ namespace logical::sat {
         const std::uint64_t        remaining {conflict_remaining(conflict_start, max_conflicts)};
         const logical::sat::status result    {call_solver(assumptions, remaining, stop)};
         if (result == logical::sat::status::unsatisfiable) {
+          const std::uint64_t  core_ticks    {last_call_ticks_};
           std::vector<literal> core          {oracle_.core()};
           if (options_.trim > 0 && core.size() > 1) {
             core = trim(core, conflict_start, max_conflicts, stop);
@@ -348,7 +350,7 @@ namespace logical::sat {
           core.erase(core_duplicates.begin(), core_duplicates.end());
           const std::size_t    original_size {core.size()};
           if (options_.minimisation && core.size() > 1) {
-            core = minimise(core, conflict_start, max_conflicts, stop);
+            core = minimise(core, core_ticks, conflict_start, max_conflicts, stop);
           }
           std::ranges::sort(core);
           const auto duplicates {std::ranges::unique(core)};
@@ -585,8 +587,10 @@ namespace logical::sat {
     {
       ++stats_.sat_calls;
       const std::uint64_t        before {oracle_.stats().conflicts};
+      const std::uint64_t        ticks  {oracle_.stats().search_ticks};
       const logical::sat::status result {oracle_.solve(assumptions, budget, stop)};
       stats_.sat_conflicts += oracle_.stats().conflicts - before;
+      last_call_ticks_      = oracle_.stats().search_ticks - ticks;
       return result;
     }
 
@@ -938,7 +942,12 @@ namespace logical::sat {
       return core;
     }
 
+    // Deletion-based minimisation, as RC2's `minimize_core`: the probes of one core share `minimise_budget` conflicts.
+    // Their search ticks are capped too, at the larger of `minimise_ticks` and the ticks of the call that found the
+    // core: on huge plain formulas each probe is a full assignment with few conflicts, so a conflict budget alone lets
+    // minimisation run unbounded (CircuitDebuggingProblems mrisc-debug: 1.6M softs, a core of 3443, 0.3 s a probe).
     [[nodiscard]] constexpr std::vector<literal> minimise(std::vector<literal>  core,
+                                                          std::uint64_t         core_ticks,
                                                           std::uint64_t         start,
                                                           std::uint64_t         budget,
                                                           stop_flag             stop)
@@ -951,16 +960,34 @@ namespace logical::sat {
                           const std::uint64_t wb {weight_of(b)};
                           return wa != wb ? wa < wb : a.code < b.code;
                         });
-      std::size_t i {0};
+      const std::uint64_t tick_limit {std::max(options_.minimise_ticks, core_ticks)};
+      const std::uint64_t conflicts  {oracle_.stats().conflicts};
+      const std::uint64_t ticks      {oracle_.stats().search_ticks};
+      std::size_t         i          {0};
+      // The literals before `i` are necessary: each probe without one was satisfiable, so every subset of that probe
+      // is too, and a later, smaller core still needs them. Unsatisfiable probes therefore keep the order and only drop
+      // the literals outside the oracle's core.
       while (i < core.size()) {
-        std::vector<literal> probe           {core};
+        if (oracle_.stats().search_ticks - ticks >= tick_limit) {
+          break;
+        }
+        // Below the budget: a decided probe stops before the conflict that would exhaust what it was given.
+        const std::uint64_t  spent {oracle_.stats().conflicts - conflicts};
+        std::vector<literal> probe {core};
         probe.erase(probe.begin() + static_cast<std::ptrdiff_t>(i));
         // Never zero: the SAT solver returns `unknown` at the conflict that exhausts its budget, so every decided
         // call before this probe left at least one conflict of the overall budget.
-        const std::uint64_t        remaining {std::min(options_.minimise_budget, conflict_remaining(start, budget))};
+        const std::uint64_t        remaining {std::min(options_.minimise_budget - spent, conflict_remaining(start, budget))};
         const logical::sat::status result    {call_solver(probe, remaining, stop)};
         if (result == logical::sat::status::unsatisfiable) {
-          core = oracle_.core();
+          std::vector<literal> in_core {oracle_.core()};
+          std::ranges::sort(in_core);
+          core.clear();
+          for (const literal l : probe) {
+            if (std::ranges::binary_search(in_core, l)) {
+              core.push_back(l);
+            }
+          }
         }
         else {
           if (result != logical::sat::status::satisfiable) {
@@ -1319,6 +1346,7 @@ namespace logical::sat {
     std::vector<counter>       counters_;
     std::uint64_t              last_harden_gap_    {std::numeric_limits<std::uint64_t>::max()};
     std::uint64_t              heaviest_added_     {0};
+    std::uint64_t              last_call_ticks_    {0};
     bool                       strata_dirty_       {true};
     std::vector<std::uint64_t> strata_weights_;
     std::vector<std::uint64_t> strata_weight_sums_;

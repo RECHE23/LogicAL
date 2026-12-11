@@ -731,6 +731,35 @@ TEST(maxsat_am1_grows_a_clique_by_increasing_degree)
   EXPECT(solver.stats().cores == 0);
 }
 
+TEST(maxsat_minimisation_stops_at_the_tick_limit)
+{
+  // Softs s0 = 0 and s1 = 1 exclude each other: the first call finds the core {s0, s1} by one propagation. Variables 2
+  // to 401 alternate (x_i != x_{i+1}), so every satisfiable probe propagates the whole chain, which costs more search
+  // ticks than the call that found the core. With `minimise_ticks` 0 the limit is that call's ticks, and minimisation
+  // stops after its first probe; with the default it tries both literals.
+  sat::wcnf formula;
+  formula.add_hard({neg(0), neg(1)});
+  for (std::uint32_t v {2}; v < 401; ++v) {
+    formula.add_hard({pos(v), pos(v + 1)});
+    formula.add_hard({neg(v), neg(v + 1)});
+  }
+  formula.add_soft({pos(0)}, 1);
+  formula.add_soft({pos(1)}, 1);
+  sat::maxsat_options options;
+  options.am1        = false;
+  options.trim       = 0;
+  options.exhaustion = false;
+  sat::maxsat_solver full {formula, options};
+  EXPECT(full.solve() == sat::maxsat_status::optimal);
+  EXPECT(full.cost() == 1);
+  options.minimise_ticks = 0;
+  sat::maxsat_solver capped {formula, options};
+  EXPECT(capped.solve() == sat::maxsat_status::optimal);
+  EXPECT(capped.cost() == 1);
+  EXPECT(capped.stats().cores == 1);
+  EXPECT(capped.stats().sat_calls + 1 == full.stats().sat_calls);
+}
+
 TEST(maxsat_budget_sweep_stops_in_every_phase)
 {
   // Pigeon p needs a hole only when the soft unit s_p holds: 6 pigeons, 4 holes, optimum 2. The first core holds every

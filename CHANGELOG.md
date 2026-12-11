@@ -22,6 +22,11 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Changed
 
+- **MaxSAT core minimisation** (`maxsat_solver`): as RC2, `minimise_budget` (1000) is now the conflict budget of all
+  the probes minimising one core, not of each probe; their search ticks are capped too, by the new option
+  `minimise_ticks` (10^7) or the ticks of the call that found the core, whichever is larger; and the core keeps its
+  lightest-first order across probes. On huge plain formulas each probe is a full assignment with few conflicts
+  (MSE 2023 CircuitDebugging mrisc-debug, 1.6M softs: optimum in 6 s instead of no proof in 60 s; divider 37 s).
 - **MaxSAT core order** (`maxsat_solver`): assumptions are passed heaviest first and core minimisation tries the
   lightest literals first, as RC2 does, so cores tend to have a large minimum weight and raise the lower bound fast
   (MSE 2023 warehouses cap71: optimum in 0.3 s instead of no proof in 60 s, 72 cores).

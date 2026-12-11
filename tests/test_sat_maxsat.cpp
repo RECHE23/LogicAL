@@ -586,8 +586,8 @@ TEST(maxsat_budgeted_search_reaches_satisfiable_and_unknown_states)
     const auto         first  {solver.solve(1)};
     saw_unknown     = saw_unknown || first == sat::maxsat_status::unknown;
     if (first != sat::maxsat_status::unsatisfiable) {
-      const auto final {solver.solve()}
-      EXPECT(final == sat::maxsat_status::optimal || final == sat::maxsat_status::unsatisfiable);
+      const auto resumed {solver.solve()};
+      EXPECT(resumed == sat::maxsat_status::optimal || resumed == sat::maxsat_status::unsatisfiable);
     }
   }
   EXPECT(saw_unknown);
@@ -604,7 +604,7 @@ TEST(maxsat_am1_cycle_triggers_heap_updates)
     std::pair {4U, 5U},
     std::pair {5U, 0U},
   };
-  for (const auto [a, b] : edges) {
+  for (const auto& [a, b] : edges) {
     formula.add_hard({neg(a), neg(b)});
   }
   for (std::uint32_t v {0}; v < 6; ++v) {

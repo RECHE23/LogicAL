@@ -689,8 +689,9 @@ TEST(compile_time_checks_hold_at_run_time)
 
 TEST(maxsat_am1_seeds_a_vertex_that_lost_a_neighbour)
 {
-  // Units 0..4 of weight 1 with the conflict graph of a triangle {0, 1, 2} and a path 2 - 3 - 4. Vertex 2 (degree 3)
-  // seeds the clique {2, 0, 1}; 3 keeps the neighbour 4 and seeds {3, 4} although its neighbour 2 is gone.
+  // Units 0..4 of weight 1 with the conflict graph of a triangle {0, 1, 2} and a path 2 - 3 - 4. Vertex 4 (degree 1)
+  // seeds the clique {4, 3}; 2 loses its neighbour 3, so its heap entry of degree 3 is stale, and 0 then seeds the
+  // triangle {0, 1, 2}.
   sat::wcnf formula;
   formula.add_hard({neg(0), neg(1)});
   formula.add_hard({neg(0), neg(2)});
@@ -705,6 +706,29 @@ TEST(maxsat_am1_seeds_a_vertex_that_lost_a_neighbour)
   EXPECT(solver.cost() == 3);
   EXPECT(solver.stats().am1_constraints == 2);
   EXPECT(solver.stats().am1_literals == 5);
+}
+
+TEST(maxsat_am1_grows_a_clique_by_increasing_degree)
+{
+  // Units 0..4 of weight 1, conflict edges 0-1, 0-2, 1-2, 1-3, 1-4, 2-3, 3-4 (degrees 2, 4, 3, 3, 2). Vertex 0 seeds a
+  // clique and takes its neighbour 2 (degree 3) before 1 (degree 4): {0, 2, 1}, then {3, 4}. The largest independent
+  // set has two vertices, so the optimum is 3, the bound the two cliques give.
+  sat::wcnf formula;
+  for (const auto& [a, b] : std::array<std::pair<std::uint32_t, std::uint32_t>, 7> {
+    {{0, 1}, {0, 2}, {1, 2}, {1, 3}, {1, 4}, {2, 3}, {3, 4}}
+  }) {
+    formula.add_hard({neg(a), neg(b)});
+  }
+  for (std::uint32_t v {0}; v < 5; ++v) {
+    formula.add_soft({pos(v)}, 1);
+  }
+  sat::maxsat_solver solver {formula};
+  EXPECT(solver.solve() == sat::maxsat_status::optimal);
+  EXPECT(solver.cost() == 3);
+  EXPECT(solver.lower_bound() == 3);
+  EXPECT(solver.stats().am1_constraints == 2);
+  EXPECT(solver.stats().am1_literals == 5);
+  EXPECT(solver.stats().cores == 0);
 }
 
 TEST(maxsat_budget_sweep_stops_in_every_phase)

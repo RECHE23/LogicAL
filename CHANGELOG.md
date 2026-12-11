@@ -14,7 +14,7 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   upper bounds. MaxSAT Evaluation WCNF input/output is available in C++ and Python, with a native `maxsat_runner`
   and differential RC2 fuzzing.
 - **MaxSAT at-most-one detection** (`maxsat_solver`, option `am1`, on): before the core-guided search, objective
-  literals that exclude each other by unit propagation are grouped into cliques (greedily, as RC2's `adapt`), each
+  literals that exclude each other by unit propagation are grouped into cliques (greedily from the vertices of smallest degree, as RC2's `adapt`), each
   replacing `k` soft clauses of weight `w` by a lower bound of `(k - 1) w` and one relaxed clause. Detection work is
   capped by `am1_budget` propagated literals; statistics `am1_constraints`, `am1_literals`.
 - **SAT root propagation** (`logical::sat::solver::propagate`): the literals implied by unit propagation from a set of

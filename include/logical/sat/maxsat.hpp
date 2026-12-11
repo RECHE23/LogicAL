@@ -827,9 +827,11 @@ namespace logical::sat {
         const auto duplicates {std::ranges::unique(neighbors)};
         neighbors.erase(duplicates.begin(), duplicates.end());
       }
-      // Greedy cliques as RC2: the remaining vertex of largest remaining degree (ties: smaller literal) seeds a clique
-      // grown with its neighbours by decreasing degree. A lazy max-heap keeps the seed search near-linear; vertices
-      // without neighbours never seed a clique of two.
+      // Greedy cliques as RC2 (pysat's heapq): the remaining vertex of smallest remaining degree (ties: smaller literal)
+      // seeds a clique grown with its neighbours by increasing degree. Low-degree vertices have few clique choices, so
+      // serving them first leaves the dense part for later and covers more vertices (frb20-11-2: 28 cliques covering
+      // all 220 softs, as RC2, instead of 42). A lazy heap keeps the seed search near-linear; vertices without
+      // neighbours never seed a clique of two.
       struct seed_item
       {
         std::size_t   degree;
@@ -838,7 +840,7 @@ namespace logical::sat {
       };
       const auto lower = [](const seed_item& a,
                             const seed_item& b) {
-                           return a.degree != b.degree ? a.degree < b.degree : a.code > b.code;
+                           return a.degree != b.degree ? a.degree > b.degree : a.code > b.code;
                          };
       std::vector<bool>        remaining(vertices.size(), true);
       std::vector<std::size_t> degree(vertices.size());
@@ -871,7 +873,7 @@ namespace logical::sat {
         std::ranges::sort(candidates, [&](const std::uint32_t a,
                                           const std::uint32_t b) {
                             if (degree[a] != degree[b]) {
-                              return degree[a] > degree[b];
+                              return degree[a] < degree[b];
                             }
                             return entries_[vertices[a]].assumption.code < entries_[vertices[b]].assumption.code;
                           });

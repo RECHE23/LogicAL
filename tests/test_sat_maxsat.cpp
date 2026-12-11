@@ -760,6 +760,29 @@ TEST(maxsat_minimisation_stops_at_the_tick_limit)
   EXPECT(capped.stats().sat_calls + 1 == full.stats().sat_calls);
 }
 
+TEST(maxsat_am1_runs_again_at_each_stratum)
+{
+  // Heavy units x = 0 and y = 1 (weight 4) above light units a = 2, b = 3, c = 4 (weight 1, 3 in all), with hard
+  // clauses -x | -c and -a | -b. The heavy stratum's detection sees x imply -c, an entry outside the stratum. Its
+  // model hardens x and y; the light stratum's detection then finds the clique {a, b}, and c (false at the root) gives
+  // one core: optimum 2.
+  sat::wcnf formula;
+  formula.add_hard({neg(0), neg(4)});
+  formula.add_hard({neg(2), neg(3)});
+  formula.add_soft({pos(0)}, 4);
+  formula.add_soft({pos(1)}, 4);
+  for (std::uint32_t v {2}; v < 5; ++v) {
+    formula.add_soft({pos(v)}, 1);
+  }
+  sat::maxsat_solver solver {formula};
+  EXPECT(solver.solve() == sat::maxsat_status::optimal);
+  EXPECT(solver.cost() == 2);
+  EXPECT(solver.stats().am1_constraints == 1);
+  EXPECT(solver.stats().am1_literals == 2);
+  EXPECT(solver.stats().hardened >= 2);
+  EXPECT(solver.stats().strata >= 2);
+}
+
 TEST(maxsat_budget_sweep_stops_in_every_phase)
 {
   // Pigeon p needs a hole only when the soft unit s_p holds: 6 pigeons, 4 holes, optimum 2. The first core holds every

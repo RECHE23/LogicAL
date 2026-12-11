@@ -13,10 +13,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   RC2-style weight stratification, core minimisation and exhaustion, incremental threshold counters and model-derived
   upper bounds. MaxSAT Evaluation WCNF input/output is available in C++ and Python, with a native `maxsat_runner`
   and differential RC2 fuzzing.
-- **MaxSAT at-most-one detection** (`maxsat_solver`, option `am1`, on): before the core-guided search, objective
-  literals that exclude each other by unit propagation are grouped into cliques (greedily from the vertices of smallest degree, as RC2's `adapt`), each
-  replacing `k` soft clauses of weight `w` by a lower bound of `(k - 1) w` and one relaxed clause. Detection work is
-  capped by `am1_budget` propagated literals; statistics `am1_constraints`, `am1_literals`.
+- **MaxSAT at-most-one detection** (`maxsat_solver`, option `am1`, on): at the start of each weight stratum, as RC2's
+  `adapt`, the objective literals the stratum assumes that exclude each other by unit propagation are grouped into
+  cliques, greedily from the vertices of smallest degree, each replacing `k` soft clauses of weight `w` by a lower
+  bound of `(k - 1) w` and one relaxed clause. Heavier softs hardened by then take part as hard clauses (MSE 2023
+  frb_wt-frb30-15-3: 39 cliques, optimum in 0.1 s). Each detection is capped by `am1_budget` propagated literals;
+  statistics `am1_constraints`, `am1_literals`.
 - **SAT root propagation** (`logical::sat::solver::propagate`): the literals implied by unit propagation from a set of
   assumptions, or a conflict, without search and without changing the solver's state.
 

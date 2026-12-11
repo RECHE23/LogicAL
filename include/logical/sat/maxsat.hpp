@@ -166,8 +166,8 @@ namespace logical::sat {
   {
     bool           stratification  {true};     //!< Boolean-lexicographic, diversity-based weight strata.
     bool           exhaustion      {true};     //!< Exhaust a newly extracted core before returning to the main loop.
-    bool           am1             {true};     //!< Detect and process at-most-one objective cliques before the main loop.
-    std::uint64_t  am1_budget      {10000000}; //!< Propagation literals spent by AM1 detection (`0` means unlimited).
+    bool           am1             {true};     //!< Detect and process at-most-one objective cliques at each stratum.
+    std::uint64_t  am1_budget      {10000000}; //!< Propagation literals each AM1 detection spends (`0`: unlimited).
     std::size_t    trim            {5};        //!< Core-trimming rounds before minimisation (`0` disables trimming).
     bool           minimisation    {true};     //!< Deletion-based core minimisation, lightest literals first.
     std::uint64_t  minimise_budget {1000};     //!< Conflicts all the probes minimising one core may spend (as RC2).
@@ -383,6 +383,9 @@ namespace logical::sat {
           }
           harden_gap();
           advance_stratum();
+          if (options_.am1) {
+            adapt_am1();
+          }
         }
         else {
           return finish_interrupted();
@@ -505,12 +508,12 @@ namespace logical::sat {
         total += e.weight;
       }
       upper_bound_ = total;
-      if (options_.am1) {
-        adapt_am1();
-      }
       refresh_strata();
       stratum_       = choose_stratum(0);
       stats_.strata += static_cast<std::size_t>(stratum_ != 0);
+      if (options_.am1) {
+        adapt_am1();
+      }
     }
 
     [[nodiscard]] constexpr cnf hard_formula() const
@@ -783,12 +786,22 @@ namespace logical::sat {
       stats_.am1_literals += clique_entries.size();
     }
 
+    // As RC2, which runs `adapt_am1` at the start of each stratum: the vertices are the entries the stratum assumes,
+    // and the hard clauses then include the heavier entries the gap has hardened, which may now exclude each other
+    // (frb_wt-frb30-15-3: softs of weight 451 above the 450 of weight 1 are hard in effect; once hardened, the light
+    // ones form 39 cliques). Cliques found again among the remaining weights stay sound: each transformation keeps the
+    // cost of every assignment.
     constexpr void adapt_am1()
     {
-      if (active_entries_.size() < 2) {
+      std::vector<std::size_t> vertices;
+      for (const std::size_t idx : active_entries_) {
+        if (!options_.stratification || entries_[idx].weight >= stratum_) {
+          vertices.push_back(idx);
+        }
+      }
+      if (vertices.size() < 2) {
         return;
       }
-      std::vector<std::size_t> vertices {active_entries_};
       std::vector<std::size_t> entry_to_vertex(entries_.size(), counter::no_node);
       for (std::size_t i {0}; i < vertices.size(); ++i) {
         entry_to_vertex[vertices[i]] = i;
@@ -810,11 +823,14 @@ namespace logical::sat {
         for (const literal l : implied) {
           const literal       other {~l};
           const std::uint32_t idx   {entry_index(other)};
-          // Every active entry is a vertex; `~a` cannot follow from `a` without a conflict, so no self-loop.
           if (idx == no_entry) {
             continue;
           }
+          // `~a` cannot follow from `a` without a conflict, so no self-loop.
           const std::size_t vertex {entry_to_vertex[idx]};
+          if (vertex == counter::no_node) {
+            continue; // an entry outside the stratum, or inactive
+          }
           graph[built].push_back(static_cast<std::uint32_t>(vertex));
           graph[vertex].push_back(static_cast<std::uint32_t>(built));
         }

@@ -383,6 +383,8 @@ namespace logical_binding {
                                                        };
                           put("solves", self.solves);
                           put("decisions", s.decisions);
+                          put("random_decisions", s.random_decisions);
+                          put("random_sequences", s.random_sequences);
                           put("propagations", s.propagations);
                           put("search_ticks", s.search_ticks);
                           put("conflicts", s.conflicts);

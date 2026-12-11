@@ -37,6 +37,19 @@ namespace {
 
   static_assert(modes_run_at_compile_time());
 
+  constexpr bool focused_vmtf_decides_at_compile_time()
+  {
+    sat::solver_options options;
+    options.modes         = true;
+    options.vmtf          = true;
+    options.mode_interval = 256;
+    sat::solver solver {sat::parse_dimacs("p cnf 3 3\n1 2 0\n-2 3 0\n-1 -3 0\n"), options};
+    return solver.solve() == sat::status::satisfiable && solver.stats().decisions > 0U
+           && solver.stats().mode_switches == 0U;
+  }
+
+  static_assert(focused_vmtf_decides_at_compile_time());
+
   constexpr bool pigeonhole_proof_checks()
   {
     sat::solver_options options;

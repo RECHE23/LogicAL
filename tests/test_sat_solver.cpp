@@ -514,6 +514,112 @@ TEST(focused_stable_modes_switch_rephase_and_keep_answers)
   }
 }
 
+TEST(vmtf_is_off_by_default)
+{
+  EXPECT(!sat::solver_options {}.vmtf);
+}
+
+TEST(vmtf_can_be_disabled_without_changing_answers)
+{
+  sat::solver_options with_vmtf;
+  with_vmtf.vmtf          = true;
+  with_vmtf.modes         = true;
+  with_vmtf.mode_interval = 32;
+  sat::solver_options without_vmtf {with_vmtf};
+  without_vmtf.vmtf = false;
+  const sat::cnf formula           {sat::pigeonhole(8, 7)};
+  sat::solver    vmtf_solver       {formula, with_vmtf};
+  sat::solver    vsids_solver      {formula, without_vmtf};
+  EXPECT(vmtf_solver.solve() == sat::status::unsatisfiable);
+  EXPECT(vsids_solver.solve() == sat::status::unsatisfiable);
+  EXPECT(vmtf_solver.stats().mode_switches > 0U);
+  EXPECT(vsids_solver.stats().mode_switches > 0U);
+
+  // With `modes == false`, `vmtf` has no effect: EVSIDS decides throughout.
+  sat::solver_options single_mode;
+  single_mode.modes = false;
+  single_mode.vmtf  = true;
+  sat::solver_options single_mode_no_vmtf {single_mode};
+  single_mode_no_vmtf.vmtf = false;
+  const sat::cnf small                    {sat::pigeonhole(6, 5)};
+  sat::solver    a                        {small, single_mode};
+  sat::solver    b                        {small, single_mode_no_vmtf};
+  EXPECT(a.solve() == sat::status::unsatisfiable);
+  EXPECT(b.solve() == sat::status::unsatisfiable);
+  EXPECT_EQ(a.stats().conflicts, b.stats().conflicts);
+  EXPECT_EQ(a.stats().decisions, b.stats().decisions);
+  EXPECT_EQ(a.stats().propagations, b.stats().propagations);
+}
+
+TEST(focused_randec_sequences_follow_vmtf_and_can_be_disabled)
+{
+  sat::solver_options with_randec;
+  with_randec.modes         = true;
+  with_randec.vmtf          = true;
+  with_randec.randec        = true;
+  with_randec.mode_interval = 4096;
+  sat::solver randomised {sat::pigeonhole(9, 8), with_randec};
+  EXPECT(randomised.solve() == sat::status::unsatisfiable);
+  EXPECT(randomised.stats().random_sequences > 0U);
+  EXPECT(randomised.stats().random_decisions > 0U);
+
+  sat::solver_options without_randec {with_randec};
+  without_randec.randec = false;
+  sat::solver deterministic          {sat::pigeonhole(9, 8), without_randec};
+  EXPECT(deterministic.solve() == sat::status::unsatisfiable);
+  EXPECT_EQ(deterministic.stats().random_sequences, 0U);
+  EXPECT_EQ(deterministic.stats().random_decisions, 0U);
+
+  sat::solver_options no_vmtf {with_randec};
+  no_vmtf.vmtf = false;
+  sat::solver vsids_only      {sat::pigeonhole(9, 8), no_vmtf};
+  EXPECT(vsids_only.solve() == sat::status::unsatisfiable);
+  EXPECT_EQ(vsids_only.stats().random_sequences, 0U);
+  EXPECT_EQ(vsids_only.stats().random_decisions, 0U);
+}
+
+TEST(randec_sequences_survive_unknown_and_fallback_to_vmtf)
+{
+  // A hard branch (`~g`) starts focused random sequences under tiny budgets; switching to `g` makes the guarded hard
+  // clauses trivially true, so the continued search reaches SAT with `randec_` still active and may need to fall
+  // back to the VMTF pick when no random draw hits an unassigned variable.
+  const sat::cnf      hard {sat::pigeonhole(11, 10)};
+  const std::uint32_t g    {0};
+  sat::cnf            guarded;
+  for (const sat::clause& c : hard.clauses()) {
+    sat::clause lifted;
+    lifted.reserve(c.size() + 1U);
+    lifted.push_back(pos(g));
+    for (const literal l : c) {
+      lifted.push_back(literal::make(l.var() + 1U, l.sign()));
+    }
+    guarded.add_clause(lifted);
+  }
+  sat::solver_options options;
+  options.modes         = true;
+  options.vmtf          = true;
+  options.randec        = true;
+  options.preprocess    = false;
+  options.mode_interval = 256;
+  sat::solver solver  {guarded, options};
+  bool        started {false};
+  for (std::size_t step {0}; step < 3000; ++step) {
+    const sat::status status {solver.solve({neg(g)}, 1)};
+    if (solver.stats().random_sequences > 0U) {
+      EXPECT(status == sat::status::unknown);
+      started = true;
+      break;
+    }
+    if (status != sat::status::unknown) {
+      break;
+    }
+  }
+  EXPECT(started);
+  EXPECT(solver.solve({pos(g)}) == sat::status::satisfiable);
+  EXPECT(solver.stats().random_sequences > 0U);
+  EXPECT(solver.stats().random_decisions > 0U);
+}
+
 TEST(restart_trail_reuse_keeps_full_assignment)
 {
   // When a stable-mode restart triggers right after propagating an asserting literal that assigns the last remaining

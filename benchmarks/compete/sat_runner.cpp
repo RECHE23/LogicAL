@@ -5,7 +5,7 @@
 // Usage:
 //   sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>] [-t <ms>]
 //                        [--modes] [--no-modes] [--tiers] [--no-tiers] [--mode-interval <n>]
-//                        [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify] [--no-walk]
+//                        [--vmtf] [--no-vmtf] [--no-randec] [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify] [--no-walk]
 #include "common.hpp"
 
 #include <logical/sat/sat.hpp>
@@ -52,7 +52,7 @@ int main(int    argc,
     (void)std::fprintf(stderr,
                        "usage: sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]\n"
                        "                  [--modes|--no-modes] [--tiers|--no-tiers] [--mode-interval <n>]\n"
-                       "                  [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify] [--no-walk]\n");
+                       "                  [--vmtf] [--no-vmtf] [--no-randec] [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify] [--no-walk]\n");
     return 2;
   }
   const std::string   cnf_path {argv[1]};
@@ -80,6 +80,15 @@ int main(int    argc,
     }
     else if (arg == "--no-modes") {
       options.modes = false;
+    }
+    else if (arg == "--vmtf") {
+      options.vmtf = true;
+    }
+    else if (arg == "--no-vmtf") {
+      options.vmtf = false;
+    }
+    else if (arg == "--no-randec") {
+      options.randec = false;
     }
     else if (arg == "--tiers") {
       options.tiers = true;
@@ -192,6 +201,8 @@ int main(int    argc,
       {"clauses", std::to_string(formula.num_clauses())},
       {"conflicts", std::to_string(stats.conflicts)},
       {"decisions", std::to_string(stats.decisions)},
+      {"random_decisions", std::to_string(stats.random_decisions)},
+      {"random_sequences", std::to_string(stats.random_sequences)},
       {"propagations", std::to_string(stats.propagations)},
       {"search_ticks", std::to_string(stats.search_ticks)},
       {"probed_units", std::to_string(stats.probed_units)},

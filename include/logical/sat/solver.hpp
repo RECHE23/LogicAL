@@ -11,10 +11,11 @@
  *        (LBD moving-average) or Luby restarts — and extends it by default with focused/stable mode alternation
  *        (`solver_options::modes`) and three-tier learnt-clause reduction (`solver_options::tiers`), both
  *        independently switchable back to the classical single-mode flat-LBD search. Focused mode runs Glucose
- *        restarts with blocking and partial trail reuse; stable mode runs reluctant-doubling (Luby) restarts with
- *        trail reuse, target-phase branching, diverse rephasing across best/original/inverted/flipped phases with
- *        interleaved local-search walks, and
- *        bounded vivification of core and tier-2 learnt clauses at each entry. Learnt clauses are managed in three
+ *        restarts with blocking and partial trail reuse (optionally deciding by VMTF, a timestamped variable
+ *        queue, with Kissat-style random decision sequences and restarts), while stable mode keeps EVSIDS scoring with
+ *        reluctant-doubling (Luby) restarts, trail reuse, target-phase branching, diverse rephasing across
+ *        best/original/inverted/flipped phases with interleaved local-search walks, and bounded vivification of core
+ *        and tier-2 learnt clauses at each entry. Learnt clauses are managed in three
  *        tiers: the glue core (LBD ≤ 2), kept and demoted to tier 2 once idle; tier 2 (LBD ≤ 6), kept for two
  *        reductions after each conflict use and otherwise placed behind the local tier; and the local tier, reduced
  *        by activity. Before the first solve, preprocessing by default substitutes equivalent literals (strongly
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -80,6 +82,14 @@ namespace logical::sat {
     bool           record_proof     {false};                   //!< Whether to record a DRAT proof (`solver::proof()`).
     bool           modes            {true};                    //!< Whether to alternate focused and stable modes
                                                                //!< (Glucose restarts only; on by default).
+    bool           vmtf             {false};                   //!< Whether focused mode decides by VMTF (bumping by
+                                                               //!< queue order, Kissat's focused restarts, no
+                                                               //!< blocking); off by default: EVSIDS decides in both
+                                                               //!< modes. Helps cryptographic formulas, slows the
+                                                               //!< combinatorial ones (see CHANGELOG 2026.12).
+    bool           randec           {true};                    //!< Whether focused mode's VMTF decisions may run short
+                                                               //!< random-decision sequences (on by default; ignored
+                                                               //!< unless focused mode uses VMTF decisions).
     std::uint64_t  mode_interval    {1024};                    //!< Conflicts of the first focused/stable pair; the
                                                                //!< segment length doubles after each pair.
     bool           tiers            {true};                    //!< Whether to reduce the learnt clauses by tiers
@@ -108,6 +118,8 @@ namespace logical::sat {
   {
     std::uint64_t solves               {0}; //!< Calls to `solve`.
     std::uint64_t decisions            {0}; //!< Branching decisions (assumptions included).
+    std::uint64_t random_decisions     {0}; //!< Branching decisions taken from a focused random sequence.
+    std::uint64_t random_sequences     {0}; //!< Focused random sequences started.
     std::uint64_t propagations         {0}; //!< Literals propagated.
     std::uint64_t search_ticks         {0}; //!< Watch lists and long clauses dereferenced by CDCL propagation.
     std::uint64_t conflicts            {0}; //!< Conflicts met.
@@ -233,6 +245,12 @@ namespace logical::sat {
         }
         i -= half - 1;
       }
+    }
+
+    //! \brief Kissat's LOGN scaling used by random decision sequences: log10(count + 9).
+    [[nodiscard]] constexpr double logn(std::uint64_t count) noexcept
+    {
+      return std::log10(static_cast<double>(count + 9U));
     }
 
     /*!
@@ -537,6 +555,9 @@ namespace logical::sat {
         stable_mode_            = false;
         mode_conflicts_start_   = stats_.conflicts;
         mode_interval_          = options_.mode_interval;
+        randec_                 = 0;
+        random_sequences_       = 0;
+        next_randec_            = stats_.conflicts + randec_init;
         stable_luby_index_      = 0;
         rephase_count_          = 0;
         next_rephase_           = stats_.conflicts + rephase_interval_init;
@@ -687,6 +708,10 @@ namespace logical::sat {
     static constexpr std::uint64_t rephase_interval_init {1000};
     static constexpr std::uint64_t walk_effort_per_mille {50};
     static constexpr std::uint64_t walk_seed             {0x9E3779B97F4A7C15ULL};
+    static constexpr std::uint64_t randec_init           {500};
+    static constexpr std::uint64_t randec_interval       {500};
+    static constexpr std::uint64_t randec_length         {10};
+    static constexpr std::uint32_t randec_draw_attempts  {64};
     //! \brief Learnt clauses with LBD above this form the local tier, reduced by activity; at or below it they form
     //!        tier 2, kept for two reductions after each conflict use (Oh 2015 / CaDiCaL / Kissat standard bound 6).
     static constexpr std::uint32_t tier2_max_lbd         {6};
@@ -709,6 +734,11 @@ namespace logical::sat {
       std::uint64_t sig  {0};
       std::uint32_t ref  {0};
       std::uint32_t size {0};
+    };
+    struct vmtf_rank
+    {
+      std::uint32_t var   {0};
+      std::uint64_t stamp {0};
     };
 
     enum class congruence_gate_kind : std::uint8_t
@@ -952,7 +982,7 @@ namespace logical::sat {
     }
 
     // ------------------------------------------------------------------------------------------------------------
-    // Assignment, trail and the activity heap.
+    // Assignment, trail, EVSIDS heap and focused-mode VMTF queue.
     // ------------------------------------------------------------------------------------------------------------
 
     [[nodiscard]] constexpr std::uint32_t decision_level() const noexcept
@@ -988,6 +1018,10 @@ namespace logical::sat {
         watches_.emplace_back();
         heap_position_.push_back(not_in_heap);
         heap_insert(fresh);
+        vmtf_prev_.push_back(no_var);
+        vmtf_next_.push_back(no_var);
+        vmtf_stamp_.push_back(0);
+        vmtf_enqueue(fresh);
       }
       trail_.reserve(num_vars());
     }
@@ -1021,6 +1055,7 @@ namespace logical::sat {
         if (heap_position_[v] == not_in_heap) {
           heap_insert(v);
         }
+        vmtf_reconsider_unassigned(v);
       }
       trail_.resize(start);
       trail_limits_.resize(level);
@@ -1042,10 +1077,150 @@ namespace logical::sat {
         values[l.code]    = 0;
         values[(~l).code] = 0;
         reasons[v]        = no_clause;
+        vmtf_reconsider_unassigned(v);
       }
       trail_.resize(start);
       trail_limits_.clear();
       propagated_ = start;
+    }
+
+    constexpr void vmtf_update_search(std::uint32_t v)
+    {
+      vmtf_search_idx_   = v;
+      vmtf_search_stamp_ = vmtf_stamp_[v];
+    }
+
+    constexpr void vmtf_enqueue(std::uint32_t v)
+    {
+      vmtf_prev_[v] = vmtf_last_;
+      vmtf_next_[v] = no_var;
+      if (vmtf_last_ == no_var) {
+        vmtf_first_ = v;
+      }
+      else {
+        vmtf_next_[vmtf_last_] = v;
+      }
+      vmtf_last_     = v;
+      vmtf_stamp_[v] = ++vmtf_stamp_counter_;
+      vmtf_update_search(v);
+    }
+
+    constexpr void vmtf_move_to_front(std::uint32_t v)
+    {
+      const std::uint32_t prev     {vmtf_prev_[v]};
+      const std::uint32_t next     {vmtf_next_[v]};
+      if (next == no_var) {
+        return;
+      }
+      if (vmtf_search_idx_ == v && prev != no_var) {
+        vmtf_update_search(prev);
+      }
+      if (prev == no_var) {
+        vmtf_first_ = next;
+      }
+      else {
+        vmtf_next_[prev] = next;
+      }
+      vmtf_prev_[next] = prev;
+      const std::uint32_t tail {vmtf_last_};
+      vmtf_prev_[v]    = tail;
+      vmtf_next_[v]    = no_var;
+      vmtf_next_[tail] = v;
+      vmtf_last_       = v;
+      vmtf_stamp_[v]   = ++vmtf_stamp_counter_;
+    }
+
+    constexpr void vmtf_reconsider_unassigned(std::uint32_t v)
+    {
+      if (!is_branchable(v)) {
+        return;
+      }
+      if (vmtf_stamp_[v] > vmtf_search_stamp_) {
+        vmtf_update_search(v);
+      }
+    }
+
+    [[nodiscard]] constexpr std::uint32_t vmtf_last_branchable() const noexcept
+    {
+      // Every enqueue moves the search index, so it is `no_var` only while the queue is empty.
+      std::uint32_t v {vmtf_search_idx_};
+      while (v != no_var && !is_branchable(v)) {
+        v = vmtf_prev_[v];
+      }
+      return v;
+    }
+
+    [[nodiscard]] constexpr bool focused_mode_uses_vmtf() const noexcept
+    {
+      return options_.vmtf && modes_active() && !stable_mode_;
+    }
+
+    [[nodiscard]] constexpr std::uint64_t next_random_u64() noexcept
+    {
+      std::uint64_t x {rand_state_};
+      x          ^= x << 13U;
+      x          ^= x >> 7U;
+      x          ^= x << 17U;
+      rand_state_ = x;
+      return x;
+    }
+
+    [[nodiscard]] constexpr bool should_start_randec_sequence() const noexcept
+    {
+      if (!options_.randec || randec_ != 0) {
+        return false;
+      }
+      if (decision_level() > assumptions_.size() + 1U) {
+        return false;
+      }
+      return stats_.conflicts >= next_randec_;
+    }
+
+    constexpr void start_randec_sequence()
+    {
+      ++random_sequences_;
+      ++stats_.random_sequences;
+      const double scale {detail::logn(random_sequences_)};
+      randec_      = std::max<std::uint64_t>(1U, static_cast<std::uint64_t>(static_cast<double>(randec_length) * scale));
+      next_randec_ = stats_.conflicts + static_cast<std::uint64_t>(static_cast<double>(randec_interval) * scale);
+    }
+
+    [[nodiscard]] constexpr bool pick_randec_branch(literal& out)
+    {
+      const std::uint32_t count {num_vars()};
+      for (std::uint32_t attempts {0}; attempts < randec_draw_attempts; ++attempts) {
+        const std::uint32_t v {static_cast<std::uint32_t>(next_random_u64() % count)};
+        if (!is_branchable(v)) {
+          continue;
+        }
+        out = literal::make(v, phase_[v] == 0U);
+        ++stats_.random_decisions;
+        return true;
+      }
+      const std::uint32_t v {vmtf_last_branchable()};
+      if (v == no_var) {
+        return false;
+      }
+      vmtf_update_search(v);
+      out = literal::make(v, phase_[v] == 0U);
+      return true;
+    }
+
+    constexpr void move_analyzed_to_vmtf_front()
+    {
+      vmtf_ranks_.clear();
+      vmtf_ranks_.reserve(analyzed_vars_.size());
+      for (const std::uint32_t v : analyzed_vars_) {
+        vmtf_ranks_.push_back(vmtf_rank {.var = v, .stamp = vmtf_stamp_[v]});
+      }
+      std::ranges::sort(vmtf_ranks_, [](const vmtf_rank& a, const vmtf_rank& b) {
+                          return a.stamp < b.stamp;
+                        });
+      for (const vmtf_rank& rank : vmtf_ranks_) {
+        vmtf_move_to_front(rank.var);
+      }
+      vmtf_move_to_front(vmtf_last_);
+      analyzed_vars_.clear();
     }
 
     constexpr void heap_up(std::uint32_t i)
@@ -1341,16 +1516,18 @@ namespace logical::sat {
     {
       learnt_.clear();
       learnt_.push_back(literal {});
-      std::uint32_t              paths   {0};
-      literal                    p       {};
-      bool                       have_p  {false};
-      std::size_t                index   {trail_.size()};
-      const std::uint32_t        current {decision_level()};
-      const std::uint32_t* const arena   {arena_.data()};
-      const std::uint32_t* const levels  {level_.data()};
-      const std::uint32_t* const reasons {reason_.data()};
-      const literal* const       trail   {trail_.data()};
-      std::uint8_t* const        seen    {seen_.data()};
+      std::uint32_t              paths        {0};
+      literal                    p            {};
+      bool                       have_p       {false};
+      std::size_t                index        {trail_.size()};
+      const std::uint32_t        current      {decision_level()};
+      const std::uint32_t* const arena        {arena_.data()};
+      const std::uint32_t* const levels       {level_.data()};
+      const std::uint32_t* const reasons      {reason_.data()};
+      const literal* const       trail        {trail_.data()};
+      std::uint8_t* const        seen         {seen_.data()};
+      const bool                 focused_vmtf {focused_mode_uses_vmtf()};
+      analyzed_vars_.clear();
       while (true) {
         const std::uint32_t c {conflict};
         if (is_learnt(c)) {
@@ -1380,7 +1557,12 @@ namespace logical::sat {
           if (seen[v] != 0 || levels[v] == 0) {
             continue;
           }
-          bump_variable(v);
+          if (focused_vmtf) {
+            analyzed_vars_.push_back(v);
+          }
+          else {
+            bump_variable(v);
+          }
           seen[v] = 1;
           if (levels[v] >= current) {
             ++paths;
@@ -1437,7 +1619,12 @@ namespace logical::sat {
             const literal       rl {rlits[m]};
             const std::uint32_t rv {rl.var()};
             if (seen[rv] == 0 && levels[rv] > 0) {
-              bump_variable(rv);
+              if (focused_vmtf) {
+                analyzed_vars_.push_back(rv);
+              }
+              else {
+                bump_variable(rv);
+              }
               seen[rv] = 1;
               to_clear_.push_back(rl);
             }
@@ -1446,6 +1633,9 @@ namespace logical::sat {
       }
       for (const literal l : to_clear_) {
         seen[l.var()] = 0;
+      }
+      if (focused_vmtf) {
+        move_analyzed_to_vmtf_front();
       }
       // Binary-clause minimisation: if a live binary clause (learnt_[0] v q) exists, ~q in learnt_ is redundant.
       if (modes_active() && learnt_.size() >= 3 && learnt_.size() <= 30 && !bin_watches_[learnt_[0].code].empty()) {
@@ -1754,6 +1944,7 @@ namespace logical::sat {
             if (heap_position_[w] == not_in_heap) {
               heap_insert(w);
             }
+            vmtf_reconsider_unassigned(w);
           }
           for (const literal l : entry.lits) {
             if (eliminated_[l.var()] != 0) {
@@ -4001,6 +4192,15 @@ namespace logical::sat {
       if (options_.restarts == restart_policy::luby) {
         return conflicts_since_restart_ >= detail::luby(luby_index_) * options_.luby_unit;
       }
+      if (focused_mode_uses_vmtf()) {
+        // Kissat's focused-mode rule, which VMTF decisions rely on: restart as soon as the recent glue exceeds the
+        // long-run glue by a 10% margin, after `floor(log10(restarts + 9))` conflicts (one or two in practice).
+        std::uint64_t min_conflicts {0};
+        for (std::uint64_t x {stats_.restarts + 9U}; x >= 10U; x /= 10U) {
+          ++min_conflicts;
+        }
+        return conflicts_since_restart_ >= min_conflicts && lbd_fast_ > 1.10 * lbd_slow_;
+      }
       return conflicts_since_restart_ >= 50 && lbd_fast_ > 1.25 * lbd_slow_;
     }
 
@@ -4018,7 +4218,9 @@ namespace logical::sat {
       trail_average_ += std::max(warm, 1.0 / 5000.0) * (depth - trail_average_);
       // Glucose's restart blocking: an unusually deep trail suggests a model is near, so hold off restarting.
       // Blocking belongs to the focused mode; stable mode keeps its own reluctant schedule.
-      if (!stable_mode_ && options_.restarts == restart_policy::glucose && solve_conflicts_ > options_.blocking_after
+      // VMTF's focused mode follows Kissat, which never blocks.
+      if (!stable_mode_ && !focused_mode_uses_vmtf() && options_.restarts == restart_policy::glucose
+          && solve_conflicts_ > options_.blocking_after
           && conflicts_since_restart_ >= 50
           && depth > 1.4 * trail_average_) {
         conflicts_since_restart_ = 0;
@@ -4040,6 +4242,7 @@ namespace logical::sat {
       ++stats_.mode_switches;
       mode_conflicts_start_ = stats_.conflicts;
       if (stable_mode_) {
+        randec_       = 0;
         next_rephase_ = stats_.conflicts + (rephase_interval_init * (rephase_count_ + 1U));
       }
       else {
@@ -4513,10 +4716,23 @@ namespace logical::sat {
     }
 
     //! \brief Partial-restart backtrack level: keeps decision levels whose decision variable still outranks the next
-    //!        unassigned variable to be branched on.
+    //!        unassigned variable to be branched on, by the order the current mode decides with (VMTF enqueue stamps
+    //!        in focused mode with VMTF, EVSIDS activity otherwise: in focused mode the activities are not bumped).
     [[nodiscard]] constexpr std::uint32_t reuse_level()
     {
       const auto base {static_cast<std::uint32_t>(assumptions_.size())};
+      if (focused_mode_uses_vmtf()) {
+        const std::uint32_t next {vmtf_last_branchable()};
+        if (next == no_var) {
+          return decision_level();
+        }
+        const std::uint64_t next_stamp {vmtf_stamp_[next]};
+        std::uint32_t       lvl        {base};
+        while (lvl < decision_level() && vmtf_stamp_[trail_[trail_limits_[lvl]].var()] > next_stamp) {
+          ++lvl;
+        }
+        return lvl;
+      }
       while (!heap_.empty() && !is_branchable(heap_[0])) {
         static_cast<void>(heap_pop());
       }
@@ -4538,6 +4754,21 @@ namespace logical::sat {
     //! \brief The next branching literal, or none when every variable is assigned.
     [[nodiscard]] constexpr bool pick_branch(literal& out)
     {
+      if (focused_mode_uses_vmtf()) {
+        if (should_start_randec_sequence()) {
+          start_randec_sequence();
+        }
+        if (randec_ > 0 && pick_randec_branch(out)) {
+          return true;
+        }
+        const std::uint32_t v {vmtf_last_branchable()};
+        if (v == no_var) {
+          return false;
+        }
+        vmtf_update_search(v);
+        out = literal::make(v, phase_[v] == 0U);
+        return true;
+      }
       while (!heap_.empty()) {
         const std::uint32_t v {heap_pop()};
         if (is_branchable(v)) {
@@ -4591,6 +4822,9 @@ namespace logical::sat {
           }
           decay_activities();
           record_conflict(lbd);
+          if (randec_ > 0) {
+            --randec_;
+          }
           if (stats_.conflicts >= budget_end_) {
             return status::unknown;
           }
@@ -4710,6 +4944,14 @@ namespace logical::sat {
     std::size_t                           propagated_   {0};
     std::vector<std::uint32_t>            heap_;
     std::vector<std::uint32_t>            heap_position_;
+    std::vector<std::uint32_t>            vmtf_prev_;
+    std::vector<std::uint32_t>            vmtf_next_;
+    std::vector<std::uint64_t>            vmtf_stamp_;
+    std::uint32_t                         vmtf_first_         {no_var};
+    std::uint32_t                         vmtf_last_          {no_var};
+    std::uint32_t                         vmtf_search_idx_    {no_var};
+    std::uint64_t                         vmtf_search_stamp_  {0};
+    std::uint64_t                         vmtf_stamp_counter_ {0};
     double                                variable_increment_ {1.0};
     double                                clause_increment_   {1.0};
     clause                                scratch_;
@@ -4717,6 +4959,8 @@ namespace logical::sat {
     std::vector<literal>                  learnt_;
     std::vector<literal>                  stack_;
     std::vector<literal>                  to_clear_;
+    std::vector<std::uint32_t>            analyzed_vars_;
+    std::vector<vmtf_rank>                vmtf_ranks_;
     std::vector<std::uint64_t>            level_stamps_;
     std::uint64_t                         stamp_                   {0};
     double                                lbd_fast_                {0.0};
@@ -4730,6 +4974,9 @@ namespace logical::sat {
     bool                                  stable_mode_             {false};
     std::uint64_t                         mode_conflicts_start_    {0};
     std::uint64_t                         mode_interval_           {1024};
+    std::uint64_t                         randec_                  {0};
+    std::uint64_t                         random_sequences_        {0};
+    std::uint64_t                         next_randec_             {randec_init};
     std::uint64_t                         stable_luby_index_       {0};
     std::uint64_t                         rephase_count_           {0};
     std::uint64_t                         next_rephase_            {rephase_interval_init};
@@ -4745,6 +4992,7 @@ namespace logical::sat {
     std::vector<std::uint32_t>            local_scratch_;
     std::size_t                           max_learnts_             {2000};
     std::uint64_t                         budget_end_              {unlimited};
+    std::uint64_t                         rand_state_              {0xC0FFEE123456789ULL};
     std::size_t                           logged_trail_            {0};
     std::size_t                           simplified_trail_        {0};
     std::uint64_t                         next_simplify_props_     {0};

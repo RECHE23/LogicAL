@@ -4,7 +4,8 @@
 // Input: a sequence of problems, each made of
 //
 //   o <option>...        zero or more option lines: `proof` (record a DRAT proof), `luby` (Luby restarts),
-//                        `budget <n>` (conflict budget of each solve), `time` (report each solve's time),
+//                        `modes`/`no-modes`, `vmtf`/`no-vmtf`, `randec`/`no-randec`, `tiers`/`no-tiers`,
+//                        `budget <n>` (conflict budget of each solve), `time` (report each solve's time), and
 //                        `via-cnf` (encodings written into a separate formula, see `=`)
 //   p cnf <V> <C>        a DIMACS formula: the header and its C clauses (comment lines allowed)
 //   s <lits> 0           zero or more commands, in order: solve under the assumptions <lits> (`s 0`: none) ...
@@ -223,6 +224,18 @@ int main()
       }
       else if (option == "no-modes") {
         current.options.modes = false;
+      }
+      else if (option == "vmtf") {
+        current.options.vmtf = true;
+      }
+      else if (option == "no-vmtf") {
+        current.options.vmtf = false;
+      }
+      else if (option == "randec") {
+        current.options.randec = true;
+      }
+      else if (option == "no-randec") {
+        current.options.randec = false;
       }
       else if (option == "tiers") {
         current.options.tiers = true;

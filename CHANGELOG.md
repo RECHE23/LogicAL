@@ -9,6 +9,17 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Changed
 
+- **SAT VMTF decisions in focused mode, opt-in** (`logical::sat::solver`): new option `vmtf` (off) makes focused
+  mode decide by a VMTF queue (variables analysed in a conflict move to the front in the order of their previous
+  enqueue stamps; trail reuse compares stamps), with Kissat's focused restarts (recent glue 10% above the long-run
+  glue, after one or two conflicts, no blocking) and Kissat's random decision sequences (option `randec`, on when
+  `vmtf` is: from 500 conflicts, at the first decision after a restart, `10 log10(n + 9)` conflicts of random
+  decisions for the `n`-th sequence). Statistics `random_decisions`, `random_sequences`; `sat_runner --vmtf`,
+  `--no-randec`. On the lab container (120 s) it solves cryptography instances out of reach otherwise
+  (satcoin-genesis-SAT-4 in 1.5-3.4 s, combined-crypto1-wff in 0.9-3.7 s, both unsolved without it) and speeds up
+  brent, cfi and automata instances, but as a default it lost 1 to 5 of the 27 solved competition instances
+  (PRP, argumentation) and slowed combinatorial UNSAT families 2-4x, hence off by default. With `vmtf` off the
+  search is unchanged.
 - **SAT local search in stable mode** (`logical::sat::solver`): rephasing now follows Kissat 4's `B, W, I, B, W, O`
   schedule, where `W` runs a bounded ProbSAT walk over the irredundant clauses (and learnt binaries) and keeps its best
   assignment as the saved phases. The walk starts from a warmup assignment (the saved phases decided in EVSIDS order

@@ -12,8 +12,8 @@ and adversarial small formulas full of units, duplicates, tautologies and empty 
 - proof: one solve recording a DRAT proof; an UNSAT answer's proof is replayed by an independent RUP checker;
 - budget: a conflict budget; UNKNOWN is accepted, any other answer is checked as above;
 - any mode may switch on the opt-in simplification (`preprocess`, `inprocess`, or both) in half the cases, and
-  exercises both the default focused/stable `modes` and learnt-clause `tiers` and their off settings (`no-modes`,
-  `no-tiers`), each half the time;
+  exercises focused/stable `modes`, focused-mode `vmtf`, focused random sequences `randec`, and learnt-clause
+  `tiers`, each on or off half the time;
 - encoding: cardinality encodings written into an empty sink (the solver, or a `cnf` added afterwards), solved under
   full assignments of their variables and without assumptions, against the counts computed directly.
 
@@ -447,9 +447,9 @@ def make_case(rng):
     # The opt-in simplification, in half the cases: before the first solve, during search, or both.
     if rng.random() < 0.5:
         case["options"] += rng.choice([["preprocess"], ["inprocess"], ["preprocess", "inprocess"]])
-    # Focused/stable modes (with short mode segments), tiered learnt clauses, and stable-mode walk rephasing,
-    # each on or off in half the cases.
-    for option in ("modes", "tiers", "walk"):
+    # Focused/stable modes (with short mode segments), focused-mode VMTF, focused random sequences, tiered learnt
+    # clauses and stable-mode walk rephasing, each on or off.
+    for option in ("modes", "vmtf", "randec", "tiers", "walk"):
         case["options"].append(option if rng.random() < 0.5 else f"no-{option}")
     case["options"].append("no-congruence" if rng.random() < 0.25 else "congruence")
     if mode == "proof":

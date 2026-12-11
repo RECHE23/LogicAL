@@ -617,13 +617,23 @@ namespace logical::sat {
 
     [[nodiscard]] constexpr std::vector<literal> active_assumptions() const
     {
-      std::vector<literal> assumptions;
-      assumptions.reserve(active_entries_.size());
+      // Heaviest first, as RC2 orders its selectors: the solver decides assumptions in order, so the first conflict,
+      // and with it the core, tends to involve heavy literals and to raise the lower bound by a large weight.
+      std::vector<std::size_t> chosen;
+      chosen.reserve(active_entries_.size());
       for (const std::size_t idx : active_entries_) {
-        const entry& e {entries_[idx]};
-        if (!options_.stratification || e.weight >= stratum_) {
-          assumptions.push_back(e.assumption);
+        if (!options_.stratification || entries_[idx].weight >= stratum_) {
+          chosen.push_back(idx);
         }
+      }
+      std::ranges::sort(chosen, [this](const std::size_t a,
+                                       const std::size_t b) {
+                          return entries_[a].weight != entries_[b].weight ? entries_[a].weight > entries_[b].weight : a < b;
+                        });
+      std::vector<literal> assumptions;
+      assumptions.reserve(chosen.size());
+      for (const std::size_t idx : chosen) {
+        assumptions.push_back(entries_[idx].assumption);
       }
       return assumptions;
     }
@@ -932,6 +942,13 @@ namespace logical::sat {
                                                           stop_flag             stop)
     {
       (void)stop;
+      // Lightest first, as RC2: dropping a light literal keeps the core's minimum weight, so the bound it proves, high.
+      std::ranges::sort(core, [this](const literal a,
+                                     const literal b) {
+                          const std::uint64_t wa {weight_of(a)};
+                          const std::uint64_t wb {weight_of(b)};
+                          return wa != wb ? wa < wb : a.code < b.code;
+                        });
       std::size_t i {0};
       while (i < core.size()) {
         std::vector<literal> probe           {core};

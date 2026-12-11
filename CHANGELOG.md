@@ -22,6 +22,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Changed
 
+- **MaxSAT core order** (`maxsat_solver`): assumptions are passed heaviest first and core minimisation tries the
+  lightest literals first, as RC2 does, so cores tend to have a large minimum weight and raise the lower bound fast
+  (MSE 2023 warehouses cap71: optimum in 0.3 s instead of no proof in 60 s, 72 cores).
 - **SAT VMTF decisions in focused mode, opt-in** (`logical::sat::solver`): new option `vmtf` (off) makes focused
   mode decide by a VMTF queue (variables analysed in a conflict move to the front in the order of their previous
   enqueue stamps; trail reuse compares stamps), with Kissat's focused restarts (recent glue 10% above the long-run

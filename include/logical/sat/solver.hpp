@@ -532,6 +532,66 @@ namespace logical::sat {
     }
 
     /*!
+     * \brief The literals implied by unit propagation from `assumptions` on the current clauses, at the root.
+     *
+     *        Nothing is learnt and the search state (phases, heuristics, proof) is left as it was. Assumptions are
+     *        mapped as `solve` maps them: a variable merged with an equivalent one by preprocessing is assumed, and
+     *        reported, through its representative; an eliminated variable is restored first.
+     * \param assumptions Literals assumed true together.
+     * \param implied     Receives every literal assigned by the propagation (assumptions included), in trail order.
+     * \return `false` if the clauses are already unsatisfiable or the propagation reaches a conflict (then `implied`
+     *         is unspecified), else `true`.
+     * \throws std::length_error If an assumption's variable is not below `max_variables`.
+     */
+    constexpr bool propagate(std::span<const literal> assumptions,
+                             std::vector<literal>&    implied)
+    {
+      std::vector<literal> mapped;
+      mapped.reserve(assumptions.size());
+      for (const literal l : assumptions) {
+        reserve_var(l.var());
+        mapped.push_back(substitute_literal(l));
+      }
+      restore_literals(mapped);
+      if (!ok_) {
+        return false;
+      }
+      const std::size_t root_trail      {trail_.size()};
+      const std::size_t root_propagated {propagated_};
+      const auto        restore_root = [&]() {
+                                         for (std::size_t k {trail_.size()}; k > root_trail; --k) {
+                                           const literal       l {trail_[k - 1]};
+                                           const std::uint32_t v {l.var()};
+                                           values_[l.code]    = 0;
+                                           values_[(~l).code] = 0;
+                                           reason_[v]         = no_clause;
+                                           level_[v]          = 0;
+                                         }
+                                         trail_.resize(root_trail);
+                                         trail_limits_.clear();
+                                         propagated_ = root_propagated;
+                                       };
+      for (const literal l : mapped) {
+        if (values_[l.code] > 0) {
+          continue;
+        }
+        if (values_[l.code] < 0) {
+          restore_root();
+          return false;
+        }
+        trail_limits_.push_back(static_cast<std::uint32_t>(trail_.size()));
+        assign(l, no_clause);
+        if (this->propagate() != no_clause) {
+          restore_root();
+          return false;
+        }
+      }
+      implied.assign(trail_.begin() + static_cast<std::ptrdiff_t>(root_trail), trail_.end());
+      restore_root();
+      return true;
+    }
+
+    /*!
      * \brief Decides the clauses added so far, under `assumptions`, with an optional stop flag.
      *
      *        On `satisfiable`, `model()` holds a model that makes every assumption true. On `unsatisfiable`, `core()`

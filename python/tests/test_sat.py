@@ -176,7 +176,7 @@ class TestSolverBasics(unittest.TestCase):
 
 class TestMaxSat(unittest.TestCase):
     def test_weighted_partial(self):
-        s = sat.MaxSatSolver()
+        s = sat.MaxSatSolver(am1=True, am1_budget=10_000_000)
         s.add_hard([-1, -2])
         s.add_soft([1], 7)
         s.add_soft([2], 3)
@@ -185,6 +185,8 @@ class TestMaxSat(unittest.TestCase):
         self.assertEqual(s.cost, 3)
         self.assertEqual(s.lower_bound, 3)
         self.assertIsInstance(s.stats["cores"], int)
+        self.assertIn("am1_constraints", s.stats)
+        self.assertIn("am1_literals", s.stats)
         self.assertTrue(satisfies(s.model(), [[-1, -2]]))
         with self.assertRaises(_logical.error):
             s.add_hard([1])
@@ -214,6 +216,10 @@ class TestMaxSat(unittest.TestCase):
             sat.MaxSatSolver(trim=False)
         with self.assertRaises(ValueError):
             sat.MaxSatSolver(trim=-1)
+        with self.assertRaises(TypeError):
+            sat.MaxSatSolver(am1_budget=False)
+        with self.assertRaises(ValueError):
+            sat.MaxSatSolver(am1_budget=-1)
 
 
 class TestAssumptions(unittest.TestCase):

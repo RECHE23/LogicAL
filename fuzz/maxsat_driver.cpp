@@ -1,4 +1,5 @@
-// Comparative MaxSAT driver. A problem is `o stratify exhaust minimise budget`, then a 2022-style WCNF and `e`.
+// Comparative MaxSAT driver. A problem is `o stratify exhaust am1 am1_budget trim minimise budget`, then WCNF and
+// `e`.
 #include <logical/sat/sat.hpp>
 
 #include <cstddef>
@@ -56,11 +57,17 @@ int main()
       std::istringstream in             {line.substr(2)};
       int                stratification {1};
       int                exhaustion     {1};
+      int                am1            {1};
+      std::uint64_t      am1_budget     {10000000};
+      std::size_t        trim           {5};
       int                minimisation   {1};
       std::uint64_t      budget         {1000};
-      in >> stratification >> exhaustion >> minimisation >> budget;
+      in >> stratification >> exhaustion >> am1 >> am1_budget >> trim >> minimisation >> budget;
       current.options.stratification  = stratification != 0;
       current.options.exhaustion      = exhaustion != 0;
+      current.options.am1             = am1 != 0;
+      current.options.am1_budget      = am1_budget;
+      current.options.trim            = trim;
       current.options.minimisation    = minimisation != 0;
       current.options.minimise_budget = budget;
       continue;

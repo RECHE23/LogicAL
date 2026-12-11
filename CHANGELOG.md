@@ -13,6 +13,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   RC2-style weight stratification, core minimisation and exhaustion, incremental threshold counters and model-derived
   upper bounds. MaxSAT Evaluation WCNF input/output is available in C++ and Python, with a native `maxsat_runner`
   and differential RC2 fuzzing.
+- **MaxSAT at-most-one detection** (`maxsat_solver`, option `am1`, on): before the core-guided search, objective
+  literals that exclude each other by unit propagation are grouped into cliques (greedily, as RC2's `adapt`), each
+  replacing `k` soft clauses of weight `w` by a lower bound of `(k - 1) w` and one relaxed clause. Detection work is
+  capped by `am1_budget` propagated literals; statistics `am1_constraints`, `am1_literals`.
+- **SAT root propagation** (`logical::sat::solver::propagate`): the literals implied by unit propagation from a set of
+  assumptions, or a conflict, without search and without changing the solver's state.
 
 ### Changed
 
@@ -45,6 +51,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - **MSVC build of the SAT solver** (`logical::sat::solver`): the random-decision scaling `log10(n + 9)` no longer
   calls `std::log10`, which is not `constexpr` before C++26 and which MSVC rejects in a `constexpr` function; a
   `constexpr` series gives the same values (within 3e-15, and the same truncated lengths).
+- **MaxSAT on unsatisfiable hard clauses** (`maxsat_solver`): when the hard clauses are unsatisfiable but a core is
+  first found from the soft assumptions alone, the refutation reached during core exhaustion or minimisation no
+  longer runs exhaustion past the end of its counter (an unbounded allocation) or relaxes an empty core: the
+  solver reports `unsatisfiable`.
 - **SAT DRAT proofs of congruence closure** (`logical::sat::solver`): the case-split lemmas logged for an
   equivalence no longer split on a variable of the equivalence itself (such steps were tautologies, `[-9, -9, 9]`)
   and a target that repeats a literal (an `x <=> ~x` merge) is logged once. The proofs were already valid; they are

@@ -39,7 +39,8 @@ def random_problem(rng):
             weight = common if equal else rng.choice([1, 2, 3, 4, 7, 13, 31])
             soft.append((weight, [rng.choice([1, -1]) * rng.randint(1, n)]
                          if rng.random() < 0.4 else random_clause(rng, n)))
-    options = (rng.randrange(2), rng.randrange(2), rng.randrange(2), rng.choice([1, 10, 100, 1000]))
+    options = (rng.randrange(2), rng.randrange(2), rng.randrange(2), rng.choice([0, 1_000, 10_000_000]),
+               rng.choice([0, 1, 5]), rng.randrange(2), rng.choice([1, 10, 100, 1000]))
     return n, hard, soft, options
 
 

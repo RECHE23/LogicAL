@@ -310,13 +310,18 @@ class MaxSatSolver:
     __slots__ = ("_native", "_status")
     _ANSWERS = ("optimal", "satisfiable", "unsatisfiable", "unknown")
 
-    def __init__(self, *, stratification=True, exhaustion=True, trim=5, minimisation=True, minimise_budget=1000):
+    def __init__(self, *, stratification=True, exhaustion=True, am1=True, am1_budget=10_000_000, trim=5,
+                 minimisation=True, minimise_budget=1000):
+        if isinstance(am1_budget, bool) or not isinstance(am1_budget, int):
+            raise TypeError(f"am1_budget must be an int, got {type(am1_budget).__name__}")
+        if am1_budget < 0:
+            raise ValueError(f"am1_budget must be non-negative, got {am1_budget}")
         if isinstance(trim, bool) or not isinstance(trim, int):
             raise TypeError(f"trim must be an int, got {type(trim).__name__}")
         if trim < 0:
             raise ValueError(f"trim must be non-negative, got {trim}")
-        self._native = _logical.MaxSatSolver(bool(stratification), bool(exhaustion), trim, bool(minimisation),
-                                             minimise_budget)
+        self._native = _logical.MaxSatSolver(bool(stratification), bool(exhaustion), bool(am1), am1_budget, trim,
+                                             bool(minimisation), minimise_budget)
         self._status = "unknown"
 
     def add_hard(self, clause):

@@ -33,7 +33,8 @@ class SatSolver:
 
 @final
 class MaxSatSolver:
-    def __init__(self, stratification: bool = True, exhaustion: bool = True, trim: int = 5,
+    def __init__(self, stratification: bool = True, exhaustion: bool = True, am1: bool = True,
+                 am1_budget: int = 10_000_000, trim: int = 5,
                  minimisation: bool = True, minimise_budget: int = 1000) -> None: ...
     def add_hard(self, clause: Iterable[int], /) -> None: ...
     def add_soft(self, clause: Iterable[int], weight: int, /) -> None: ...

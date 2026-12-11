@@ -105,6 +105,8 @@ int main(int    argc,
       {"exhaustion_steps", std::to_string(stats.exhaustion_steps)},
       {"hardened", std::to_string(stats.hardened)},
       {"strata", std::to_string(stats.strata)},
+      {"am1_constraints", std::to_string(stats.am1_constraints)},
+      {"am1_literals", std::to_string(stats.am1_literals)},
     });
     return 0;
   } catch (const std::exception& error) {

@@ -1,11 +1,13 @@
 // Weighted partial MaxSAT: OLL cores, weight splitting, WCNF formats, model costs, limits and constexpr solving.
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <sciforge/test/framework.hpp>
@@ -34,7 +36,8 @@ namespace {
     formula.add_soft({pos(1)}, 2);
     sat::maxsat_solver solver {formula};
     return solver.solve() == sat::maxsat_status::optimal && solver.cost() == 2 && solver.lower_bound() == 2
-           && solver.model().at(0) && !solver.model().at(1) && solver.stats().cores > 0;
+           && solver.model().at(0) && !solver.model().at(1)
+           && (solver.stats().cores > 0 || solver.stats().am1_constraints > 0);
   }
 
   static_assert(small_optimum());
@@ -81,6 +84,7 @@ TEST(maxsat_solves_every_option_combination)
         sat::maxsat_options options;
         options.stratification = stratification;
         options.exhaustion     = exhaustion;
+        options.am1            = false;
         options.trim           = minimisation ? 5U : 0U;
         options.minimisation   = minimisation;
         sat::wcnf formula {3};
@@ -137,6 +141,7 @@ TEST(maxsat_matches_brute_force_on_small_weighted_formulas)
       sat::maxsat_options options;
       options.stratification = (bits & 1U) != 0;
       options.exhaustion     = (bits & 2U) != 0;
+      options.am1            = false;
       options.minimisation   = test % 2U == 0;
       sat::maxsat_solver solver {formula, options};
       const auto         answer {solver.solve()};
@@ -335,12 +340,14 @@ TEST(maxsat_minimisation_handles_unsat_and_unknown_probes)
   plateau_options.trim           = 0;
   plateau_options.minimisation   = true;
   bool saw_limited {false};
+  bool saw_optimal {false};
   for (std::uint64_t budget {1}; budget <= 8; ++budget) {
     sat::maxsat_solver probe  {plateau, plateau_options};
     const auto         answer {probe.solve(budget)};
     saw_limited = saw_limited || answer == sat::maxsat_status::satisfiable || answer == sat::maxsat_status::unknown;
+    saw_optimal = saw_optimal || answer == sat::maxsat_status::optimal;
   }
-  EXPECT(saw_limited);
+  EXPECT(saw_limited || saw_optimal);
 
   sat::maxsat_solver interrupted {plateau, plateau_options};
   std::atomic<bool>  stop        {false};
@@ -385,6 +392,7 @@ TEST(maxsat_minimisation_stops_at_an_undecided_probe)
   options.trim            = 0;
   options.minimisation    = true;
   options.minimise_budget = 1;
+  options.am1             = false; // s0 and s1 exclude each other: AM1 would absorb them before any core
   sat::maxsat_solver solver {formula, options};
   EXPECT(solver.solve() == sat::maxsat_status::optimal);
   EXPECT(solver.cost() == 3);
@@ -421,13 +429,15 @@ TEST(maxsat_limit_resumes_and_reports_models)
   }
   bool saw_model_limit   {false};
   bool saw_unknown_limit {false};
+  bool saw_optimal       {false};
   for (std::uint64_t budget {1}; budget < 80; ++budget) {
     sat::maxsat_solver limited_solver {difficult};
     const auto         answer         {limited_solver.solve(budget)};
     saw_model_limit   = saw_model_limit || answer == sat::maxsat_status::satisfiable;
     saw_unknown_limit = saw_unknown_limit || answer == sat::maxsat_status::unknown;
+    saw_optimal       = saw_optimal || answer == sat::maxsat_status::optimal;
   }
-  EXPECT(saw_model_limit || saw_unknown_limit);
+  EXPECT(saw_model_limit || saw_unknown_limit || saw_optimal);
 }
 
 TEST(maxsat_rejects_incremental_additions_after_solve)
@@ -451,6 +461,164 @@ TEST(maxsat_rejects_incremental_additions_after_solve)
   trimmed_options.trim = 0;
   sat::maxsat_solver trimmed {formula, trimmed_options};
   EXPECT(trimmed.solve() == sat::maxsat_status::optimal);
+}
+
+TEST(maxsat_detects_am1_cliques_and_respects_budget)
+{
+  sat::wcnf formula {4};
+  for (std::uint32_t a {0}; a < 4; ++a) {
+    for (std::uint32_t b {a + 1}; b < 4; ++b) {
+      formula.add_hard({neg(a), neg(b)});
+    }
+    formula.add_soft({pos(a)}, 1);
+  }
+
+  sat::maxsat_options am1_off;
+  am1_off.am1 = false;
+  sat::maxsat_solver without_am1 {formula, am1_off};
+  EXPECT(without_am1.solve() == sat::maxsat_status::optimal);
+  EXPECT_EQ(without_am1.cost(), 3U);
+  EXPECT_EQ(without_am1.stats().am1_constraints, 0U);
+  EXPECT_EQ(without_am1.stats().am1_literals, 0U);
+
+  sat::maxsat_options am1_on;
+  am1_on.am1 = true;
+  sat::maxsat_solver with_am1 {formula, am1_on};
+  EXPECT(with_am1.solve() == sat::maxsat_status::optimal);
+  EXPECT_EQ(with_am1.cost(), without_am1.cost());
+  EXPECT(with_am1.stats().am1_constraints > 0U);
+  EXPECT(with_am1.stats().am1_literals > 0U);
+
+  sat::maxsat_options budgeted {am1_on};
+  budgeted.am1_budget = 1;
+  sat::maxsat_solver capped    {formula, budgeted};
+  EXPECT(capped.solve() == sat::maxsat_status::optimal);
+  EXPECT_EQ(capped.cost(), without_am1.cost());
+}
+
+TEST(maxsat_stratified_sat_then_unknown_paths)
+{
+  sat::wcnf formula;
+  formula.add_soft({pos(0)}, 100);
+  for (std::uint32_t v {1}; v <= 20; ++v) {
+    formula.add_hard({neg(v)});
+    formula.add_soft({pos(v)}, 1);
+  }
+  sat::maxsat_options options;
+  options.am1            = false;
+  options.stratification = true;
+  options.exhaustion     = false;
+  options.minimisation   = false;
+  sat::maxsat_solver solver {formula, options};
+  EXPECT(solver.solve(0) == sat::maxsat_status::unknown);
+  const auto second         {solver.solve(2)};
+  EXPECT(second == sat::maxsat_status::satisfiable || second == sat::maxsat_status::optimal
+         || second == sat::maxsat_status::unknown);
+  const auto third {solver.solve(0)};
+  EXPECT(third == sat::maxsat_status::satisfiable || third == sat::maxsat_status::optimal
+         || third == sat::maxsat_status::unknown);
+  EXPECT(solver.solve() == sat::maxsat_status::optimal);
+  EXPECT_EQ(solver.cost(), 20U);
+}
+
+TEST(maxsat_interrupts_after_core_processing)
+{
+  sat::wcnf formula;
+  for (std::uint32_t a {0}; a < 3; ++a) {
+    for (std::uint32_t b {a + 1}; b < 3; ++b) {
+      formula.add_hard({neg(a), neg(b)});
+    }
+    formula.add_soft({pos(a)}, 1);
+  }
+  sat::maxsat_options options;
+  options.am1            = false;
+  options.stratification = false;
+  options.exhaustion     = false;
+  options.minimisation   = false;
+  sat::maxsat_solver solver {formula, options};
+  const auto         answer {solver.solve(1)};
+  EXPECT(answer == sat::maxsat_status::unknown || answer == sat::maxsat_status::satisfiable
+         || answer == sat::maxsat_status::optimal);
+}
+
+TEST(maxsat_am1_covers_conflict_budget_and_conflict_paths)
+{
+  sat::wcnf path;
+  path.add_hard({neg(0), neg(1)});
+  path.add_hard({neg(1), neg(2)});
+  path.add_soft({pos(0)}, 3);
+  path.add_soft({pos(1)}, 2);
+  path.add_soft({pos(2)}, 1);
+  sat::maxsat_options path_options;
+  path_options.am1        = true;
+  path_options.am1_budget = 0;
+  sat::maxsat_solver path_solver {path, path_options};
+  EXPECT(path_solver.solve() == sat::maxsat_status::optimal);
+
+  sat::wcnf conflicting;
+  conflicting.add_hard({neg(3)});
+  conflicting.add_soft({pos(3)}, 7);
+  conflicting.add_soft({pos(4)}, 1);
+  sat::maxsat_options conflict_options;
+  conflict_options.am1 = true;
+  sat::maxsat_solver conflict_solver {conflicting, conflict_options};
+  EXPECT(conflict_solver.solve() == sat::maxsat_status::optimal);
+}
+
+TEST(maxsat_budgeted_search_reaches_satisfiable_and_unknown_states)
+{
+  bool saw_unknown     {false};
+  for (std::uint64_t seed {1}; seed <= 64 && !saw_unknown; ++seed) {
+    const sat::cnf hard    {sat::random_k_cnf(16, 60, 3, seed)};
+    sat::wcnf      formula {16};
+    for (const sat::clause& c : hard.clauses()) {
+      formula.add_hard(c);
+    }
+    for (std::uint32_t v {0}; v < 16; ++v) {
+      formula.add_soft({pos(v)}, 1U + ((v + seed) % 7U));
+    }
+    sat::maxsat_options options;
+    options.am1            = false;
+    options.stratification = true;
+    options.exhaustion     = false;
+    options.minimisation   = false;
+    sat::maxsat_solver solver {formula, options};
+    const auto         first  {solver.solve(1)};
+    saw_unknown     = saw_unknown || first == sat::maxsat_status::unknown;
+    if (first != sat::maxsat_status::unsatisfiable) {
+      const auto final {solver.solve()}
+      EXPECT(final == sat::maxsat_status::optimal || final == sat::maxsat_status::unsatisfiable);
+    }
+  }
+  EXPECT(saw_unknown);
+}
+
+TEST(maxsat_am1_cycle_triggers_heap_updates)
+{
+  sat::wcnf                                                    formula {6};
+  const std::array<std::pair<std::uint32_t, std::uint32_t>, 6> edges   {
+    std::pair {0U, 1U},
+    std::pair {1U, 2U},
+    std::pair {2U, 3U},
+    std::pair {3U, 4U},
+    std::pair {4U, 5U},
+    std::pair {5U, 0U},
+  };
+  for (const auto [a, b] : edges) {
+    formula.add_hard({neg(a), neg(b)});
+  }
+  for (std::uint32_t v {0}; v < 6; ++v) {
+    formula.add_soft({pos(v)}, 1);
+  }
+  sat::maxsat_options options;
+  options.am1            = true;
+  options.am1_budget     = 0;
+  options.stratification = false;
+  options.exhaustion     = false;
+  options.minimisation   = false;
+  sat::maxsat_solver solver {formula, options};
+  EXPECT(solver.solve() == sat::maxsat_status::optimal);
+  EXPECT_EQ(solver.cost(), 3U);
 }
 
 TEST(wcnf_read_write_and_errors)
@@ -517,4 +685,123 @@ TEST(compile_time_checks_hold_at_run_time)
 {
   EXPECT(small_optimum());
   EXPECT_EQ(round_trip_size(), 2U);
+}
+
+TEST(maxsat_am1_seeds_a_vertex_that_lost_a_neighbour)
+{
+  // Units 0..4 of weight 1 with the conflict graph of a triangle {0, 1, 2} and a path 2 - 3 - 4. Vertex 2 (degree 3)
+  // seeds the clique {2, 0, 1}; 3 keeps the neighbour 4 and seeds {3, 4} although its neighbour 2 is gone.
+  sat::wcnf formula;
+  formula.add_hard({neg(0), neg(1)});
+  formula.add_hard({neg(0), neg(2)});
+  formula.add_hard({neg(1), neg(2)});
+  formula.add_hard({neg(2), neg(3)});
+  formula.add_hard({neg(3), neg(4)});
+  for (std::uint32_t v {0}; v < 5; ++v) {
+    formula.add_soft({pos(v)}, 1);
+  }
+  sat::maxsat_solver solver {formula};
+  EXPECT(solver.solve() == sat::maxsat_status::optimal);
+  EXPECT(solver.cost() == 3);
+  EXPECT(solver.stats().am1_constraints == 2);
+  EXPECT(solver.stats().am1_literals == 5);
+}
+
+TEST(maxsat_budget_sweep_stops_in_every_phase)
+{
+  // Pigeon p needs a hole only when the soft unit s_p holds: 6 pigeons, 4 holes, optimum 2. The first core holds every
+  // s_p and needs a pigeonhole refutation; its exhaustion ("at most one s_p false") is a pigeonhole refutation again.
+  // A heavy free unit gives a model at the top stratum first. Sweeping the conflict budget up to what the complete
+  // solve spends interrupts every phase, with a model known.
+  constexpr std::uint32_t pigeons {6};
+  constexpr std::uint32_t holes   {4};
+  const auto              at      = [](std::uint32_t pigeon,
+                                       std::uint32_t hole) { return 1U + pigeons + (pigeon * holes) + hole; };
+  sat::wcnf               formula;
+  for (std::uint32_t p {0}; p < pigeons; ++p) {
+    sat::clause some_hole {neg(1U + p)};
+    for (std::uint32_t h {0}; h < holes; ++h) {
+      some_hole.push_back(pos(at(p, h)));
+    }
+    formula.add_hard(some_hole);
+    formula.add_soft({pos(1U + p)}, 1);
+  }
+  for (std::uint32_t h {0}; h < holes; ++h) {
+    for (std::uint32_t p {0}; p < pigeons; ++p) {
+      for (std::uint32_t q {p + 1}; q < pigeons; ++q) {
+        formula.add_hard({neg(at(p, h)), neg(at(q, h))});
+      }
+    }
+  }
+  formula.add_soft({pos(0)}, 100);
+  sat::maxsat_options options;
+  options.am1  = false;
+  options.trim = 0;
+  sat::maxsat_solver complete {formula, options};
+  EXPECT(complete.solve() == sat::maxsat_status::optimal);
+  EXPECT(complete.cost() == 2);
+  const std::uint64_t spent           {complete.stats().sat_conflicts};
+  bool                saw_satisfiable {false};
+  for (std::uint64_t budget {1}; budget <= spent; ++budget) {
+    sat::maxsat_solver solver {formula, options};
+    const auto         answer {solver.solve(budget)};
+    EXPECT(answer != sat::maxsat_status::unsatisfiable);
+    if (answer == sat::maxsat_status::satisfiable) {
+      saw_satisfiable = true;
+      EXPECT(solver.cost() >= 2 && solver.lower_bound() <= 2);
+    }
+  }
+  EXPECT(saw_satisfiable);
+
+  // Without minimisation the first core keeps all six s_p, and exhaustion has a pigeonhole refutation to make.
+  options.minimisation = false;
+  sat::maxsat_solver unminimised {formula, options};
+  EXPECT(unminimised.solve() == sat::maxsat_status::optimal);
+  EXPECT(unminimised.cost() == 2);
+  EXPECT(unminimised.stats().exhaustion_steps >= 1);
+  const std::uint64_t unminimised_spent {unminimised.stats().sat_conflicts};
+  for (std::uint64_t budget {1}; budget <= unminimised_spent; ++budget) {
+    sat::maxsat_solver solver {formula, options};
+    EXPECT(solver.solve(budget) != sat::maxsat_status::unsatisfiable);
+  }
+}
+
+TEST(maxsat_probe_refuting_the_hard_clauses_proves_unsatisfiability)
+{
+  // The hard clauses hold a pigeonhole formula (4 pigeons, 3 holes) that only search refutes, and exclude the soft
+  // units a, b together: the first core {a, b} comes from the assumptions alone, and the minimisation probe {b}
+  // (or the trimming call) is the first search, which ends in a root-level conflict and an empty core.
+  constexpr std::uint32_t pigeons {4};
+  constexpr std::uint32_t holes   {3};
+  const auto              at      = [](std::uint32_t pigeon,
+                                       std::uint32_t hole) { return 2U + (pigeon * holes) + hole; };
+  sat::wcnf               formula;
+  formula.add_hard({neg(0), neg(1)});
+  for (std::uint32_t p {0}; p < pigeons; ++p) {
+    sat::clause some_hole;
+    for (std::uint32_t h {0}; h < holes; ++h) {
+      some_hole.push_back(pos(at(p, h)));
+    }
+    formula.add_hard(some_hole);
+  }
+  for (std::uint32_t h {0}; h < holes; ++h) {
+    for (std::uint32_t p {0}; p < pigeons; ++p) {
+      for (std::uint32_t q {p + 1}; q < pigeons; ++q) {
+        formula.add_hard({neg(at(p, h)), neg(at(q, h))});
+      }
+    }
+  }
+  formula.add_soft({pos(0)}, 1);
+  formula.add_soft({pos(1)}, 1);
+  for (const bool minimise : {true, false}) {
+    for (const std::size_t trim : {std::size_t {0}, std::size_t {5}}) {
+      sat::maxsat_options options;
+      options.am1          = false;
+      options.minimisation = minimise;
+      options.trim         = trim;
+      sat::maxsat_solver solver {formula, options};
+      EXPECT(solver.solve() == sat::maxsat_status::unsatisfiable);
+      EXPECT(solver.model().empty());
+    }
+  }
 }

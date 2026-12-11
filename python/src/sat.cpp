@@ -458,6 +458,8 @@ namespace logical_binding {
 
     maxsat_box make_maxsat_solver(bool          stratification,
                                   bool          exhaustion,
+                                  bool          am1,
+                                  std::uint64_t am1_budget,
                                   std::size_t   trim,
                                   bool          minimisation,
                                   std::uint64_t minimise_budget)
@@ -465,6 +467,8 @@ namespace logical_binding {
       ls::maxsat_options options;
       options.stratification  = stratification;
       options.exhaustion      = exhaustion;
+      options.am1             = am1;
+      options.am1_budget      = am1_budget;
       options.trim            = trim;
       options.minimisation    = minimisation;
       options.minimise_budget = minimise_budget;
@@ -559,6 +563,8 @@ namespace logical_binding {
       put("exhaustion_steps", s.exhaustion_steps);
       put("hardened", s.hardened);
       put("strata", s.strata);
+      put("am1_constraints", s.am1_constraints);
+      put("am1_literals", s.am1_literals);
       return dict.release();
     }
 
@@ -755,6 +761,7 @@ namespace logical_binding {
 
     m.type<maxsat_box>("logical._logical.MaxSatSolver")
     .def_init<&make_maxsat_solver>(sb::arg("stratification")  = true, sb::arg("exhaustion") = true,
+                                   sb::arg("am1")             = true, sb::arg("am1_budget") = 10000000,
                                    sb::arg("trim")            = 5, sb::arg("minimisation") = true,
                                    sb::arg("minimise_budget") = 1000)
     .def<&maxsat_add_hard>("add_hard", "add_hard(clause)\nAdds a hard clause before solving.")

@@ -164,12 +164,14 @@ namespace logical::sat {
    */
   struct maxsat_options
   {
-    bool           stratification  {true}; //!< Boolean-lexicographic, diversity-based weight strata.
-    bool           exhaustion      {true}; //!< Exhaust a newly extracted core before returning to the main loop.
-    std::size_t    trim            {5};    //!< Core-trimming rounds before minimisation (`0` disables trimming).
-    bool           minimisation    {true}; //!< Deletion-based core minimisation, at 1000 conflicts per probe.
-    std::uint64_t  minimise_budget {1000}; //!< Conflict budget of each minimisation probe.
-    solver_options sat             {};     //!< Options of the underlying SAT solver.
+    bool           stratification  {true};     //!< Boolean-lexicographic, diversity-based weight strata.
+    bool           exhaustion      {true};     //!< Exhaust a newly extracted core before returning to the main loop.
+    bool           am1             {true};     //!< Detect and process at-most-one objective cliques before the main loop.
+    std::uint64_t  am1_budget      {10000000}; //!< Propagation literals spent by AM1 detection (`0` means unlimited).
+    std::size_t    trim            {5};        //!< Core-trimming rounds before minimisation (`0` disables trimming).
+    bool           minimisation    {true};     //!< Deletion-based core minimisation, at 1000 conflicts per probe.
+    std::uint64_t  minimise_budget {1000};     //!< Conflict budget of each minimisation probe.
+    solver_options sat             {};         //!< Options of the underlying SAT solver.
   };
 
   /*!
@@ -186,6 +188,8 @@ namespace logical::sat {
     std::size_t   exhaustion_steps {0}; //!< Bound proofs, including the original core, tested by exhaustion.
     std::size_t   hardened         {0}; //!< Objective literals fixed hard from an upper/lower gap.
     std::size_t   strata           {0}; //!< Weight strata entered.
+    std::size_t   am1_constraints  {0}; //!< At-most-one cliques processed before the main loop.
+    std::size_t   am1_literals     {0}; //!< Sum of literals in processed at-most-one cliques.
   };
 
   /*!
@@ -335,12 +339,6 @@ namespace logical::sat {
         const std::uint64_t        remaining {conflict_remaining(conflict_start, max_conflicts)};
         const logical::sat::status result    {call_solver(assumptions, remaining, stop)};
         if (result == logical::sat::status::unsatisfiable) {
-          if (oracle_.core().empty()) {
-            answer_ = maxsat_status::unsatisfiable;
-            model_.clear();
-            best_model_.clear();
-            return answer_;
-          }
           std::vector<literal> core          {oracle_.core()};
           if (options_.trim > 0 && core.size() > 1) {
             core = trim(core, conflict_start, max_conflicts, stop);
@@ -355,6 +353,14 @@ namespace logical::sat {
           std::ranges::sort(core);
           const auto duplicates {std::ranges::unique(core)};
           core.erase(duplicates.begin(), duplicates.end());
+          if (core.empty()) {
+            // An empty core refutes the hard clauses alone: found by this call, or by a trimming or minimisation
+            // probe that reached a root-level conflict after the assumptions alone had produced a core.
+            answer_ = maxsat_status::unsatisfiable;
+            model_.clear();
+            best_model_.clear();
+            return answer_;
+          }
           stats_.cores++;
           stats_.core_literals   += core.size();
           stats_.largest_core     = std::max(stats_.largest_core, core.size());
@@ -366,11 +372,14 @@ namespace logical::sat {
         }
         else if (result == logical::sat::status::satisfiable) {
           record_model(oracle_.model());
-          harden_gap();
+          // With every active assumption satisfied, the reformulated objective is the lower bound, so a model found
+          // at the last stratum is optimal too: the bounds then meet.
           if (lower_bound_ == upper_bound_) {
             model_  = best_model_;
             answer_ = maxsat_status::optimal;
+            return answer_;
           }
+          harden_gap();
           advance_stratum();
         }
         else {
@@ -436,6 +445,7 @@ namespace logical::sat {
       std::size_t                 root         {no_node};
       std::size_t                 bound        {0};
       literal                     always_false {};
+      std::size_t                 live_entry   {no_node};
 
       static constexpr std::size_t no_node     {~std::size_t {0}};
     };
@@ -483,7 +493,7 @@ namespace logical::sat {
           relaxed.push_back(~assumption);
           (void)oracle_.add_clause(relaxed);
         }
-        add_objective(assumption, c.weight);
+        (void)add_objective(assumption, c.weight);
       }
       std::uint64_t total {0};
       for (const entry& e : entries_) {
@@ -493,6 +503,9 @@ namespace logical::sat {
         total += e.weight;
       }
       upper_bound_ = total;
+      if (options_.am1) {
+        adapt_am1();
+      }
       refresh_strata();
       stratum_       = choose_stratum(0);
       stats_.strata += static_cast<std::size_t>(stratum_ != 0);
@@ -507,10 +520,10 @@ namespace logical::sat {
       return formula;
     }
 
-    constexpr void add_objective(literal       assumption,
-                                 std::uint64_t weight,
-                                 std::size_t   sum   = entry::no_sum,
-                                 std::size_t   bound = 0)
+    [[nodiscard]] constexpr std::size_t add_objective(literal       assumption,
+                                                      std::uint64_t weight,
+                                                      std::size_t   sum   = entry::no_sum,
+                                                      std::size_t   bound = 0)
     {
       const std::uint32_t existing {entry_index(assumption)};
       if (existing != no_entry) {
@@ -518,9 +531,14 @@ namespace logical::sat {
         if (std::numeric_limits<std::uint64_t>::max() - e.weight < weight) {
           throw std::overflow_error("logical::sat::maxsat_solver: objective weight exceeds uint64_t");
         }
-        e.weight     += weight;
-        strata_dirty_ = true;
-        return;
+        e.weight        += weight;
+        heaviest_added_  = std::max(heaviest_added_, e.weight);
+        if (sum != entry::no_sum) {
+          e.sum   = sum;
+          e.bound = bound;
+        }
+        strata_dirty_       = true;
+        return existing;
       }
       entries_.push_back(entry {
         .assumption = assumption,
@@ -529,8 +547,13 @@ namespace logical::sat {
         .sum        = sum,
         .bound      = bound,
       });
-      index_entry(entries_.size() - 1);
-      strata_dirty_ = true;
+      const std::size_t index {entries_.size() - 1U};
+      index_entry(index);
+      active_pos_.push_back(active_entries_.size());
+      active_entries_.push_back(index);
+      heaviest_added_     = std::max(heaviest_added_, weight);
+      strata_dirty_       = true;
+      return index;
     }
 
     [[nodiscard]] constexpr std::uint64_t conflict_remaining(std::uint64_t start,
@@ -595,8 +618,10 @@ namespace logical::sat {
     [[nodiscard]] constexpr std::vector<literal> active_assumptions() const
     {
       std::vector<literal> assumptions;
-      for (const entry& e : entries_) {
-        if (e.active && (!options_.stratification || e.weight >= stratum_)) {
+      assumptions.reserve(active_entries_.size());
+      for (const std::size_t idx : active_entries_) {
+        const entry& e {entries_[idx]};
+        if (!options_.stratification || e.weight >= stratum_) {
           assumptions.push_back(e.assumption);
         }
       }
@@ -606,11 +631,11 @@ namespace logical::sat {
     constexpr void advance_stratum()
     {
       refresh_strata();
-      std::size_t                      start   {0};
-      while (start < strata_weights_.size() && strata_weights_[start] >= stratum_) {
-        ++start;
-      }
-      const std::uint64_t next {choose_stratum(start)};
+      // Strata are sorted by decreasing weight; the next one starts at the first weight below the current stratum.
+      const auto          below {std::ranges::find_if(strata_weights_, [this](const std::uint64_t w) {
+                                                        return w < stratum_;
+                                                      })};
+      const std::uint64_t next  {choose_stratum(static_cast<std::size_t>(below - strata_weights_.begin()))};
       stratum_ = next;
       ++stats_.strata;
     }
@@ -628,10 +653,9 @@ namespace logical::sat {
         return;
       }
       std::vector<std::uint64_t> weights;
-      for (const entry& e : entries_) {
-        if (e.active) {
-          weights.push_back(e.weight);
-        }
+      weights.reserve(active_entries_.size());
+      for (const std::size_t idx : active_entries_) {
+        weights.push_back(entries_[idx].weight);
       }
       std::ranges::sort(weights, std::greater<std::uint64_t> {});
       strata_weights_.clear();
@@ -687,14 +711,200 @@ namespace logical::sat {
     constexpr void harden_gap()
     {
       const std::uint64_t gap {upper_bound_ - lower_bound_};
-      for (std::size_t i {0}; i < entries_.size(); ++i) {
-        entry& e {entries_[i]};
-        if (e.active && e.weight > gap) {
-          (void)oracle_.add_clause(std::span<const literal> {&e.assumption, 1});
-          deactivate_entry(i);
-          ++stats_.hardened;
+      // Weights only shrink after an entry is created, so a pass is needed only when the gap shrank or an entry
+      // heavier than the gap appeared since the previous pass.
+      if (gap >= last_harden_gap_ && heaviest_added_ <= gap) {
+        return;
+      }
+      last_harden_gap_ = gap;
+      heaviest_added_  = 0;
+      std::vector<std::size_t> to_harden;
+      for (const std::size_t idx : active_entries_) {
+        if (entries_[idx].weight > gap) {
+          to_harden.push_back(idx);
         }
       }
+      for (const std::size_t idx : to_harden) {
+        entry& e {entries_[idx]};
+        (void)oracle_.add_clause(std::span<const literal> {&e.assumption, 1});
+        deactivate_entry(idx);
+        ++stats_.hardened;
+      }
+      compact_entries();
+    }
+
+    [[nodiscard]] static constexpr bool adjacent(const std::vector<std::vector<std::uint32_t>>& graph,
+                                                 std::uint32_t                                  a,
+                                                 std::uint32_t                                  b)
+    {
+      return std::ranges::binary_search(graph[a], b);
+    }
+
+    constexpr void process_am1_clique(const std::vector<std::size_t>& clique_entries)
+    {
+      const std::uint64_t k_minus_one {static_cast<std::uint64_t>(clique_entries.size() - 1U)};
+      std::uint64_t       minimum     {std::numeric_limits<std::uint64_t>::max()};
+      for (const std::size_t idx : clique_entries) {
+        minimum = std::min(minimum, entries_[idx].weight);
+      }
+      raise_lower(k_minus_one * minimum);
+      clause at_least_one;
+      at_least_one.reserve(clique_entries.size() + 1U);
+      for (const std::size_t idx : clique_entries) {
+        entry& e {entries_[idx]};
+        at_least_one.push_back(e.assumption);
+        if (e.weight == minimum) {
+          deactivate_entry(idx);
+        }
+        else {
+          e.weight           -= minimum;
+          strata_dirty_       = true;
+        }
+      }
+      const literal relax {literal::positive(oracle_.new_var())};
+      at_least_one.push_back(~relax);
+      (void)oracle_.add_clause(at_least_one);
+      (void)add_objective(relax, minimum);
+      ++stats_.am1_constraints;
+      stats_.am1_literals += clique_entries.size();
+    }
+
+    constexpr void adapt_am1()
+    {
+      if (active_entries_.size() < 2) {
+        return;
+      }
+      std::vector<std::size_t> vertices {active_entries_};
+      std::vector<std::size_t> entry_to_vertex(entries_.size(), counter::no_node);
+      for (std::size_t i {0}; i < vertices.size(); ++i) {
+        entry_to_vertex[vertices[i]] = i;
+      }
+      std::vector<std::vector<std::uint32_t>> graph(vertices.size());
+      std::vector<literal>                    implied;
+      std::uint64_t                           budget_used {0};
+      std::size_t                             built       {0};
+      for (; built < vertices.size(); ++built) {
+        if (options_.am1_budget != 0 && budget_used >= options_.am1_budget) {
+          break;
+        }
+        const literal                assumption  {entries_[vertices[built]].assumption};
+        const std::array<literal, 1> assumptions {assumption};
+        if (!oracle_.propagate(assumptions, implied)) {
+          continue;
+        }
+        budget_used += static_cast<std::uint64_t>(implied.size());
+        for (const literal l : implied) {
+          const literal       other {~l};
+          const std::uint32_t idx   {entry_index(other)};
+          // Every active entry is a vertex; `~a` cannot follow from `a` without a conflict, so no self-loop.
+          if (idx == no_entry) {
+            continue;
+          }
+          const std::size_t vertex {entry_to_vertex[idx]};
+          graph[built].push_back(static_cast<std::uint32_t>(vertex));
+          graph[vertex].push_back(static_cast<std::uint32_t>(built));
+        }
+      }
+      vertices.resize(built);
+      graph.resize(built);
+      for (auto& neighbors : graph) {
+        const auto kept {std::ranges::remove_if(neighbors,
+                                                [built](const std::uint32_t n) {
+                                                  return static_cast<std::size_t>(n) >= built;
+                                                })};
+        neighbors.erase(kept.begin(), kept.end());
+        std::ranges::sort(neighbors);
+        const auto duplicates {std::ranges::unique(neighbors)};
+        neighbors.erase(duplicates.begin(), duplicates.end());
+      }
+      // Greedy cliques as RC2: the remaining vertex of largest remaining degree (ties: smaller literal) seeds a clique
+      // grown with its neighbours by decreasing degree. A lazy max-heap keeps the seed search near-linear; vertices
+      // without neighbours never seed a clique of two.
+      struct seed_item
+      {
+        std::size_t   degree;
+        std::uint32_t code;
+        std::uint32_t vertex;
+      };
+      const auto lower = [](const seed_item& a,
+                            const seed_item& b) {
+                           return a.degree != b.degree ? a.degree < b.degree : a.code > b.code;
+                         };
+      std::vector<bool>        remaining(vertices.size(), true);
+      std::vector<std::size_t> degree(vertices.size());
+      std::vector<seed_item>   heap;
+      for (std::size_t v {0}; v < vertices.size(); ++v) {
+        degree[v] = graph[v].size();
+        if (degree[v] != 0) {
+          heap.push_back(seed_item {
+            .degree = degree[v],
+            .code   = entries_[vertices[v]].assumption.code,
+            .vertex = static_cast<std::uint32_t>(v),
+          });
+        }
+      }
+      std::ranges::make_heap(heap, lower);
+      while (!heap.empty()) {
+        std::ranges::pop_heap(heap, lower);
+        const seed_item top    {heap.back()};
+        heap.pop_back();
+        const std::size_t seed {top.vertex};
+        if (!remaining[seed] || top.degree != degree[seed]) {
+          continue; // stale: removed, or its degree fell since it was pushed
+        }
+        std::vector<std::uint32_t> candidates;
+        for (const std::uint32_t n : graph[seed]) {
+          if (remaining[n]) {
+            candidates.push_back(n);
+          }
+        }
+        std::ranges::sort(candidates, [&](const std::uint32_t a,
+                                          const std::uint32_t b) {
+                            if (degree[a] != degree[b]) {
+                              return degree[a] > degree[b];
+                            }
+                            return entries_[vertices[a]].assumption.code < entries_[vertices[b]].assumption.code;
+                          });
+        std::vector<std::uint32_t> clique {static_cast<std::uint32_t>(seed)};
+        for (const std::uint32_t candidate : candidates) {
+          bool okay {true};
+          for (const std::uint32_t in_clique : clique) {
+            if (!adjacent(graph, candidate, in_clique)) {
+              okay = false;
+              break;
+            }
+          }
+          if (okay) {
+            clique.push_back(candidate);
+          }
+        }
+        std::vector<std::size_t> clique_entries;
+        clique_entries.reserve(clique.size());
+        for (const std::uint32_t v : clique) {
+          clique_entries.push_back(vertices[v]);
+        }
+        process_am1_clique(clique_entries);
+        for (const std::uint32_t v : clique) {
+          remaining[v] = false;
+        }
+        for (const std::uint32_t v : clique) {
+          for (const std::uint32_t n : graph[v]) {
+            if (remaining[n]) {
+              --degree[n];
+              if (degree[n] != 0) {
+                heap.push_back(seed_item {
+                  .degree = degree[n],
+                  .code   = entries_[vertices[n]].assumption.code,
+                  .vertex = n,
+                });
+                std::ranges::push_heap(heap, lower);
+              }
+            }
+          }
+        }
+      }
+      compact_entries();
+      harden_gap();
     }
 
     [[nodiscard]] constexpr std::vector<literal> trim(std::vector<literal>  core,
@@ -704,16 +914,14 @@ namespace logical::sat {
     {
       for (std::size_t round {0}; round < options_.trim; ++round) {
         const logical::sat::status result {call_solver(core, conflict_remaining(start, budget), stop)};
-        if (result == logical::sat::status::unsatisfiable) {
-          const std::vector<literal> trimmed {oracle_.core()};
-          if (trimmed.size() >= core.size()) {
-            break;
-          }
-          core = trimmed;
-        }
-        else {
+        if (result != logical::sat::status::unsatisfiable) {
           break;
         }
+        const std::vector<literal> trimmed {oracle_.core()};
+        if (trimmed.size() >= core.size()) {
+          break;
+        }
+        core = trimmed;
       }
       return core;
     }
@@ -728,20 +936,19 @@ namespace logical::sat {
       while (i < core.size()) {
         std::vector<literal> probe           {core};
         probe.erase(probe.begin() + static_cast<std::ptrdiff_t>(i));
+        // Never zero: the SAT solver returns `unknown` at the conflict that exhausts its budget, so every decided
+        // call before this probe left at least one conflict of the overall budget.
         const std::uint64_t        remaining {std::min(options_.minimise_budget, conflict_remaining(start, budget))};
-        if (remaining == 0) {
-          break;
-        }
-        const logical::sat::status result {call_solver(probe, remaining, stop)};
+        const logical::sat::status result    {call_solver(probe, remaining, stop)};
         if (result == logical::sat::status::unsatisfiable) {
           core = oracle_.core();
         }
-        else if (result == logical::sat::status::satisfiable) {
+        else {
+          if (result != logical::sat::status::satisfiable) {
+            break;
+          }
           record_model(oracle_.model());
           ++i;
-        }
-        else {
-          break;
         }
       }
       return core;
@@ -782,7 +989,7 @@ namespace logical::sat {
         }
       }
       for (const auto& [assumption, sum, bound] : advanced_sums) {
-        add_objective(assumption, minimum, sum, bound);
+        (void)add_objective(assumption, minimum, sum, bound);
       }
       if (relaxations.size() == 1) {
         (void)oracle_.add_clause(std::span<const literal> {&relaxations.front(), 1});
@@ -805,11 +1012,12 @@ namespace logical::sat {
       counters_.push_back(std::move(fresh));
       extend_sum(sum, 2);
       const literal assumption {~threshold(sum, 1)};
-      add_objective(assumption, minimum, sum, 1);
+      counters_[sum].live_entry = add_objective(assumption, minimum, sum, 1);
       if (options_.exhaustion) {
         exhaust(sum, minimum, start, budget, stop);
       }
       harden_gap();
+      compact_entries();
     }
 
     constexpr void exhaust(std::size_t   sum,
@@ -834,7 +1042,9 @@ namespace logical::sat {
           activate_only(assumption, weight, sum, bound);
           return;
         }
-        if (result == logical::sat::status::unknown) {
+        // `unknown` ends the budget. An empty core refutes the hard clauses themselves: every further bound would be
+        // refuted too (and past the counter's size there is no threshold left), so the main loop reports it.
+        if (result == logical::sat::status::unknown || (bound != 0 && oracle_.core().empty())) {
           return;
         }
         raise_lower(weight * static_cast<std::uint64_t>(bound != 0));
@@ -851,13 +1061,12 @@ namespace logical::sat {
                                  std::size_t   sum,
                                  std::size_t   bound)
     {
-      for (std::size_t i {0}; i < entries_.size(); ++i) {
-        const entry& e {entries_[i]};
-        if (e.sum == sum) {
-          deactivate_entry(i);
-        }
+      counter& c {counters_[sum]};
+      if (c.live_entry != counter::no_node) {
+        deactivate_entry(c.live_entry);
       }
-      add_objective(assumption, weight, sum, bound);
+      c.live_entry = add_objective(assumption, weight, sum, bound);
+      compact_entries();
     }
 
     constexpr void build_totalizer(counter& sum)
@@ -1034,16 +1243,64 @@ namespace logical::sat {
       entry& e {entries_[index]};
       e.active                             = false;
       assumption_index_[e.assumption.code] = no_entry;
-      strata_dirty_                        = true;
+      if (e.sum != entry::no_sum && counters_[e.sum].live_entry == index) {
+        counters_[e.sum].live_entry = counter::no_node;
+      }
+      const std::size_t pos      {active_pos_[index]};
+      const std::size_t last_idx {active_entries_.back()};
+      active_entries_[pos]       = last_idx;
+      active_pos_[last_idx]      = pos;
+      active_entries_.pop_back();
+      active_pos_[index]  = counter::no_node;
+      strata_dirty_       = true;
+      ++inactive_entries_;
+    }
+
+    constexpr void compact_entries()
+    {
+      if (active_entries_.size() * 2U >= entries_.size()) {
+        return;
+      }
+      std::vector<entry> compact;
+      compact.reserve(active_entries_.size());
+      std::vector<std::size_t> old_to_new(entries_.size(), counter::no_node);
+      for (std::size_t old {0}; old < entries_.size(); ++old) {
+        if (!entries_[old].active) {
+          continue;
+        }
+        old_to_new[old] = compact.size();
+        compact.push_back(entries_[old]);
+      }
+      entries_ = std::move(compact);
+      active_entries_.resize(entries_.size());
+      active_pos_.resize(entries_.size());
+      assumption_index_.clear();
+      for (std::size_t i {0}; i < entries_.size(); ++i) {
+        active_entries_[i] = i;
+        active_pos_[i]     = i;
+        index_entry(i);
+      }
+      for (counter& c : counters_) {
+        if (c.live_entry != counter::no_node) {
+          c.live_entry = old_to_new[c.live_entry];
+        }
+      }
+      inactive_entries_   = 0;
+      strata_dirty_       = true;
     }
 
     maxsat_options             options_;
     solver                     oracle_;
     wcnf                       original_;
     std::vector<entry>         entries_;
+    std::vector<std::size_t>   active_entries_;
+    std::vector<std::size_t>   active_pos_;
+    std::size_t                inactive_entries_ {0};
     std::vector<std::uint32_t> assumption_index_;
     std::vector<counter>       counters_;
-    bool                       strata_dirty_ {true};
+    std::uint64_t              last_harden_gap_    {std::numeric_limits<std::uint64_t>::max()};
+    std::uint64_t              heaviest_added_     {0};
+    bool                       strata_dirty_       {true};
     std::vector<std::uint64_t> strata_weights_;
     std::vector<std::uint64_t> strata_weight_sums_;
     std::vector<std::size_t>   strata_weight_counts_;

@@ -26,13 +26,18 @@ seams; LogicAL knows nothing of expressions or of any surface language.
 | `core` | `logical` | — | exhaustive tests |
 | `sets` | `logical::sets` | set theory, relational algebra | Python `set`/`frozenset`, brute force |
 | `graph` | `logical::graph` | Boost.Graph, networkx | networkx |
-| `sat` | `logical::sat` | MiniSat, CaDiCaL | PySAT (MiniSat, CaDiCaL), brute force for ≤ 20 variables |
+| `sat` | `logical::sat` | MiniSat, CaDiCaL, RC2 | PySAT (MiniSat, CaDiCaL, RC2), brute force for ≤ 20 variables |
 | `logic` | `logical::logic` | Prolog, Datalog | SWI-Prolog, a naive Datalog fixpoint (arithmetic, aggregates), truth tables |
 | `csp` | `logical::csp` | MiniZinc, Gecode | OR-Tools CP-SAT, python-constraint, MiniZinc |
 
 A layer includes only layers below it (`csp` may use `graph` for matchings and `sat` for clause learning later; `logic`
 uses `sat` for propositional reasoning). Each layer has one umbrella header, `include/logical/<layer>/<layer>.hpp`;
 `<logical/logical.hpp>` includes them all.
+
+The SAT layer also exposes weighted partial MaxSAT. `wcnf` stores hard and weighted soft clauses and reads or writes
+current and legacy MaxSAT Evaluation syntax. `maxsat_solver` runs core-guided OLL with RC2-style weight stratification,
+deletion-based core minimisation, core exhaustion and lazily extended threshold counters. Formula additions stop at
+the first solve; an interrupted solve retains its lower bound and best model for a later call.
 
 ## The constexpr contract
 

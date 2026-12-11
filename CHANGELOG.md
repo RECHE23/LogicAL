@@ -7,6 +7,13 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Added
+
+- **Weighted partial MaxSAT** (`logical::sat::wcnf`, `maxsat_solver`): a header-only core-guided OLL solver with
+  RC2-style weight stratification, core minimisation and exhaustion, incremental threshold counters and model-derived
+  upper bounds. MaxSAT Evaluation WCNF input/output is available in C++ and Python, with a native `maxsat_runner`
+  and differential RC2 fuzzing.
+
 ### Changed
 
 - **SAT VMTF decisions in focused mode, opt-in** (`logical::sat::solver`): new option `vmtf` (off) makes focused

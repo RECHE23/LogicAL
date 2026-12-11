@@ -174,6 +174,48 @@ class TestSolverBasics(unittest.TestCase):
         self.assertEqual(s.model(), [1, 2])
 
 
+class TestMaxSat(unittest.TestCase):
+    def test_weighted_partial(self):
+        s = sat.MaxSatSolver()
+        s.add_hard([-1, -2])
+        s.add_soft([1], 7)
+        s.add_soft([2], 3)
+        self.assertEqual(s.solve(), "optimal")
+        self.assertEqual(s.status, "optimal")
+        self.assertEqual(s.cost, 3)
+        self.assertEqual(s.lower_bound, 3)
+        self.assertIsInstance(s.stats["cores"], int)
+        self.assertTrue(satisfies(s.model(), [[-1, -2]]))
+        with self.assertRaises(_logical.error):
+            s.add_hard([1])
+
+    def test_hard_unsat_and_limit(self):
+        s = sat.MaxSatSolver()
+        s.add_hard([])
+        self.assertEqual(s.solve(), "unsatisfiable")
+        self.assertIsNone(s.model())
+        limited = sat.MaxSatSolver(stratification=False, exhaustion=False, trim=0, minimisation=False)
+        limited.add_hard([-1, -2])
+        limited.add_soft([1], 1)
+        limited.add_soft([2], 1)
+        self.assertIn(limited.solve(conflict_limit=0), ("unknown", "satisfiable"))
+        self.assertEqual(limited.solve(), "optimal")
+
+    def test_wcnf_io(self):
+        text = "c weighted\nh 1 -2 0\n5 -1 2 0\n"
+        n, hard, soft = sat.read_wcnf(text)
+        self.assertEqual((n, hard, soft), (2, [[1, -2]], [(5, [-1, 2])]))
+        self.assertEqual(sat.read_wcnf(sat.to_wcnf(hard, soft, n)), (n, hard, soft))
+        legacy = sat.read_wcnf("p wcnf 2 2 10\n10 1 0\n3 -2 0\n")
+        self.assertEqual(legacy, (2, [[1]], [(3, [-2])]))
+        with self.assertRaises(ValueError):
+            sat.read_wcnf("h 1\n")
+        with self.assertRaises(TypeError):
+            sat.MaxSatSolver(trim=False)
+        with self.assertRaises(ValueError):
+            sat.MaxSatSolver(trim=-1)
+
+
 class TestAssumptions(unittest.TestCase):
     def test_core_is_a_failing_subset(self):
         clauses = [[-1, -2], [-2, -3], [1, 3, 4]]

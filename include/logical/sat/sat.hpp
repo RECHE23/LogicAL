@@ -12,6 +12,7 @@
 #include "encodings.hpp"
 #include "generators.hpp"
 #include "literal.hpp"
+#include "maxsat.hpp"
 #include "proof.hpp"
 #include "solver.hpp"
 

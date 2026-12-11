@@ -22,9 +22,9 @@ import operator as _operator
 
 from logical import _logical
 
-__all__ = ["Solver", "solve", "BudgetExhausted", "read_dimacs", "to_dimacs", "at_least_one", "at_most_one",
-           "exactly_one", "at_most_k", "at_least_k", "exactly_k", "pigeonhole", "random_k_cnf", "check_proof",
-           "MAX_VARIABLES"]
+__all__ = ["Solver", "MaxSatSolver", "solve", "BudgetExhausted", "read_dimacs", "to_dimacs", "read_wcnf", "to_wcnf",
+           "at_least_one", "at_most_one", "exactly_one", "at_most_k", "at_least_k", "exactly_k", "pigeonhole",
+           "random_k_cnf", "check_proof", "MAX_VARIABLES"]
 
 #: The largest variable a formula may use (a literal's magnitude at most this).
 MAX_VARIABLES = 2**31 - 2
@@ -300,6 +300,74 @@ class Solver:
         return f"<logical.sat.Solver: {self.num_vars} variables, {self.num_clauses} clauses>"
 
 
+class MaxSatSolver:
+    """A weighted partial MaxSAT solver using core-guided OLL with RC2 refinements.
+
+    Clauses may be added until the first :meth:`solve`. The status is one of ``"optimal"``, ``"satisfiable"``
+    (a best model was found before a limit), ``"unsatisfiable"`` (the hard part), or ``"unknown"``.
+    """
+
+    __slots__ = ("_native", "_status")
+    _ANSWERS = ("optimal", "satisfiable", "unsatisfiable", "unknown")
+
+    def __init__(self, *, stratification=True, exhaustion=True, trim=5, minimisation=True, minimise_budget=1000):
+        if isinstance(trim, bool) or not isinstance(trim, int):
+            raise TypeError(f"trim must be an int, got {type(trim).__name__}")
+        if trim < 0:
+            raise ValueError(f"trim must be non-negative, got {trim}")
+        self._native = _logical.MaxSatSolver(bool(stratification), bool(exhaustion), trim, bool(minimisation),
+                                             minimise_budget)
+        self._status = "unknown"
+
+    def add_hard(self, clause):
+        """Add a hard clause; formula additions are rejected after the first solve."""
+        self._native.add_hard(clause)
+
+    def add_soft(self, clause, weight):
+        """Add a soft clause with a positive integer cost."""
+        if isinstance(weight, bool) or not isinstance(weight, int):
+            raise TypeError(f"weight must be an int, got {type(weight).__name__}")
+        self._native.add_soft(clause, weight)
+
+    def solve(self, conflict_limit=None):
+        """Solve, optionally with a total incremental-SAT conflict limit; return the status string."""
+        self._status = self._ANSWERS[self._native.solve(_limit(conflict_limit))]
+        return self._status
+
+    def model(self):
+        """The best model as signed DIMACS literals, or None before one is found."""
+        model = self._native.model()
+        return model if self._status in ("optimal", "satisfiable") else None
+
+    @property
+    def status(self):
+        """The latest status."""
+        return self._status
+
+    @property
+    def cost(self):
+        """The best model's cost."""
+        return self._native.cost()
+
+    @property
+    def lower_bound(self):
+        """The proved cost lower bound."""
+        return self._native.lower_bound()
+
+    @property
+    def stats(self):
+        """Core counts, sizes, SAT calls and conflict count."""
+        return self._native.stats()
+
+    def interrupt(self):
+        """Interrupt a running solve."""
+        self._native.interrupt()
+
+    def clear_interrupt(self):
+        """Allow solving after :meth:`interrupt`."""
+        self._native.clear_interrupt()
+
+
 def solve(clauses, assumptions=(), conflict_limit=None):
     """Decide a formula in one call.
 
@@ -343,6 +411,35 @@ def to_dimacs(clauses, num_vars=None):
         num_vars: The variable count of the header: at least the largest variable used (None: that one).
     """
     return _logical.sat_to_dimacs(_clauses_of(clauses), num_vars)
+
+
+def read_wcnf(text):
+    """Read current (`h` / weight lines) or legacy (`p wcnf`) MaxSAT input.
+
+    Returns:
+        tuple[int, list[list[int]], list[tuple[int, list[int]]]]: Variables, hard clauses and
+        ``(weight, clause)`` soft clauses.
+    """
+    if isinstance(text, (bytes, bytearray, memoryview)):
+        text = bytes(text).decode("ascii")
+    if not isinstance(text, str):
+        raise TypeError(f"text must be a str or bytes, got {type(text).__name__}")
+    return _logical.sat_parse_wcnf(text)
+
+
+def to_wcnf(hard=(), soft=(), num_vars=None):
+    """Write current MaxSAT Evaluation WCNF from hard and ``(weight, clause)`` soft clauses."""
+    hard = list(_clauses_of(hard))
+    soft = [(int(weight), list(clause)) for weight, clause in soft]
+    used = max((abs(lit) for clauses in [hard, [c for _, c in soft]] for clause in clauses for lit in clause),
+               default=0)
+    if num_vars is None:
+        num_vars = used
+    if isinstance(num_vars, bool) or not isinstance(num_vars, int):
+        raise TypeError(f"num_vars must be an int, got {type(num_vars).__name__}")
+    if num_vars < used:
+        raise ValueError("num_vars must be at least the largest variable used")
+    return _logical.sat_to_wcnf(num_vars, hard, soft)
 
 
 def _cardinality(kind, lits, bound, top, encoding):

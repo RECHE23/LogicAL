@@ -5,7 +5,7 @@
 // Usage:
 //   sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>] [-t <ms>]
 //                        [--modes] [--no-modes] [--tiers] [--no-tiers] [--mode-interval <n>]
-//                        [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify]
+//                        [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify] [--no-walk]
 #include "common.hpp"
 
 #include <logical/sat/sat.hpp>
@@ -52,7 +52,7 @@ int main(int    argc,
     (void)std::fprintf(stderr,
                        "usage: sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]\n"
                        "                  [--modes|--no-modes] [--tiers|--no-tiers] [--mode-interval <n>]\n"
-                       "                  [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify]\n");
+                       "                  [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify] [--no-walk]\n");
     return 2;
   }
   const std::string   cnf_path {argv[1]};
@@ -125,6 +125,9 @@ int main(int    argc,
     else if (arg == "--no-vivify") {
       options.vivify = false;
     }
+    else if (arg == "--no-walk") {
+      options.walk = false;
+    }
     else {
       (void)std::fprintf(stderr, "sat_runner: unknown or incomplete option '%s'\n", argv[i]);
       return 2;
@@ -190,6 +193,7 @@ int main(int    argc,
       {"conflicts", std::to_string(stats.conflicts)},
       {"decisions", std::to_string(stats.decisions)},
       {"propagations", std::to_string(stats.propagations)},
+      {"search_ticks", std::to_string(stats.search_ticks)},
       {"probed_units", std::to_string(stats.probed_units)},
       {"subsumed_clauses", std::to_string(stats.subsumed_clauses)},
       {"strengthened_clauses", std::to_string(stats.strengthened_clauses)},
@@ -205,6 +209,9 @@ int main(int    argc,
       {"vivified_clauses", std::to_string(stats.vivified_clauses)},
       {"mode_switches", std::to_string(stats.mode_switches)},
       {"rephases", std::to_string(stats.rephases)},
+      {"walks", std::to_string(stats.walks)},
+      {"walk_flips", std::to_string(stats.walk_flips)},
+      {"walk_warmup_props", std::to_string(stats.walk_warmup_props)},
     });
     return 0;
   } catch (const std::exception& err) {

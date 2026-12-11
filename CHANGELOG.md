@@ -7,6 +7,21 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Changed
+
+- **SAT local search in stable mode** (`logical::sat::solver`): rephasing now follows Kissat 4's `B, W, I, B, W, O`
+  schedule, where `W` runs a bounded ProbSAT walk over the irredundant clauses (and learnt binaries) and keeps its best
+  assignment as the saved phases. The walk starts from a warmup assignment (the saved phases decided in EVSIDS order
+  with unit propagation through conflicts, as Kissat's and CaDiCaL's `warmup`), is budgeted at 50 per mille of the
+  search ticks since the last walk (a walk that its setup cost cannot afford is skipped and its budget carried over;
+  a `W` that does not run becomes a `B`), and tracks its best assignment with a flip trail. New option `walk` (on;
+  off keeps the previous `B, O, B, I, B, F` schedule exactly), statistics `search_ticks`, `walks`, `walk_flips`,
+  `walk_warmup_props`, `sat_runner --no-walk`. On the lab container (120 s): SAT Competition sample 27 solved
+  instead of 23 (hgen 1.7 s, brent_51 0.07 / 0.17 / 0.28, an ascon instance), PAR-2 1343 s instead of 2205 s; main
+  and held-out sets all still solved (geomean time ratio 0.85 and 0.98). Regressions: three graph-isomorphism (cfi)
+  instances 2-4x slower, one automata instance 2.2x slower, and one argumentation instance solved at 110 s before
+  now exceeds the limit.
+
 ### Fixed
 
 - **SAT DRAT proofs of congruence closure** (`logical::sat::solver`): the case-split lemmas logged for an

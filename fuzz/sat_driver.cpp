@@ -236,6 +236,12 @@ int main()
       else if (option == "no-congruence") {
         current.options.congruence = false;
       }
+      else if (option == "walk") {
+        current.options.walk = true;
+      }
+      else if (option == "no-walk") {
+        current.options.walk = false;
+      }
       else if (option == "via-cnf") {
         current.via_cnf = true;
       }

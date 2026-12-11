@@ -447,8 +447,9 @@ def make_case(rng):
     # The opt-in simplification, in half the cases: before the first solve, during search, or both.
     if rng.random() < 0.5:
         case["options"] += rng.choice([["preprocess"], ["inprocess"], ["preprocess", "inprocess"]])
-    # Focused/stable modes (with short mode segments) and tiered learnt clauses, each on or off in half the cases.
-    for option in ("modes", "tiers"):
+    # Focused/stable modes (with short mode segments), tiered learnt clauses, and stable-mode walk rephasing,
+    # each on or off in half the cases.
+    for option in ("modes", "tiers", "walk"):
         case["options"].append(option if rng.random() < 0.5 else f"no-{option}")
     case["options"].append("no-congruence" if rng.random() < 0.25 else "congruence")
     if mode == "proof":

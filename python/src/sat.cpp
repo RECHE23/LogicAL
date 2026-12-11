@@ -384,9 +384,15 @@ namespace logical_binding {
                           put("solves", self.solves);
                           put("decisions", s.decisions);
                           put("propagations", s.propagations);
+                          put("search_ticks", s.search_ticks);
                           put("conflicts", s.conflicts);
                           put("restarts", s.restarts);
                           put("blocked_restarts", s.blocked_restarts);
+                          put("mode_switches", s.mode_switches);
+                          put("rephases", s.rephases);
+                          put("walks", s.walks);
+                          put("walk_flips", s.walk_flips);
+                          put("walk_warmup_props", s.walk_warmup_props);
                           put("reductions", s.reductions);
                           put("learnt_literals", s.learnt_literals);
                           put("minimised_literals", s.minimised_literals);

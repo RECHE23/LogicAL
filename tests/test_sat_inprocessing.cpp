@@ -168,7 +168,7 @@ namespace {
   {
     const sat::solver_options opt;
     return opt.preprocess && !opt.inprocess && opt.substitute && opt.probe && !opt.subsume && opt.eliminate
-           && opt.vivify && opt.congruence;
+           && opt.vivify && opt.congruence && opt.walk;
   }
 
   constexpr bool constexpr_congruence_miter_unsat()

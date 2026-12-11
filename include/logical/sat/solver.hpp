@@ -12,7 +12,8 @@
  *        (`solver_options::modes`) and three-tier learnt-clause reduction (`solver_options::tiers`), both
  *        independently switchable back to the classical single-mode flat-LBD search. Focused mode runs Glucose
  *        restarts with blocking and partial trail reuse; stable mode runs reluctant-doubling (Luby) restarts with
- *        trail reuse, target-phase branching, diverse rephasing across best/original/inverted/flipped phases, and
+ *        trail reuse, target-phase branching, diverse rephasing across best/original/inverted/flipped phases with
+ *        interleaved local-search walks, and
  *        bounded vivification of core and tier-2 learnt clauses at each entry. Learnt clauses are managed in three
  *        tiers: the glue core (LBD ≤ 2), kept and demoted to tier 2 once idle; tier 2 (LBD ≤ 6), kept for two
  *        reductions after each conflict use and otherwise placed behind the local tier; and the local tier, reduced
@@ -98,6 +99,8 @@ namespace logical::sat {
     bool           vivify           {true};                    //!< Whether to vivify clauses: low-LBD learnt clauses at
                                                                //!< stable-mode entries, and learnt and irredundant
                                                                //!< clauses during inprocessing.
+    bool           walk             {true};                    //!< Whether stable-mode rephasing runs a ProbSAT-style
+                                                               //!< local-search walk over irredundant clauses.
   };
 
   //! \brief Counters of a solver's work since its construction.
@@ -106,11 +109,15 @@ namespace logical::sat {
     std::uint64_t solves               {0}; //!< Calls to `solve`.
     std::uint64_t decisions            {0}; //!< Branching decisions (assumptions included).
     std::uint64_t propagations         {0}; //!< Literals propagated.
+    std::uint64_t search_ticks         {0}; //!< Watch lists and long clauses dereferenced by CDCL propagation.
     std::uint64_t conflicts            {0}; //!< Conflicts met.
     std::uint64_t restarts             {0}; //!< Restarts.
     std::uint64_t blocked_restarts     {0}; //!< Restarts postponed by Glucose's blocking (a deep trail).
     std::uint64_t mode_switches        {0}; //!< Focused/stable mode switches.
-    std::uint64_t rephases             {0}; //!< Diverse rephasings (best/original/inverted/flipped) in stable mode.
+    std::uint64_t rephases             {0}; //!< Diverse rephasings (best/walk/original/inverted/flipped) in stable mode.
+    std::uint64_t walks                {0}; //!< ProbSAT local-search walks run during stable-mode rephasing.
+    std::uint64_t walk_flips           {0}; //!< Variable flips performed by those walks.
+    std::uint64_t walk_warmup_props    {0}; //!< Assignments forced by local-search warmup.
     std::uint64_t reductions           {0}; //!< Reductions of the learnt-clause database.
     std::uint64_t learnt_literals      {0}; //!< Literals in learnt clauses, after minimisation.
     std::uint64_t minimised_literals   {0}; //!< Literals removed from learnt clauses by minimisation.
@@ -527,12 +534,13 @@ namespace logical::sat {
         luby_index_              = 0;
         // A fresh query also restarts the mode machinery: focused mode, the first interval, the stable mode's
         // reluctant-doubling restart counter and the diverse rephase schedule.
-        stable_mode_          = false;
-        mode_conflicts_start_ = stats_.conflicts;
-        mode_interval_        = options_.mode_interval;
-        stable_luby_index_    = 0;
-        rephase_count_        = 0;
-        next_rephase_         = stats_.conflicts + rephase_interval_init;
+        stable_mode_            = false;
+        mode_conflicts_start_   = stats_.conflicts;
+        mode_interval_          = options_.mode_interval;
+        stable_luby_index_      = 0;
+        rephase_count_          = 0;
+        next_rephase_           = stats_.conflicts + rephase_interval_init;
+        last_walk_search_ticks_ = stats_.search_ticks;
         std::ranges::fill(best_phase_, std::uint8_t {0});
         std::ranges::fill(target_phase_, std::uint8_t {0});
         best_trail_         = 0;
@@ -672,10 +680,13 @@ namespace logical::sat {
     // after each pair so both modes get equal conflict budgets (capped at 2^20 conflicts), reluctant-doubling (Luby)
     // restarts in stable mode with base unit 1024 (Kissat/CaDiCaL's standard stable period), and diverse rephasing on
     // an arithmetic schedule starting at 1000 conflicts (growing by 1000 per rephase so early SAT dives rephase
-    // promptly without thrashing long UNSAT searches).
+    // promptly without thrashing long UNSAT searches). Stable rephasing also interleaves a bounded ProbSAT walk,
+    // budgeted from recent search ticks at 50 per mille (Kissat's default walkeffort).
     static constexpr std::uint64_t mode_interval_max     {std::uint64_t {1} << 20U};
     static constexpr std::uint64_t stable_period_init    {1024};
     static constexpr std::uint64_t rephase_interval_init {1000};
+    static constexpr std::uint64_t walk_effort_per_mille {50};
+    static constexpr std::uint64_t walk_seed             {0x9E3779B97F4A7C15ULL};
     //! \brief Learnt clauses with LBD above this form the local tier, reduced by activity; at or below it they form
     //!        tier 2, kept for two reductions after each conflict use (Oh 2015 / CaDiCaL / Kissat standard bound 6).
     static constexpr std::uint32_t tier2_max_lbd         {6};
@@ -1161,6 +1172,7 @@ namespace logical::sat {
         ++propagated_;
         ++stats_.propagations;
         const std::vector<bin_watcher>& blist {bin_watches[false_lit.code]};
+        ++stats_.search_ticks;
         const bin_watcher* const        bdata {blist.data()};
         const std::size_t               bend  {blist.size()};
         for (std::size_t bi {0}; bi < bend; ++bi) {
@@ -1176,6 +1188,7 @@ namespace logical::sat {
         }
 
         std::vector<watcher>& list     {watches[false_lit.code]};
+        ++stats_.search_ticks;
         watcher* const        wdata    {list.data()};
         std::size_t           i        {0};
         std::size_t           j        {0};
@@ -1189,6 +1202,7 @@ namespace logical::sat {
             continue;
           }
           const std::uint32_t c    {w.ref};
+          ++stats_.search_ticks;
           std::uint32_t*      lits {arena + c + header_words};
           if (lits[0] == false_lit.code) {
             lits[0] = lits[1];
@@ -1205,6 +1219,7 @@ namespace logical::sat {
           const std::uint32_t size  {arena[c]};
           for (std::uint32_t k {2}; k < size; ++k) {
             const std::uint32_t cand_code {lits[k]};
+            ++stats_.search_ticks;
             if (values[cand_code] >= 0) {
               lits[1] = cand_code;
               lits[k] = false_lit.code;
@@ -4062,34 +4077,427 @@ namespace logical::sat {
       }
     }
 
-    //! \brief Diverse CaDiCaL/Kissat-style rephasing (`B, O, B, I, B, F`), resetting the target trail on each rephase
-    //!        and refreshing the best-trail record after a full cycle.
-    constexpr void rephase()
+    [[nodiscard]] constexpr std::uint64_t walk_random_u64() noexcept
     {
-      ++stats_.rephases;
-      const std::uint64_t kind {rephase_count_ % 6U};
-      ++rephase_count_;
-      if ((kind & 1U) == 0U) {
-        const std::uint32_t n {num_vars()};
-        for (std::uint32_t v {0}; v < n; ++v) {
-          if (best_phase_[v] != 0U) {
-            phase_[v] = static_cast<std::uint8_t>(best_phase_[v] - 1U);
+      std::uint64_t x {walk_random_state_};
+      x                 ^= x >> 12U;
+      x                 ^= x << 25U;
+      x                 ^= x >> 27U;
+      walk_random_state_ = x;
+      return x * 2685821657736338717ULL;
+    }
+
+    [[nodiscard]] constexpr std::uint64_t walk_random_below(std::uint64_t bound) noexcept
+    {
+      return bound <= 1U ? 0U : (walk_random_u64() % bound);
+    }
+
+    [[nodiscard]] constexpr double walk_random_unit() noexcept
+    {
+      return static_cast<double>(walk_random_u64() >> 11U) * (1.0 / 9007199254740992.0);
+    }
+
+    [[nodiscard]] static constexpr double walk_cb_from_average_clause_size(double average) noexcept
+    {
+      constexpr std::array<double, 6> cb_table {2.50, 2.85, 3.70, 5.10, 7.40, 10.10};
+      const auto                      bucket   {std::clamp<std::size_t>(static_cast<std::size_t>(average), 3U, 8U)};
+      return cb_table[bucket - 3U];
+    }
+
+    //! \brief Whether a stable-mode walk may run in the current state (root only, without assumptions).
+    [[nodiscard]] constexpr bool can_walk_rephase() const noexcept
+    {
+      return options_.walk && assumptions_.empty() && decision_level() == 0;
+    }
+
+    //! \brief A bounded ProbSAT walk over root-unsatisfied irredundant clauses (plus learnt binary clauses).
+    //! \return Whether a walk completed and saved phases; false if it was unaffordable or interrupted.
+    constexpr bool walk_rephase(stop_flag stop)
+    {
+      const std::uint64_t delta_ticks {stats_.search_ticks - last_walk_search_ticks_};
+      const std::uint64_t tick_budget {((delta_ticks / 1000U) * walk_effort_per_mille)
+                                       + (((delta_ticks % 1000U) * walk_effort_per_mille) / 1000U)};
+      if (tick_budget == 0) {
+        return false;
+      }
+
+      std::uint64_t literal_count {0};
+      std::uint32_t clause_count  {0};
+      const auto    estimate_clause {[this, &literal_count, &clause_count](std::uint32_t c, bool binary_only) {
+                                       if (is_deleted(c) || (binary_only && size_of(c) != 2)) {
+                                         return;
+                                       }
+                                       literal_count += size_of(c);
+                                       ++clause_count;
+                                     }};
+      const std::size_t clause_refs {clauses_.size() + learnts_.size()};
+      for (std::size_t i {0}; i < clause_refs; ++i) {
+        if (i < clauses_.size()) {
+          estimate_clause(clauses_[i], false);
+        }
+        else {
+          estimate_clause(learnts_[i - clauses_.size()], true);
+        }
+      }
+      const std::uint64_t setup_estimate {(literal_count * 6U) + num_vars() + clause_count};
+      if (tick_budget < setup_estimate * 2U) {
+        return false;
+      }
+
+      std::uint64_t ticks {0};
+      const auto    spend {[&ticks](std::uint64_t amount) constexpr {
+                             ticks += amount;
+                           }};
+      std::vector<std::uint32_t> clause_offsets;
+      std::vector<std::uint32_t> clause_literals;
+      clause_offsets.reserve(clause_count + 1U);
+      clause_literals.reserve(static_cast<std::size_t>(literal_count));
+      clause_offsets.push_back(0);
+      const auto add_clause {[this, &spend, &clause_offsets, &clause_literals](std::uint32_t c) {
+                               if (is_deleted(c)) {
+                                 return;
+                               }
+                               const std::size_t start             {clause_literals.size()};
+                               bool              satisfied_at_root {false};
+                               for (std::uint32_t k {0}; k < size_of(c); ++k) {
+                                 spend(1);
+                                 const literal l {lit(c, k)};
+                                 if (eliminated_[l.var()] != 0) {
+                                   continue;
+                                 }
+                                 const std::int8_t value {values_[l.code]};
+                                 if (value > 0) {
+                                   satisfied_at_root = true;
+                                   break;
+                                 }
+                                 if (value < 0) {
+                                   continue;
+                                 }
+                                 clause_literals.push_back(l.code);
+                               }
+                               if (satisfied_at_root || clause_literals.size() == start) {
+                                 clause_literals.resize(start);
+                               }
+                               else {
+                                 clause_offsets.push_back(static_cast<std::uint32_t>(clause_literals.size()));
+                               }
+                             }};
+      for (std::size_t i {0}; i < clause_refs; ++i) {
+        if (i < clauses_.size()) {
+          add_clause(clauses_[i]);
+        }
+        else {
+          const std::uint32_t c {learnts_[i - clauses_.size()]};
+          if (size_of(c) == 2) {
+            add_clause(c);
           }
         }
       }
-      else if (kind == 1U) {
-        std::ranges::fill(phase_, std::uint8_t {0});
+      if (clause_offsets.size() <= 1U) {
+        return false;
       }
-      else if (kind == 3U) {
-        std::ranges::fill(phase_, std::uint8_t {1});
+
+      const std::uint32_t        nvars       {num_vars()};
+      const std::uint32_t        nclauses    {static_cast<std::uint32_t>(clause_offsets.size() - 1U)};
+      std::vector<std::uint32_t> pos_occ_offsets(nvars + 1U, 0);
+      std::vector<std::uint32_t> neg_occ_offsets(nvars + 1U, 0);
+      std::vector<std::uint8_t>  active(nvars, 0);
+      std::vector<std::uint32_t> active_vars;
+      for (const std::uint32_t code : clause_literals) {
+        spend(1);
+        const std::uint32_t var {code >> 1U};
+        if (active[var] == 0) {
+          active[var] = 1;
+          active_vars.push_back(var);
+        }
+        if ((code & 1U) == 0U) {
+          ++pos_occ_offsets[var + 1U];
+        }
+        else {
+          ++neg_occ_offsets[var + 1U];
+        }
+      }
+      for (std::uint32_t v {0}; v < nvars; ++v) {
+        spend(1);
+        pos_occ_offsets[v + 1U] += pos_occ_offsets[v];
+        neg_occ_offsets[v + 1U] += neg_occ_offsets[v];
+      }
+      std::vector<std::uint32_t> pos_occ_entries(pos_occ_offsets.back(), 0);
+      std::vector<std::uint32_t> neg_occ_entries(neg_occ_offsets.back(), 0);
+      std::vector<std::uint32_t> pos_occ_fill {pos_occ_offsets};
+      std::vector<std::uint32_t> neg_occ_fill {neg_occ_offsets};
+      for (std::uint32_t c {0}; c < nclauses; ++c) {
+        for (std::uint32_t p {clause_offsets[c]}; p < clause_offsets[c + 1U]; ++p) {
+          spend(1);
+          const std::uint32_t code {clause_literals[p]};
+          const std::uint32_t var  {code >> 1U};
+          if ((code & 1U) == 0U) {
+            pos_occ_entries[pos_occ_fill[var]++] = c;
+          }
+          else {
+            neg_occ_entries[neg_occ_fill[var]++] = c;
+          }
+        }
+      }
+
+      std::vector<std::uint8_t>  assign(nvars, 0);
+      std::vector<std::uint32_t> unassigned(nclauses, 0);
+      std::vector<std::uint32_t> sat_count(nclauses, 0);
+      std::vector<std::uint32_t> force_queue;
+      std::vector<std::uint32_t> queued(nvars, no_clause);
+      force_queue.reserve(active_vars.size());
+      const auto queue_force {[&queued, &force_queue](std::uint32_t code) {
+                                const std::uint32_t v {code >> 1U};
+                                if (queued[v] == no_clause) {
+                                  queued[v] = code;
+                                  force_queue.push_back(code);
+                                }
+                              }};
+      for (std::uint32_t c {0}; c < nclauses; ++c) {
+        unassigned[c] = clause_offsets[c + 1U] - clause_offsets[c];
+        spend(unassigned[c]);
+        if (unassigned[c] == 1U) {
+          const std::uint32_t code {clause_literals[clause_offsets[c]]};
+          queue_force(code);
+        }
+      }
+      const auto warm_assign {[this, &spend, &assign, &unassigned, &sat_count, &clause_offsets, &clause_literals,
+                               &pos_occ_offsets, &neg_occ_offsets, &pos_occ_entries, &neg_occ_entries, &queue_force
+                              ](std::uint32_t code, bool forced) {
+                                const std::uint32_t v {code >> 1U};
+                                assign[v] = static_cast<std::uint8_t>((code & 1U) == 0U ? 2U : 1U);
+                                if (forced) {
+                                  ++stats_.walk_warmup_props;
+                                }
+                                const auto visit_occ {[&](const std::vector<std::uint32_t>& entries,
+                                                          std::uint32_t begin, std::uint32_t end,
+                                                          bool true_lit) {
+                                                        for (std::uint32_t i {begin}; i < end; ++i) {
+                                                          spend(1);
+                                                          const std::uint32_t c {entries[i]};
+                                                          --unassigned[c];
+                                                          if (true_lit) {
+                                                            ++sat_count[c];
+                                                          }
+                                                          if (sat_count[c] == 0 && unassigned[c] == 1U) {
+                                                            std::uint32_t p {clause_offsets[c]};
+                                                            while (assign[clause_literals[p] >> 1U] != 0) {
+                                                              spend(1);
+                                                              ++p;
+                                                            }
+                                                            spend(1);
+                                                            queue_force(clause_literals[p]);
+                                                          }
+                                                        }
+                                                      }};
+                                if (assign[v] == 2U) {
+                                  visit_occ(pos_occ_entries, pos_occ_offsets[v], pos_occ_offsets[v + 1U], true);
+                                  visit_occ(neg_occ_entries, neg_occ_offsets[v], neg_occ_offsets[v + 1U], false);
+                                }
+                                else {
+                                  visit_occ(pos_occ_entries, pos_occ_offsets[v], pos_occ_offsets[v + 1U], false);
+                                  visit_occ(neg_occ_entries, neg_occ_offsets[v], neg_occ_offsets[v + 1U], true);
+                                }
+                              }};
+      std::size_t queue_head  {0};
+      const auto  drain_queue {[&queue_head, &force_queue, &warm_assign] {
+                                 while (queue_head < force_queue.size()) {
+                                   const std::uint32_t code {force_queue[queue_head++]};
+                                   warm_assign(code, true);
+                                 }
+                               }};
+      drain_queue();
+      std::ranges::sort(active_vars, [this](std::uint32_t a, std::uint32_t b) {
+                          return activity_[a] == activity_[b] ? a < b : activity_[a] > activity_[b];
+                        });
+      for (const std::uint32_t v : active_vars) {
+        spend(1);
+        if (assign[v] == 0) {
+          const std::uint32_t code {literal::make(v, phase_[v] == 0U).code};
+          warm_assign(code, false);
+          drain_queue();
+        }
+      }
+
+      ++stats_.walks;
+      std::vector<std::uint32_t> unsat;
+      std::vector<std::uint32_t> unsat_pos(nclauses, no_clause);
+      unsat.reserve(nclauses);
+      for (std::uint32_t c {0}; c < nclauses; ++c) {
+        if (sat_count[c] == 0) {
+          unsat_pos[c] = static_cast<std::uint32_t>(unsat.size());
+          unsat.push_back(c);
+        }
+      }
+      std::vector<std::uint8_t> best_values {assign};
+      std::size_t               best_unsat {unsat.size()};
+      const double              average_clause_size {static_cast<double>(clause_literals.size()) / nclauses};
+      const double              cb                   {walk_cb_from_average_clause_size(average_clause_size)};
+      std::vector<double>       score_table          {1.0};
+      const auto                score_from_break {[&score_table, cb](std::uint32_t breaks) {
+                                                    while (score_table.size() <= breaks) {
+                                                      score_table.push_back(score_table.back() / cb);
+                                                    }
+                                                    return score_table[breaks];
+                                                  }};
+      const auto update_unsat {[&unsat, &unsat_pos](std::uint32_t c, std::uint32_t before, std::uint32_t after) {
+                                 if (before == 0) {
+                                   const std::uint32_t pos  {unsat_pos[c]};
+                                   const std::uint32_t last {unsat.back()};
+                                   unsat[pos]      = last;
+                                   unsat_pos[last] = pos;
+                                   unsat.pop_back();
+                                   unsat_pos[c] = no_clause;
+                                 }
+                                 else if (after == 0) {
+                                   unsat_pos[c] = static_cast<std::uint32_t>(unsat.size());
+                                   unsat.push_back(c);
+                                 }
+                               }};
+      std::vector<std::uint32_t> flip_trail;
+      std::size_t                best_trail_pos {0};
+      bool                       trail_valid    {true};
+      const std::size_t          trail_limit    {(active_vars.size() / 4U) + 1U};
+      const auto                 apply_trail {[&best_values, &flip_trail](std::size_t length) {
+                                                for (std::size_t k {0}; k < length; ++k) {
+                                                  const std::uint32_t v {flip_trail[k]};
+                                                  best_values[v] = static_cast<std::uint8_t>(3U - best_values[v]);
+                                                }
+                                              }};
+      std::vector<double> weights;
+      for (std::uint64_t flip {0}; !unsat.empty(); ++flip) {
+        if ((flip & 255U) == 0 && stop_requested(stop)) {
+          break;
+        }
+        const std::uint32_t picked_unsat {unsat[walk_random_below(unsat.size())]};
+        const std::uint32_t begin        {clause_offsets[picked_unsat]};
+        const std::uint32_t end          {clause_offsets[picked_unsat + 1U]};
+        weights.assign(end - begin, 0.0);
+        double total_weight              {0.0};
+        for (std::uint32_t p {begin}; p < end; ++p) {
+          spend(1);
+          const std::uint32_t  code      {clause_literals[p]};
+          const std::uint32_t  v         {code >> 1U};
+          const bool           value     {assign[v] == 2U};
+          const std::uint32_t  occ_begin {value ? pos_occ_offsets[v] : neg_occ_offsets[v]};
+          const std::uint32_t  occ_end   {value ? pos_occ_offsets[v + 1U] : neg_occ_offsets[v + 1U]};
+          std::uint32_t        breaks    {0};
+          const std::uint32_t* occ_ptr   {(value ? pos_occ_entries : neg_occ_entries).data()};
+          for (std::uint32_t i {occ_begin}; i < occ_end && ticks < tick_budget; ++i) {
+            spend(1);
+            breaks += static_cast<std::uint32_t>(sat_count[occ_ptr[i]] == 1U);
+          }
+          weights[static_cast<std::size_t>(p - begin)] = score_from_break(breaks);
+          total_weight                                += weights[static_cast<std::size_t>(p - begin)];
+          if (ticks >= tick_budget) {
+            break;
+          }
+        }
+        if (ticks >= tick_budget) {
+          break;
+        }
+        const double threshold {walk_random_unit() * total_weight};
+        for (std::size_t i {1}; i < weights.size(); ++i) {
+          weights[i] += weights[i - 1U];
+        }
+        const auto          selected    {std::ranges::lower_bound(weights, threshold)};
+        const std::uint32_t chosen      {
+          begin + static_cast<std::uint32_t>(static_cast<std::size_t>(selected - weights.begin()))};
+        const std::uint32_t v           {clause_literals[chosen] >> 1U};
+        const bool          old_true    {assign[v] == 2U};
+        const std::uint64_t update_cost {
+          (pos_occ_offsets[v + 1U] - pos_occ_offsets[v]) + (neg_occ_offsets[v + 1U] - neg_occ_offsets[v])};
+        if (update_cost > tick_budget - ticks) {
+          break;
+        }
+        const auto apply_occ {[&sat_count, &update_unsat, &spend](const std::uint32_t* entries, std::uint32_t b,
+                                                                  std::uint32_t e, bool dec) {
+                                for (std::uint32_t i {b}; i < e; ++i) {
+                                  spend(1);
+                                  const std::uint32_t c      {entries[i]};
+                                  const std::uint32_t before {sat_count[c]};
+                                  const std::uint32_t after  {dec ? before - 1U : before + 1U};
+                                  sat_count[c] = after;
+                                  update_unsat(c, before, after);
+                                }
+                              }};
+        apply_occ(pos_occ_entries.data(), pos_occ_offsets[v], pos_occ_offsets[v + 1U], old_true);
+        apply_occ(neg_occ_entries.data(), neg_occ_offsets[v], neg_occ_offsets[v + 1U], !old_true);
+        assign[v] = static_cast<std::uint8_t>(old_true ? 1U : 2U);
+        ++stats_.walk_flips;
+        if (flip_trail.size() >= trail_limit) {
+          apply_trail(best_trail_pos);
+          trail_valid    = best_trail_pos != 0;
+          flip_trail.clear();
+          best_trail_pos = 0;
+        }
+        flip_trail.push_back(v);
+        if (unsat.size() < best_unsat) {
+          best_unsat = unsat.size();
+          if (trail_valid) {
+            best_trail_pos = flip_trail.size();
+          }
+          else {
+            best_values = assign;
+            flip_trail.clear();
+            best_trail_pos = 0;
+            trail_valid    = true;
+          }
+        }
+      }
+      apply_trail(best_trail_pos);
+      for (const std::uint32_t v : active_vars) {
+        phase_[v] = static_cast<std::uint8_t>(best_values[v] == 2U);
+      }
+      last_walk_search_ticks_ = stats_.search_ticks;
+      return true;
+    }
+
+    //! \brief Diverse Kissat-style rephasing with the `B, W, I, B, W, O` schedule when walking is enabled, preserving
+    //!        the legacy `B, O, B, I, B, F` schedule when it is disabled.
+    constexpr void rephase(stop_flag stop)
+    {
+      ++stats_.rephases;
+      const std::uint64_t kind             {rephase_count_++ % 6U};
+      const auto          apply_best_phase {[this] {
+                                              const std::uint32_t n {num_vars()};
+                                              for (std::uint32_t v {0}; v < n; ++v) {
+                                                if (best_phase_[v] != 0U) {
+                                                  phase_[v] = static_cast<std::uint8_t>(best_phase_[v] - 1U);
+                                                }
+                                              }
+                                            }};
+      const auto apply_flipped_phase {[this] {
+                                        for (std::uint8_t & p : phase_) {
+                                          p ^= std::uint8_t {1};
+                                        }
+                                        std::ranges::fill(best_phase_, std::uint8_t {0});
+                                        best_trail_       = 0;
+                                        best_dirty_trail_ = 0;
+                                      }};
+      if (!options_.walk) {
+        switch (kind) {
+          case 0U:
+          case 2U:
+          case 4U: apply_best_phase(); break;
+          case 1U: std::ranges::fill(phase_, std::uint8_t {0}); break;
+          case 3U: std::ranges::fill(phase_, std::uint8_t {1}); break;
+          default: apply_flipped_phase(); break;
+        }
       }
       else {
-        for (std::uint8_t& p : phase_) {
-          p ^= std::uint8_t {1};
+        switch (kind) {
+          case 0U:
+          case 3U: apply_best_phase(); break;
+          case 1U:
+          case 4U:
+            if (!can_walk_rephase() || !walk_rephase(stop)) {
+              apply_best_phase();
+            }
+            break;
+          case 2U: std::ranges::fill(phase_, std::uint8_t {1}); break;
+          default: std::ranges::fill(phase_, std::uint8_t {0}); break;
         }
-        std::ranges::fill(best_phase_, std::uint8_t {0});
-        best_trail_       = 0;
-        best_dirty_trail_ = 0;
       }
       std::ranges::fill(target_phase_, std::uint8_t {0});
       target_trail_       = 0;
@@ -4218,10 +4626,10 @@ namespace logical::sat {
               continue;
             }
             if (stats_.conflicts >= next_rephase_) {
-              rephase();
               ++stats_.restarts;
               conflicts_since_restart_ = 0;
               cancel_until(static_cast<std::uint32_t>(assumptions_.size()));
+              rephase(stop);
               continue;
             }
           }
@@ -4325,6 +4733,8 @@ namespace logical::sat {
     std::uint64_t                         stable_luby_index_       {0};
     std::uint64_t                         rephase_count_           {0};
     std::uint64_t                         next_rephase_            {rephase_interval_init};
+    std::uint64_t                         last_walk_search_ticks_  {0};
+    std::uint64_t                         walk_random_state_       {walk_seed};
     std::vector<std::uint8_t>             best_phase_;
     std::size_t                           best_trail_              {0};
     std::size_t                           best_dirty_trail_        {0};

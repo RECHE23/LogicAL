@@ -36,6 +36,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <stdexcept>
@@ -3852,14 +3853,28 @@ namespace logical::sat {
     //! \brief Maps a core over canonical assumptions back to the caller's original assumption literals.
     constexpr void remap_core()
     {
+      // Each core literal is a (substituted) assumption; it maps back to the first original assumption it came from.
+      // One index by literal code keeps this linear: a scan of the assumptions per core literal was quadratic (MaxSAT
+      // on SeanSafarpour divider: a core of 14k literals among 810k assumptions took 1.5 s).
+      constexpr std::uint32_t wanted {std::numeric_limits<std::uint32_t>::max()};
+      std::uint32_t           top    {0};
+      for (const literal c : core_) {
+        top = std::max(top, c.code);
+      }
+      std::vector<std::uint32_t> first(static_cast<std::size_t>(top) + 1U, 0U);
+      for (const literal c : core_) {
+        first[c.code] = wanted;
+      }
+      for (std::size_t k {assumptions_.size()}; k > 0; --k) {
+        const literal a {assumptions_[k - 1]};
+        if (a.code <= top && first[a.code] != 0U) {
+          first[a.code] = static_cast<std::uint32_t>(k); // the last write is the first occurrence
+        }
+      }
       std::vector<literal> original;
       original.reserve(core_.size());
       for (const literal c : core_) {
-        std::size_t k {0};
-        while (assumptions_[k] != c) {
-          ++k;
-        }
-        original.push_back(assumptions_original_[k]);
+        original.push_back(assumptions_original_[first[c.code] - 1U]);
       }
       core_ = std::move(original);
     }

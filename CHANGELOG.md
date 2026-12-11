@@ -24,6 +24,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Changed
 
+- **SAT core extraction** (`logical::sat::solver`): mapping a failed-assumption core back to the caller's assumptions
+  is linear instead of a scan of the assumptions per core literal (a core of 14k literals among 810k assumptions took
+  1.5 s; MaxSAT divider 37 s → 34 s, mrisc-debug 6 s → 5 s).
 - **MaxSAT core minimisation** (`maxsat_solver`): as RC2, `minimise_budget` (1000) is now the conflict budget of all
   the probes minimising one core, not of each probe; their search ticks are capped too, by the new option
   `minimise_ticks` (10^7) or the ticks of the call that found the core, whichever is larger; and the core keeps its

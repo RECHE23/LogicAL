@@ -42,6 +42,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Fixed
 
+- **MSVC build of the SAT solver** (`logical::sat::solver`): the random-decision scaling `log10(n + 9)` no longer
+  calls `std::log10`, which is not `constexpr` before C++26 and which MSVC rejects in a `constexpr` function; a
+  `constexpr` series gives the same values (within 3e-15, and the same truncated lengths).
 - **SAT DRAT proofs of congruence closure** (`logical::sat::solver`): the case-split lemmas logged for an
   equivalence no longer split on a variable of the equivalence itself (such steps were tautologies, `[-9, -9, 9]`)
   and a target that repeats a literal (an `x <=> ~x` merge) is logged once. The proofs were already valid; they are

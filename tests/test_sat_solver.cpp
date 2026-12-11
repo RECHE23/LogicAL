@@ -519,6 +519,16 @@ TEST(vmtf_is_off_by_default)
   EXPECT(!sat::solver_options {}.vmtf);
 }
 
+TEST(random_decision_scaling_is_a_constexpr_log10)
+{
+  // logn(n) = log10(n + 9), evaluable at compile time (std::log10 is not constexpr before C++26). Powers of ten are
+  // exact (a zero series); a mantissa near 10 stops at the iteration cap rather than at an underflowing term.
+  static_assert(sat::detail::logn(1) == 1.0 && sat::detail::logn(91) == 2.0);
+  static_assert(sat::detail::logn(90) > 1.9956351945975 && sat::detail::logn(90) < 1.9956351945976);
+  EXPECT(sat::detail::logn(0) > 0.9542425094393 && sat::detail::logn(0) < 0.9542425094394);
+  EXPECT(sat::detail::logn(~std::uint64_t {0} - 9U) > 19.2659197224 && sat::detail::logn(~std::uint64_t {0} - 9U) < 19.2659197225);
+}
+
 TEST(vmtf_can_be_disabled_without_changing_answers)
 {
   sat::solver_options with_vmtf;

@@ -33,10 +33,10 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <numbers>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
@@ -250,7 +250,25 @@ namespace logical::sat {
     //! \brief Kissat's LOGN scaling used by random decision sequences: log10(count + 9).
     [[nodiscard]] constexpr double logn(std::uint64_t count) noexcept
     {
-      return std::log10(static_cast<double>(count + 9U));
+      // std::log10 is not constexpr before C++26: the decimal exponent is counted exactly, and the logarithm of the
+      // mantissa m in [1, 10) comes from ln m = 2 atanh((m - 1) / (m + 1)), a series in z^2 <= (9/11)^2.
+      const std::uint64_t x        {count + 9U};
+      std::uint64_t       power    {1};
+      double              exponent {0.0};
+      while (x / power >= 10U) {
+        power    *= 10U;
+        exponent += 1.0;
+      }
+      const double mantissa {static_cast<double>(x) / static_cast<double>(power)};
+      const double z        {(mantissa - 1.0) / (mantissa + 1.0)};
+      const double z2       {z * z};
+      double       term     {z};
+      double       sum      {0.0};
+      for (std::uint32_t k {1}; term > 0.0 && k < 400U; k += 2U) {
+        sum  += term / static_cast<double>(k);
+        term *= z2;
+      }
+      return exponent + ((2.0 * sum) / std::numbers::ln10);
     }
 
     /*!

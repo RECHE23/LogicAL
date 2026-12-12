@@ -7,6 +7,19 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Added
+
+- **Pseudo-Boolean constraints** (`logical/sat/pb.hpp`): `pb_constraint` (`sum a_i l_i >= | <= | = bound`, 64-bit
+  coefficients, overflow checked), `normalise` to `sum a_i l_i >= d` with positive coefficients saturated at `d`
+  (O(n log n)), and CNF encodings chosen per constraint by `encode_pb`: one clause or a bounded totalizer for
+  cardinalities; an interval-memoised BDD (Abío et al. 2012), generalised arc consistent, for other constraints;
+  Eén and Sörensson's adder network and a comparator when `pb_encoding_options` limits (`totalizer_limit`,
+  `bdd_node_limit`) are exceeded. `parse_opb` / `to_opb` read and write the PB competition format, linear and
+  non-linear (products are shared fresh variables numbered after all others; statements may span lines);
+  `pb_solver` decides a `pb_formula` and `check`s models against its constraints and products. Fuzzing
+  (`fuzz/pb.py`, every encoding forced in turn, brute force and pysat oracles) and a competition runner
+  (`benchmarks/compete/pb_runner.cpp`).
+
 ## 2026.12.5 — 2026-12-12
 
 ### Added

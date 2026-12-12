@@ -7,6 +7,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+## 2026.12.5 — 2026-12-12
+
 ### Added
 
 - **Weighted partial MaxSAT** (`logical::sat::wcnf`, `maxsat_solver`): a header-only core-guided OLL solver with

@@ -1106,7 +1106,11 @@ namespace logical::sat {
         vmtf_stamp_.push_back(0);
         vmtf_enqueue(fresh);
       }
-      trail_.reserve(num_vars());
+      // Geometric growth: an exact `reserve(num_vars())` reallocated, and copied the whole trail, at every new
+      // variable, quadratic when encodings create many variables after level-0 units.
+      if (trail_.capacity() < num_vars()) {
+        trail_.reserve(std::max<std::size_t>(num_vars(), 2U * trail_.capacity()));
+      }
     }
 
     constexpr void assign(literal       l,

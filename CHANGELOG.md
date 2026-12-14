@@ -20,6 +20,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   (`fuzz/pb.py`, every encoding forced in turn, brute force and pysat oracles) and a competition runner
   (`benchmarks/compete/pb_runner.cpp`).
 
+### Fixed
+
+- `solver`: creating a variable no longer reallocates and copies the whole trail (its capacity now grows
+  geometrically). With many level-0 units, adding millions of encoding variables was quadratic: a PB25 instance
+  whose constraints encode to 12 million variables went from over a minute to 7 s.
+
 ## 2026.12.5 — 2026-12-12
 
 ### Added

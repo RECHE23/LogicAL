@@ -52,7 +52,6 @@
 namespace logical::sat {
 
   using ::logical::stop_flag;
-  using ::logical::stop_poll_interval;
   using ::logical::stop_requested;
 
   //! \brief The answer of a `solve` call.
@@ -112,6 +111,10 @@ namespace logical::sat {
                                                                //!< clauses during inprocessing.
     bool           walk             {true};                    //!< Whether stable-mode rephasing runs a ProbSAT-style
                                                                //!< local-search walk over irredundant clauses.
+    std::uint64_t  pb_minimise      {65536};                   //!< Terms of pseudo-Boolean explanations recursive
+                                                               //!< minimisation may scan per conflict; past it,
+                                                               //!< literals implied by pseudo-Boolean constraints are
+                                                               //!< kept (their explanations are long and re-read).
   };
 
   //! \brief Counters of a solver's work since its construction.
@@ -1664,13 +1667,15 @@ namespace logical::sat {
         excess -= pb_coefs_[k];
       }
       std::uint64_t sum {0};
-      for (std::size_t k {row.begin}; sum <= excess; ++k) {
+      std::size_t   k   {row.begin};
+      for (; sum <= excess; ++k) {
         const literal u {pb_lits_[k]};
         if (values_[u.code] < 0 && trail_pos_[u.var()] < before) {
           pb_explanation_.push_back(u.code);
           sum += pb_coefs_[k];
         }
       }
+      pb_explain_work_ = k - row.begin;
     }
 
     //! \brief The literal codes of reason or conflict `c` of variable `v`: an arena clause, or the explanation of a
@@ -1835,15 +1840,20 @@ namespace logical::sat {
       const std::uint32_t* lvls    {level_.data()};
       std::uint8_t*        seen    {seen_.data()};
       while (!stack_.empty()) {
-        const literal q {stack_.back()};
+        const literal q                            {stack_.back()};
         stack_.pop_back();
-        for (const std::uint32_t code : reason_codes(reasons[q.var()], q.var())) {
+        const std::span<const std::uint32_t> codes {reason_codes(reasons[q.var()], q.var())};
+        if (reasons[q.var()] == pb_reason) {
+          pb_minimise_budget_ -= std::min(pb_minimise_budget_, pb_explain_work_);
+        }
+        for (const std::uint32_t code : codes) {
           const literal       l {code};
           const std::uint32_t v {l.var()};
           if (seen[v] != 0 || lvls[v] == 0) {
             continue;
           }
-          if (reasons[v] != no_clause && (abstract_level(lvls[v]) & levels) != 0) {
+          if ((reasons[v] < pb_reason || (reasons[v] == pb_reason && pb_minimise_budget_ != 0))
+              && (abstract_level(lvls[v]) & levels) != 0) {
             seen[v] = 1;
             stack_.push_back(l);
             to_clear_.push_back(l);
@@ -1942,9 +1952,11 @@ namespace logical::sat {
         abs_levels |= abstract_level(levels[learnt_[k].var()]);
       }
       std::size_t kept {1};
+      pb_minimise_budget_ = options_.pb_minimise;
       for (std::size_t k {1}; k < learnt_.size(); ++k) {
-        const literal l {learnt_[k]};
-        if (reasons[l.var()] == no_clause || !redundant(l, abs_levels)) {
+        const literal       l {learnt_[k]};
+        const std::uint32_t r {reasons[l.var()]};
+        if (r == no_clause || (r == pb_reason && pb_minimise_budget_ == 0) || !redundant(l, abs_levels)) {
           learnt_[kept] = l;
           ++kept;
         }
@@ -5142,16 +5154,14 @@ namespace logical::sat {
     //! \brief Searches until an answer or the end of the conflict budget (`unknown`).
     constexpr status search(stop_flag stop)
     {
-      std::uint64_t poll_at {stop_poll_interval}; // Poll stop flag every stop_poll_interval conflicts
+      // Poll the stop flag at every conflict and every decision (one relaxed atomic load): a conflict or a decision
+      // over large pseudo-Boolean constraints can take milliseconds, so coarser polling overshoots the deadline.
       for (;;) {
         const std::uint32_t conflict {propagate()};
         if (conflict != no_clause) {
           ++stats_.conflicts;
-          if (stats_.conflicts >= poll_at) {
-            if (stop_requested(stop)) {
-              return status::unknown;
-            }
-            poll_at = stats_.conflicts + stop_poll_interval;
+          if (stop_requested(stop)) {
+            return status::unknown;
           }
           if (decision_level() == 0) {
             ok_ = false;
@@ -5270,6 +5280,9 @@ namespace logical::sat {
         if (!have_next && !pick_branch(next)) {
           return status::satisfiable;
         }
+        if (stop_requested(stop)) {
+          return status::unknown;
+        }
         ++stats_.decisions;
         trail_limits_.push_back(static_cast<std::uint32_t>(trail_.size()));
         assign(next, no_clause);
@@ -5320,11 +5333,13 @@ namespace logical::sat {
     std::vector<pb_row>                   pb_;
     std::vector<std::uint64_t>            pb_coefs_;
     std::vector<literal>                  pb_lits_;
-    std::vector<std::vector<pb_watch>>    pb_occ_;            //!< Occurrences by literal code, once `pb_` is not empty.
-    std::vector<std::uint32_t>            pb_owner_;          //!< The constraint that implied a `pb_reason` variable.
+    std::vector<std::vector<pb_watch>>    pb_occ_;                 //!< Occurrences by literal code, once `pb_` is not empty.
+    std::vector<std::uint32_t>            pb_owner_;               //!< The constraint that implied a `pb_reason` variable.
     std::vector<std::uint32_t>            pb_explanation_;
-    std::size_t                           pb_propagated_ {0}; //!< Trail literals the slacks have seen.
-    std::uint32_t                         pb_conflict_   {0};
+    std::size_t                           pb_propagated_      {0}; //!< Trail literals the slacks have seen.
+    std::uint32_t                         pb_conflict_        {0};
+    std::uint64_t                         pb_explain_work_    {0}; //!< Terms the last explanation scanned.
+    std::uint64_t                         pb_minimise_budget_ {0}; //!< Terms minimisation may still scan.
     std::vector<std::uint32_t>            heap_;
     std::vector<std::uint32_t>            heap_position_;
     std::vector<std::uint32_t>            vmtf_prev_;

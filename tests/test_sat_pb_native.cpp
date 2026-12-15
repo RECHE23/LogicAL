@@ -395,3 +395,47 @@ TEST(pb_native_explanations_skip_literals_falsified_after_the_implied_one)
   EXPECT_EQ(core.size(), 2U);
   EXPECT(core == (std::vector<literal> {neg(0), neg(3)}) || core == (std::vector<literal> {neg(3), neg(0)}));
 }
+
+TEST(pb_native_minimisation_budget_keeps_answers)
+{
+  // A small or zero budget stops recursive minimisation from expanding pseudo-Boolean reasons (zero keeps every
+  // PB-implied literal outright); learnt clauses get longer, answers stay the same.
+  for (const std::uint64_t budget : {std::uint64_t {0}, std::uint64_t {1}, std::uint64_t {3}, std::uint64_t {12}}) {
+    for (std::uint32_t pigeons {3}; pigeons <= 7; ++pigeons) {
+      sat::solver_options options {};
+      options.pb_minimise = budget;
+      sat::solver s               {options};
+      for (std::uint32_t p {0}; p < pigeons; ++p) {
+        std::vector<std::pair<std::uint64_t, literal>> one;
+        for (std::uint32_t h {0}; h < pigeons - 1U; ++h) {
+          one.emplace_back(1U + (h % 2U), pos((p * (pigeons - 1U)) + h));
+        }
+        (void)s.add_pb(one, 1U);
+      }
+      for (std::uint32_t h {0}; h < pigeons - 1U; ++h) {
+        std::vector<std::pair<std::uint64_t, literal>> at_most;
+        for (std::uint32_t p {0}; p < pigeons; ++p) {
+          at_most.emplace_back(1U, neg((p * (pigeons - 1U)) + h));
+        }
+        (void)s.add_pb(at_most, static_cast<std::uint64_t>(pigeons - 1U));
+      }
+      EXPECT(s.solve() == sat::status::unsatisfiable);
+    }
+    for (std::uint32_t seed {1}; seed <= 20; ++seed) {
+      sat::solver_options options {};
+      options.pb_minimise = budget;
+      sat::solver limited         {options};
+      sat::solver reference;
+      for (std::uint32_t k {0}; k < 30U; ++k) {
+        std::vector<std::pair<std::uint64_t, literal>> knapsack;
+        knapsack.emplace_back(1U + ((k + seed) % 3U), pos((k + seed) % 12U));
+        knapsack.emplace_back(2U + (k % 5U), pos(((k * 7U) + seed) % 12U));
+        knapsack.emplace_back(1U + (seed % 2U), neg(((k * 5U) + 1U) % 12U));
+        knapsack.emplace_back(1U, pos(((k * 3U) + (2U * seed)) % 12U));
+        (void)limited.add_pb(knapsack, 4U + ((k + seed) % 3U));
+        (void)reference.add_pb(knapsack, 4U + ((k + seed) % 3U));
+      }
+      EXPECT(limited.solve() == reference.solve());
+    }
+  }
+}

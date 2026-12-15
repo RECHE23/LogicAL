@@ -342,3 +342,19 @@ TEST(walk_rephase_exercises_remaining_branch_outcomes)
     solver.walk_rephase(nullptr);
   }
 }
+
+TEST(search_polls_stop_flag_at_a_conflict)
+{
+  // x0 decided true falsifies (~x0 | x1) & (~x0 | ~x1) at the next propagation: the conflict is the first poll point.
+  sat::cnf formula {2};
+  formula.add_clause({literal::negative(0), pos(1)});
+  formula.add_clause({literal::negative(0), literal::negative(1)});
+  sat::solver_options options;
+  options.preprocess = false;
+  sat::solver solver {formula, options};
+  solver.trail_limits_.push_back(static_cast<std::uint32_t>(solver.trail_.size()));
+  solver.assign(pos(0), sat::solver::no_clause);
+  std::atomic<bool> stop {true};
+  EXPECT(solver.search(&stop) == sat::status::unknown);
+  EXPECT_EQ(solver.stats_.conflicts, 1U);
+}

@@ -59,6 +59,21 @@ TEST(stop_flag_sat)
   EXPECT(s.solve({}) == sat::status::unsatisfiable);
 }
 
+TEST(stop_flag_sat_polls_between_decisions)
+{
+  // A chain of binary clauses is satisfied by decisions alone, without a conflict to poll at.
+  sat::solver_options options {};
+  options.preprocess = false;
+  sat::solver         s       {options};
+  for (std::uint32_t v {0}; v + 1U < 2U * logical::stop_poll_interval; ++v) {
+    s.add_clause({sat::literal::negative(v), sat::literal::negative(v + 1U)});
+  }
+  std::atomic<bool> flag {true};
+  EXPECT(s.solve({}, sat::unlimited, &flag) == sat::status::unknown);
+  EXPECT_EQ(s.stats().conflicts, 0U);
+  EXPECT(s.solve({}) == sat::status::satisfiable);
+}
+
 TEST(stop_flag_csp)
 {
   const csp::model  m    {queens(10)};

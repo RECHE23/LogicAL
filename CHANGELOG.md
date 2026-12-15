@@ -30,6 +30,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - `solver`: creating a variable no longer reallocates and copies the whole trail (its capacity now grows
   geometrically). With many level-0 units, adding millions of encoding variables was quadratic: a PB25 instance
   whose constraints encode to 12 million variables went from over a minute to 7 s.
+- `solver`: the search now reads its stop flag at every conflict and every decision. On large pseudo-Boolean
+  instances a conflict can take tens of milliseconds, so polling every 256 conflicts overran a 60 s limit by up to
+  25 s; it now stops within about a second.
+- `solver`: recursive minimisation of learnt clauses scans at most `solver_options::pb_minimise` terms (65536 by
+  default) of pseudo-Boolean explanations per conflict, then keeps literals implied by pseudo-Boolean constraints.
+  Unbounded, it could rebuild long explanations for seconds on each conflict.
 
 ## 2026.12.5 — 2026-12-12
 

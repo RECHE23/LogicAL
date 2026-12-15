@@ -747,6 +747,8 @@ namespace logical::sat {
   {
     std::size_t bdd_node_limit  {1000000U};  //!< BDD nodes before the adder fallback (`0`: always the adder).
     std::size_t totalizer_limit {10000000U}; //!< Totalizer size `n * degree` before the adder fallback.
+    bool        native          {false};     //!< Whether `pb_solver` hands every constraint to the solver's
+                                             //!< native propagation (`solver::add_pb`) instead of encoding it.
   };
 
   //! \brief Kind and size of one emitted encoding.
@@ -1272,11 +1274,14 @@ namespace logical::sat {
     std::uint64_t cardinality_encodings {0}; //!< Cardinality encodings selected.
     std::uint64_t bdd_encodings         {0}; //!< BDD encodings selected.
     std::uint64_t adder_encodings       {0}; //!< Adder fallback encodings selected.
+    std::uint64_t native_constraints    {0}; //!< Normal constraints handed to native propagation.
     std::uint64_t variables             {0}; //!< Auxiliary and formula variables in the SAT solver.
     std::uint64_t clauses               {0}; //!< Clauses added by PB encodings and product gates.
     std::uint64_t sat_conflicts         {0}; //!< SAT solver conflicts.
     std::uint64_t sat_decisions         {0}; //!< SAT solver decisions.
     std::uint64_t sat_propagations      {0}; //!< SAT solver propagations.
+    std::uint64_t pb_propagations       {0}; //!< Literals implied by native constraints.
+    std::uint64_t pb_conflicts          {0}; //!< Conflicts on native constraints.
   };
 
   /*!
@@ -1317,6 +1322,18 @@ namespace logical::sat {
         ++stats_.clauses;
       }
       for (const pb_constraint& constraint : formula.constraints) {
+        if (options.native) {
+          for (const pb_normal& normal : normalise(constraint)) {
+            if (normal.terms.empty()) {
+              (void)solver_.add_clause(std::span<const literal> {});
+            }
+            else {
+              (void)solver_.add_pb(normal.terms, normal.degree);
+            }
+            ++stats_.native_constraints;
+          }
+          continue;
+        }
         const pb_encoding_result result {encode(solver_, constraint, options)};
         ++stats_.encodings;
         if (result.kind == pb_encoding_kind::cardinality) {
@@ -1351,6 +1368,8 @@ namespace logical::sat {
       stats_.sat_conflicts    = solver_.stats().conflicts;
       stats_.sat_decisions    = solver_.stats().decisions;
       stats_.sat_propagations = solver_.stats().propagations;
+      stats_.pb_propagations  = solver_.stats().pb_propagations;
+      stats_.pb_conflicts     = solver_.stats().pb_conflicts;
       return answer_;
     }
 

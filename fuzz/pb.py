@@ -26,6 +26,7 @@ SETTINGS: Tuple[DriverSetting, ...] = (
     DriverSetting("default", ()),
     DriverSetting("adder-weighted", ("--bdd-node-limit", "0")),
     DriverSetting("adder-both", ("--bdd-node-limit", "0", "--totalizer-limit", "0")),
+    DriverSetting("native", ("--native",)),
 )
 
 

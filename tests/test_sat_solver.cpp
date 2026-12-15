@@ -806,7 +806,7 @@ TEST(stable_mode_vivification_skips_wide_low_lbd_clauses)
 
 TEST(the_clause_arena_offsets_are_bounded)
 {
-  constexpr std::size_t limit {0xFFFFFFFFU};
+  constexpr std::size_t limit {0xFFFFFFFDU}; // 2^32 - 1 less the pseudo-Boolean reason and conflict markers
   EXPECT_EQ(sat::detail::arena_offset(0, 5), 0U);
   EXPECT_EQ(sat::detail::arena_offset(limit - 6, 5), limit - 6);
   EXPECT_THROWS((void)sat::detail::arena_offset(limit - 5, 5), std::length_error);

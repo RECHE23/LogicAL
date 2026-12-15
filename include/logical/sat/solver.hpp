@@ -147,6 +147,8 @@ namespace logical::sat {
     std::uint64_t eliminated_vars      {0}; //!< Variables eliminated by bounded variable elimination.
     std::uint64_t gate_eliminated_vars {0}; //!< Variables eliminated with gate-aware BVE.
     std::uint64_t vivified_clauses     {0}; //!< Clauses shortened or subsumed by vivification.
+    std::uint64_t pb_propagations      {0}; //!< Literals implied by native pseudo-Boolean constraints.
+    std::uint64_t pb_conflicts         {0}; //!< Conflicts on native pseudo-Boolean constraints.
   };
 
   //! \brief The conflict budget meaning "no limit".
@@ -278,12 +280,13 @@ namespace logical::sat {
      * \param used  The words already in the arena.
      * \param words The words of the new clause (header included).
      * \return `used`, as an offset.
-     * \throws std::length_error If the arena would reach `2^32 - 1` words.
+     * \throws std::length_error If the arena would reach `2^32 - 3` words (the three largest offsets are the
+     *         solver's "no clause" and pseudo-Boolean reason and conflict markers).
      */
     [[nodiscard]] constexpr std::uint32_t arena_offset(std::size_t used,
                                                        std::size_t words)
     {
-      constexpr std::size_t limit {~std::uint32_t {0}};
+      constexpr std::size_t limit {~std::uint32_t {0} - 2U};
       if (used >= limit || words >= limit - used) {
         throw std::length_error("logical::sat::solver: clause arena full");
       }
@@ -533,6 +536,141 @@ namespace logical::sat {
     }
 
     /*!
+     * \brief Adds the pseudo-Boolean constraint `sum coefficient_i * literal_i >= degree`, propagated natively.
+     *
+     *        The constraint is kept as such rather than encoded into clauses: its slack (the coefficients of its
+     *        literals not yet false, less the degree) implies every unassigned literal whose coefficient exceeds it,
+     *        and a negative slack is a conflict. The clause justifying such a step (the implied literal and enough of
+     *        the literals false before it) is built only when conflict analysis reads it, so learning stays clausal.
+     *        Terms with coefficient 0 are ignored, repeated literals and a literal with its negation are merged, and
+     *        a coefficient above the degree counts as the degree; a constraint every one of whose literals reaches
+     *        the degree alone becomes a clause. Its variables are frozen, so preprocessing never eliminates them,
+     *        and while native constraints exist equivalent literals are not substituted.
+     * \param terms  Its (coefficient, literal) terms; their variables are created if needed.
+     * \param degree Its degree.
+     * \return `false` if the solver is now known unsatisfiable (`okay()` is false), `true` otherwise.
+     * \throws std::logic_error If the solver records a DRAT proof, which cannot express the constraint.
+     * \throws std::overflow_error If the coefficients of a variable, or all of them once capped at the degree, sum
+     *         past `INT64_MAX`.
+     * \throws std::length_error If a literal's variable is not below `max_variables`.
+     */
+    constexpr bool add_pb(std::span<const std::pair<std::uint64_t, literal>> terms,
+                          std::uint64_t                                      degree)
+    {
+      if (options_.record_proof) {
+        throw std::logic_error("logical::sat::solver::add_pb: a DRAT proof cannot express a pseudo-Boolean constraint");
+      }
+      continued_ = false;
+      for (const auto& term : terms) {
+        reserve_var(term.second.var());
+      }
+      std::vector<std::pair<std::uint64_t, literal>> net;
+      clause                                         mapped;
+      for (const auto& [coefficient, l] : terms) {
+        if (coefficient != 0U) {
+          mapped.push_back(substitute_literal(l));
+          net.emplace_back(coefficient, mapped.back());
+        }
+      }
+      restore_literals(mapped); // nothing when `ok_` is false; restoring may find the clauses unsatisfiable
+      if (!ok_) {
+        return false;
+      }
+      // Merge each variable's terms (`a x + b ~x = min(a, b) + |a - b| y`), then drop root-assigned literals.
+      std::ranges::sort(net, {}, [](const auto& term) { return term.second.code; });
+      std::uint64_t need {degree};
+      std::size_t   kept {0};
+      for (std::size_t i {0}; i < net.size();) {
+        const std::uint32_t variable {net[i].second.var()};
+        std::uint64_t       positive {0};
+        std::uint64_t       negative {0};
+        for (; i < net.size() && net[i].second.var() == variable; ++i) {
+          std::uint64_t& sum {net[i].second.sign() ? negative : positive};
+          if (net[i].first > std::uint64_t {std::numeric_limits<std::int64_t>::max()} - sum) {
+            throw std::overflow_error("logical::sat::solver::add_pb: coefficient sum overflow");
+          }
+          sum += net[i].first;
+        }
+        const std::uint64_t common {std::min(positive, negative)};
+        need -= std::min(need, common);
+        const literal       l      {positive >= negative ? literal::positive(variable) : literal::negative(variable)};
+        const std::uint64_t c      {positive >= negative ? positive - negative : negative - positive};
+        frozen_[variable] |= auto_frozen_bit;
+        if (c == 0U || values_[l.code] < 0) {
+          continue;
+        }
+        if (values_[l.code] > 0) {
+          need -= std::min(need, c);
+          continue;
+        }
+        net[kept] = {c, l};
+        ++kept;
+      }
+      net.resize(kept);
+      if (need == 0U) {
+        return true;
+      }
+      std::uint64_t total   {0};
+      bool          clausal {true};
+      for (auto& [coefficient, l] : net) {
+        coefficient = std::min(coefficient, need);
+        clausal     = clausal && coefficient == need;
+        if (coefficient > std::uint64_t {std::numeric_limits<std::int64_t>::max()} - total) {
+          throw std::overflow_error("logical::sat::solver::add_pb: coefficient sum overflow");
+        }
+        total += coefficient;
+      }
+      if (total < need || clausal) {
+        clause lits;
+        if (total >= need) {
+          for (const auto& term : net) {
+            lits.push_back(term.second);
+          }
+        }
+        return add_clause(lits);
+      }
+      std::ranges::sort(net, [](const auto& a,
+                                const auto& b) {
+                          return a.first != b.first ? a.first > b.first : a.second.code < b.second.code;
+                        });
+      if (pb_.empty()) {
+        pb_occ_.resize(std::size_t {2} *num_vars());
+        pb_owner_.resize(num_vars());
+      }
+      const auto id {static_cast<std::uint32_t>(pb_.size())};
+      pb_.push_back(pb_row {.begin  = pb_lits_.size(),
+                            .size   = net.size(),
+                            .degree = need,
+                            .total  = total,
+                            .slack  = static_cast<std::int64_t>(total - need)});
+      for (const auto& [coefficient, l] : net) {
+        pb_coefs_.push_back(coefficient);
+        pb_lits_.push_back(l);
+        pb_occ_[l.code].push_back(pb_watch {.id = id, .coefficient = coefficient});
+      }
+      // A literal whose coefficient exceeds the slack already is implied at the root.
+      for (const auto& [coefficient, l] : net) {
+        if (coefficient <= total - need) {
+          break;
+        }
+        assign(l, pb_reason);
+        pb_owner_[l.var()] = id;
+        ++stats_.pb_propagations;
+      }
+      if (propagate() != no_clause) {
+        ok_ = false;
+        return false;
+      }
+      return true;
+    }
+
+    //! \brief The number of native pseudo-Boolean constraints (`add_pb`).
+    [[nodiscard]] constexpr std::size_t num_pb_constraints() const noexcept
+    {
+      return pb_.size();
+    }
+
+    /*!
      * \brief The literals implied by unit propagation from `assumptions` on the current clauses, at the root.
      *
      *        Nothing is learnt and the search state (phases, heuristics, proof) is left as it was. Assumptions are
@@ -560,6 +698,7 @@ namespace logical::sat {
       const std::size_t root_trail      {trail_.size()};
       const std::size_t root_propagated {propagated_};
       const auto        restore_root = [&]() {
+                                         pb_backtrack(root_trail);
                                          for (std::size_t k {trail_.size()}; k > root_trail; --k) {
                                            const literal       l {trail_[k - 1]};
                                            const std::uint32_t v {l.var()};
@@ -764,6 +903,11 @@ namespace logical::sat {
     }
 
     static constexpr std::uint32_t no_clause        {~std::uint32_t {0}};
+    //! \brief The reason of a literal implied by a pseudo-Boolean constraint (`pb_owner_` names it); its clause is
+    //!        built on demand by `reason_codes`.
+    static constexpr std::uint32_t pb_reason        {~std::uint32_t {0} - 1U};
+    //! \brief The conflict `propagate` returns when the pseudo-Boolean constraint `pb_conflict_` is falsified.
+    static constexpr std::uint32_t pb_conflict      {~std::uint32_t {0} - 2U};
     static constexpr std::uint32_t no_var           {~std::uint32_t {0}};
     static constexpr std::uint32_t not_in_heap      {~std::uint32_t {0}};
     static constexpr std::uint32_t header_words     {3};
@@ -1050,7 +1194,7 @@ namespace logical::sat {
       }
       for (const literal l : trail_) {
         std::uint32_t& r {reason_[l.var()]}; // a reason is locked, never deleted
-        if (r != no_clause) {
+        if (r < pb_conflict) {
           relocate(r);
         }
       }
@@ -1083,6 +1227,7 @@ namespace logical::sat {
         const std::uint32_t fresh {num_vars()};
         level_.push_back(0);
         reason_.push_back(no_clause);
+        trail_pos_.push_back(0);
         activity_.push_back(0.0);
         phase_.push_back(0);
         best_phase_.push_back(0);
@@ -1111,15 +1256,20 @@ namespace logical::sat {
       if (trail_.capacity() < num_vars()) {
         trail_.reserve(std::max<std::size_t>(num_vars(), 2U * trail_.capacity()));
       }
+      if (!pb_.empty()) {
+        pb_occ_.resize(std::size_t {2} *num_vars());
+        pb_owner_.resize(num_vars());
+      }
     }
 
     constexpr void assign(literal       l,
                           std::uint32_t reason)
     {
-      values_[l.code]    = 1;
-      values_[(~l).code] = -1;
-      level_[l.var()]    = decision_level();
-      reason_[l.var()]   = reason;
+      values_[l.code]     = 1;
+      values_[(~l).code]  = -1;
+      level_[l.var()]     = decision_level();
+      reason_[l.var()]    = reason;
+      trail_pos_[l.var()] = static_cast<std::uint32_t>(trail_.size());
       trail_.push_back(l);
     }
 
@@ -1129,6 +1279,7 @@ namespace logical::sat {
         return;
       }
       const std::uint32_t  start   {trail_limits_[level]};
+      pb_backtrack(start);
       std::int8_t* const   values  {values_.data()};
       std::uint32_t* const reasons {reason_.data()};
       const literal* const trail   {trail_.data()};
@@ -1155,6 +1306,7 @@ namespace logical::sat {
     constexpr void cancel_speculative()
     {
       const std::uint32_t  start   {trail_limits_[0]};
+      pb_backtrack(start);
       std::int8_t* const   values  {values_.data()};
       std::uint32_t* const reasons {reason_.data()};
       const literal* const trail   {trail_.data()};
@@ -1419,7 +1571,121 @@ namespace logical::sat {
     // ------------------------------------------------------------------------------------------------------------
 
     //! \brief Propagates the trail to a fixpoint. \return The conflicting clause, or `no_clause`.
+    //! \brief Unit propagation over the clauses and the native pseudo-Boolean constraints, clauses first: the
+    //!        conflict met (`pb_conflict` for a pseudo-Boolean one), or `no_clause` at the fixpoint.
     constexpr std::uint32_t propagate()
+    {
+      for (;;) {
+        const std::uint32_t conflict {propagate_clauses()};
+        if (conflict != no_clause || pb_propagated_ == trail_.size()) {
+          return conflict;
+        }
+        if (pb_.empty()) {
+          pb_propagated_ = trail_.size();
+          return no_clause;
+        }
+        if (!pb_propagate_one()) {
+          propagated_ = trail_.size();
+          return pb_conflict;
+        }
+      }
+    }
+
+    //! \brief Updates the slacks of the pseudo-Boolean constraints over the next literal of the trail that they have
+    //!        not seen, implying the literals whose coefficients exceed a slack. Every slack is updated, even after
+    //!        a conflict, so `pb_backtrack` can undo the literal as a whole.
+    //! \return `false` on a conflict, the falsified constraint in `pb_conflict_`.
+    constexpr bool pb_propagate_one()
+    {
+      const literal false_lit {~trail_[pb_propagated_]};
+      ++pb_propagated_;
+      bool consistent         {true};
+      for (const pb_watch& w : pb_occ_[false_lit.code]) {
+        pb_row& row {pb_[w.id]};
+        row.slack -= static_cast<std::int64_t>(w.coefficient);
+        if (!consistent) {
+          continue;
+        }
+        if (row.slack < 0) {
+          consistent   = false;
+          pb_conflict_ = w.id;
+          ++stats_.pb_conflicts;
+          continue;
+        }
+        const auto        slack {static_cast<std::uint64_t>(row.slack)};
+        const std::size_t end   {row.begin + row.size};
+        for (std::size_t k {row.begin}; k < end && pb_coefs_[k] > slack; ++k) {
+          const literal l {pb_lits_[k]};
+          if (values_[l.code] == 0) {
+            assign(l, pb_reason);
+            pb_owner_[l.var()] = w.id;
+            ++stats_.pb_propagations;
+          }
+        }
+      }
+      return consistent;
+    }
+
+    //! \brief Gives back to the pseudo-Boolean slacks the trail literals from `start` on that they have seen.
+    constexpr void pb_backtrack(std::size_t start)
+    {
+      if (pb_propagated_ <= start) {
+        return;
+      }
+      // Without constraints, `propagate` skips the slacks over the whole trail and `pb_occ_` is not sized.
+      for (std::size_t k {pb_.empty() ? start : pb_propagated_}; k > start; --k) {
+        for (const pb_watch& w : pb_occ_[(~trail_[k - 1]).code]) {
+          pb_[w.id].slack += static_cast<std::int64_t>(w.coefficient);
+        }
+      }
+      pb_propagated_ = start;
+    }
+
+    //! \brief The clause explaining a step of pseudo-Boolean constraint `id`, in `pb_explanation_`: the literal of
+    //!        `implied` (its true literal, first) and literals false before it whose coefficients exceed the slack
+    //!        the constraint has with all its literals open, less the implied coefficient; for a conflict
+    //!        (`implied == no_var`), false literals exceeding that slack. Largest coefficients first, so the clause
+    //!        is short. Such literals exist: they were false when the step was taken.
+    constexpr void pb_explain(std::uint32_t id,
+                              std::uint32_t implied)
+    {
+      const pb_row& row    {pb_[id]};
+      pb_explanation_.clear();
+      std::uint64_t excess {row.total - row.degree};
+      std::size_t   before {trail_.size()};
+      if (implied != no_var) {
+        before = trail_pos_[implied];
+        std::size_t k {row.begin};
+        while (pb_lits_[k].var() != implied) {
+          ++k;
+        }
+        pb_explanation_.push_back(pb_lits_[k].code);
+        // A literal implied at a decision level was not implied at the root: its coefficient is within the slack.
+        excess -= pb_coefs_[k];
+      }
+      std::uint64_t sum {0};
+      for (std::size_t k {row.begin}; sum <= excess; ++k) {
+        const literal u {pb_lits_[k]};
+        if (values_[u.code] < 0 && trail_pos_[u.var()] < before) {
+          pb_explanation_.push_back(u.code);
+          sum += pb_coefs_[k];
+        }
+      }
+    }
+
+    //! \brief The literal codes of reason or conflict `c` of variable `v`: an arena clause, or the explanation of a
+    //!        pseudo-Boolean step (`pb_reason`, `pb_conflict`), valid until the next explanation.
+    [[nodiscard]] constexpr std::span<const std::uint32_t> reason_codes(std::uint32_t c,
+                                                                        std::uint32_t v)
+    {
+      if (c < pb_conflict) {
+        return {arena_.data() + c + header_words, arena_[c]};
+      }
+      pb_explain(c == pb_reason ? pb_owner_[v] : pb_conflict_, c == pb_reason ? v : no_var);
+      return pb_explanation_;
+    }
+
+    constexpr std::uint32_t propagate_clauses()
     {
       // `arena_`, `values_`, `bin_watches_` and `watches_` never reallocate here, and a moved watcher always lands on
       // `cand_code != false_lit.code` (`values[cand_code] >= 0` vs `values[false_lit.code] == -1`), so `wdata` stays
@@ -1565,18 +1831,14 @@ namespace logical::sat {
       stack_.clear();
       stack_.push_back(p);
       const std::size_t    top     {to_clear_.size()};
-      const std::uint32_t* arena   {arena_.data()};
       const std::uint32_t* reasons {reason_.data()};
       const std::uint32_t* lvls    {level_.data()};
       std::uint8_t*        seen    {seen_.data()};
       while (!stack_.empty()) {
-        const literal        q    {stack_.back()};
+        const literal q {stack_.back()};
         stack_.pop_back();
-        const std::uint32_t  c    {reasons[q.var()]};
-        const std::uint32_t  size {arena[c]};
-        const std::uint32_t* lits {arena + c + header_words};
-        for (std::uint32_t k {0}; k < size; ++k) {
-          const literal       l {lits[k]};
+        for (const std::uint32_t code : reason_codes(reasons[q.var()], q.var())) {
+          const literal       l {code};
           const std::uint32_t v {l.var()};
           if (seen[v] != 0 || lvls[v] == 0) {
             continue;
@@ -1608,7 +1870,6 @@ namespace logical::sat {
       bool                       have_p       {false};
       std::size_t                index        {trail_.size()};
       const std::uint32_t        current      {decision_level()};
-      const std::uint32_t* const arena        {arena_.data()};
       const std::uint32_t* const levels       {level_.data()};
       const std::uint32_t* const reasons      {reason_.data()};
       const literal* const       trail        {trail_.data()};
@@ -1617,7 +1878,7 @@ namespace logical::sat {
       analyzed_vars_.clear();
       while (true) {
         const std::uint32_t c {conflict};
-        if (is_learnt(c)) {
+        if (c < pb_conflict && is_learnt(c)) {
           bump_clause(c);
           const std::uint32_t old_lbd {lbd_of(c)};
           if (options_.tiers) {
@@ -1635,11 +1896,9 @@ namespace logical::sat {
             }
           }
         }
-        const std::uint32_t  size {arena[c]};
-        const std::uint32_t* lits {arena + c + header_words};
         // `p` stays marked `seen` while its reason is scanned, so `seen[v] != 0` skips it without a branch on `p`.
-        for (std::uint32_t k {0}; k < size; ++k) {
-          const literal       q {lits[k]};
+        for (const std::uint32_t code : reason_codes(c, p.var())) {
+          const literal       q {code};
           const std::uint32_t v {q.var()};
           if (seen[v] != 0 || levels[v] == 0) {
             continue;
@@ -1700,10 +1959,8 @@ namespace logical::sat {
           if (rc == no_clause) {
             continue;
           }
-          const std::uint32_t  rsize {arena[rc]};
-          const std::uint32_t* rlits {arena + rc + header_words};
-          for (std::uint32_t m {0}; m < rsize; ++m) {
-            const literal       rl {rlits[m]};
+          for (const std::uint32_t code : reason_codes(rc, learnt_[k].var())) {
+            const literal       rl {code};
             const std::uint32_t rv {rl.var()};
             if (seen[rv] == 0 && levels[rv] > 0) {
               if (focused_vmtf) {
@@ -1793,8 +2050,8 @@ namespace logical::sat {
           core_.push_back(l);
         }
         else {
-          for (std::uint32_t m {0}; m < size_of(c); ++m) {
-            const std::uint32_t u {lit(c, m).var()};
+          for (const std::uint32_t code : reason_codes(c, v)) {
+            const std::uint32_t u {literal {code}.var()};
             if (u != v && level_[u] > 0) {
               seen_[u] = 1;
             }
@@ -3598,7 +3855,8 @@ namespace logical::sat {
                                           bool          do_elim,
                                           std::uint64_t budget)
     {
-      if (options_.substitute && !substitute_binary_sccs()) {
+      // Substitution would rename the variables of native pseudo-Boolean constraints, which keep their literals.
+      if (options_.substitute && pb_.empty() && !substitute_binary_sccs()) {
         return false;
       }
       if (!do_subsume && !do_elim) {
@@ -3845,10 +4103,8 @@ namespace logical::sat {
           out.push_back(~tl);
         }
         else {
-          const std::uint32_t  rsize {size_of(r)};
-          const std::uint32_t* rlits {arena_.data() + r + header_words};
-          for (std::uint32_t m {0}; m < rsize; ++m) {
-            const std::uint32_t u {literal {rlits[m]}.var()};
+          for (const std::uint32_t code : reason_codes(r, v)) {
+            const std::uint32_t u {literal {code}.var()};
             if (u != v && level_[u] > 0) {
               seen_[u] = 1;
             }
@@ -5044,6 +5300,31 @@ namespace logical::sat {
     std::vector<literal>                  trail_;
     std::vector<std::uint32_t>            trail_limits_;
     std::size_t                           propagated_   {0};
+    std::vector<std::uint32_t>            trail_pos_;
+    //! \brief A native pseudo-Boolean constraint: its terms `pb_coefs_` / `pb_lits_` from `begin`, by decreasing
+    //!        coefficient (at most `degree`, summing to `total`), and its slack over the literals it has seen false.
+    struct pb_row
+    {
+      std::size_t   begin  {0};
+      std::size_t   size   {0};
+      std::uint64_t degree {0};
+      std::uint64_t total  {0};
+      std::int64_t  slack  {0};
+    };
+    //! \brief An occurrence of a literal in pseudo-Boolean constraint `id`, with its coefficient.
+    struct pb_watch
+    {
+      std::uint32_t id          {0};
+      std::uint64_t coefficient {0};
+    };
+    std::vector<pb_row>                   pb_;
+    std::vector<std::uint64_t>            pb_coefs_;
+    std::vector<literal>                  pb_lits_;
+    std::vector<std::vector<pb_watch>>    pb_occ_;            //!< Occurrences by literal code, once `pb_` is not empty.
+    std::vector<std::uint32_t>            pb_owner_;          //!< The constraint that implied a `pb_reason` variable.
+    std::vector<std::uint32_t>            pb_explanation_;
+    std::size_t                           pb_propagated_ {0}; //!< Trail literals the slacks have seen.
+    std::uint32_t                         pb_conflict_   {0};
     std::vector<std::uint32_t>            heap_;
     std::vector<std::uint32_t>            heap_position_;
     std::vector<std::uint32_t>            vmtf_prev_;

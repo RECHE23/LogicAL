@@ -23,12 +23,13 @@ int main(int    argc,
          char** argv)
 {
   if (argc < 2) {
-    (void)std::fprintf(stderr, "usage: pb_runner <file.opb> [-t <ms>] [--instance <name>]\n");
+    (void)std::fprintf(stderr, "usage: pb_runner <file.opb> [-t <ms>] [--instance <name>] [--native]\n");
     return 2;
   }
-  const std::string path     {argv[1]};
-  std::string       instance {compete::base_name(path)};
-  std::uint64_t     limit_ms {0};
+  const std::string        path     {argv[1]};
+  std::string              instance {compete::base_name(path)};
+  std::uint64_t            limit_ms {0};
+  sat::pb_encoding_options options  {};
   for (int i {2}; i < argc; ++i) {
     const std::string_view arg {argv[i]};
     if ((arg == "-t" || arg == "--time-limit") && i + 1 < argc) {
@@ -36,6 +37,9 @@ int main(int    argc,
     }
     else if (arg == "--instance" && i + 1 < argc) {
       instance = argv[++i];
+    }
+    else if (arg == "--native") {
+      options.native = true;
     }
     else {
       (void)std::fprintf(stderr, "pb_runner: unknown or incomplete option '%s'\n", argv[i]);
@@ -46,7 +50,7 @@ int main(int    argc,
     const auto              t_start {std::chrono::steady_clock::now()};
     const std::string       text    {compete::read_file_text(path)};
     const sat::pb_formula   formula {sat::parse_opb(text)};
-    sat::pb_solver          solver  {formula};
+    sat::pb_solver          solver  {formula, options};
     std::atomic<bool>       stop    {false};
     std::mutex              lock;
     std::condition_variable wake;
@@ -96,9 +100,12 @@ int main(int    argc,
       {"cardinality_encodings", std::to_string(stats.cardinality_encodings)},
       {"bdd_encodings", std::to_string(stats.bdd_encodings)},
       {"adder_encodings", std::to_string(stats.adder_encodings)},
+      {"native_constraints", std::to_string(stats.native_constraints)},
       {"sat_conflicts", std::to_string(stats.sat_conflicts)},
       {"sat_decisions", std::to_string(stats.sat_decisions)},
       {"sat_propagations", std::to_string(stats.sat_propagations)},
+      {"pb_propagations", std::to_string(stats.pb_propagations)},
+      {"pb_conflicts", std::to_string(stats.pb_conflicts)},
     });
     return 0;
   } catch (const std::exception& error) {

@@ -23,10 +23,10 @@ class DriverSetting:
 
 
 SETTINGS: Tuple[DriverSetting, ...] = (
-    DriverSetting("default", ()),
-    DriverSetting("adder-weighted", ("--bdd-node-limit", "0")),
-    DriverSetting("adder-both", ("--bdd-node-limit", "0", "--totalizer-limit", "0")),
-    DriverSetting("native", ("--native",)),
+    DriverSetting("native", ()),
+    DriverSetting("encoded", ("--encode",)),
+    DriverSetting("adder-weighted", ("--encode", "--bdd-node-limit", "0")),
+    DriverSetting("adder-both", ("--encode", "--bdd-node-limit", "0", "--totalizer-limit", "0")),
 )
 
 

@@ -398,7 +398,9 @@ TEST(pb_encode_sums_normal_sizes_and_solver_checks_models)
 
   sat::pb_formula pb;
   pb.add(equal);
-  sat::pb_solver solver {pb};
+  sat::pb_encoding_options encoded_options {};
+  encoded_options.native = false;
+  sat::pb_solver solver                    {pb, encoded_options};
   EXPECT(solver.solve() == sat::status::satisfiable);
   EXPECT(solver.check(solver.model()));
   EXPECT_EQ(solver.stats().encodings, 1U);
@@ -702,7 +704,9 @@ TEST(pb_solver_bdd_and_adder_stats_and_check_paths)
     .relation = sat::pb_relation::at_least,
     .bound    = 3,
   });
-  sat::pb_solver bdd_solver {bdd_formula};
+  sat::pb_encoding_options bdd_options {};
+  bdd_options.native = false;
+  sat::pb_solver bdd_solver            {bdd_formula, bdd_options};
   (void)bdd_solver.solve();
   EXPECT(bdd_solver.stats().bdd_encodings > 0U);
 
@@ -718,7 +722,8 @@ TEST(pb_solver_bdd_and_adder_stats_and_check_paths)
   });
   sat::pb_encoding_options adder_options {};
   adder_options.bdd_node_limit = 0U;
-  sat::pb_solver adder_solver            {adder_formula, adder_options};
+  adder_options.native         = false;
+  sat::pb_solver adder_solver {adder_formula, adder_options};
   (void)adder_solver.solve();
   EXPECT(adder_solver.stats().adder_encodings > 0U);
 

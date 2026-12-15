@@ -747,7 +747,7 @@ namespace logical::sat {
   {
     std::size_t bdd_node_limit  {1000000U};  //!< BDD nodes before the adder fallback (`0`: always the adder).
     std::size_t totalizer_limit {10000000U}; //!< Totalizer size `n * degree` before the adder fallback.
-    bool        native          {false};     //!< Whether `pb_solver` hands every constraint to the solver's
+    bool        native          {true};      //!< Whether `pb_solver` hands every constraint to the solver's
                                              //!< native propagation (`solver::add_pb`) instead of encoding it.
   };
 

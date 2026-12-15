@@ -23,7 +23,7 @@ int main(int    argc,
          char** argv)
 {
   if (argc < 2) {
-    (void)std::fprintf(stderr, "usage: pb_runner <file.opb> [-t <ms>] [--instance <name>] [--native]\n");
+    (void)std::fprintf(stderr, "usage: pb_runner <file.opb> [-t <ms>] [--instance <name>] [--encode | --native]\n");
     return 2;
   }
   const std::string        path     {argv[1]};
@@ -40,6 +40,9 @@ int main(int    argc,
     }
     else if (arg == "--native") {
       options.native = true;
+    }
+    else if (arg == "--encode") {
+      options.native = false;
     }
     else {
       (void)std::fprintf(stderr, "pb_runner: unknown or incomplete option '%s'\n", argv[i]);

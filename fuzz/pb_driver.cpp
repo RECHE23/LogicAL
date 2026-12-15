@@ -7,7 +7,8 @@
 // Options:
 //   --bdd-node-limit N   BDD node limit (0 forces adder fallback for weighted constraints)
 //   --totalizer-limit N  totalizer size limit (0 forces adder fallback for non-trivial cardinalities)
-//   --native             hand normal constraints to solver::add_pb instead of encoding clauses
+//   --encode             encode normal constraints into clauses instead of handing them to solver::add_pb
+//   --native             hand normal constraints to solver::add_pb (the default)
 #include <logical/sat/sat.hpp>
 
 #include <cstdint>
@@ -58,6 +59,9 @@ int main(int    argc,
     }
     else if (arg == "--native") {
       options.native = true;
+    }
+    else if (arg == "--encode") {
+      options.native = false;
     }
     else {
       std::cerr << "x unknown option: " << arg << '\n';

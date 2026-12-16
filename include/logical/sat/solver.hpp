@@ -546,9 +546,11 @@ namespace logical::sat {
      *        and a negative slack is a conflict. The clause justifying such a step (the implied literal and enough of
      *        the literals false before it) is built only when conflict analysis reads it, so learning stays clausal.
      *        Terms with coefficient 0 are ignored, repeated literals and a literal with its negation are merged, and
-     *        a coefficient above the degree counts as the degree; a constraint every one of whose literals reaches
-     *        the degree alone becomes a clause. Its variables are frozen, so preprocessing never eliminates them,
-     *        and while native constraints exist equivalent literals are not substituted.
+     *        a coefficient above the degree counts as the degree. A clausal constraint becomes clauses instead: with
+     *        `B` the literals that reach the degree alone, the clause `B` when the others sum below the degree, and
+     *        `B or r` for each other literal `r` when they sum to it exactly. The variables of a native constraint
+     *        are frozen, so preprocessing never eliminates them, and while native constraints exist equivalent
+     *        literals are not substituted.
      * \param terms  Its (coefficient, literal) terms; their variables are created if needed.
      * \param degree Its degree.
      * \return `false` if the solver is now known unsatisfiable (`okay()` is false), `true` otherwise.
@@ -613,24 +615,44 @@ namespace logical::sat {
       if (need == 0U) {
         return true;
       }
-      std::uint64_t total   {0};
-      bool          clausal {true};
+      std::uint64_t total {0};
+      std::uint64_t small {0}; // the coefficients below the degree
       for (auto& [coefficient, l] : net) {
         coefficient = std::min(coefficient, need);
-        clausal     = clausal && coefficient == need;
         if (coefficient > std::uint64_t {std::numeric_limits<std::int64_t>::max()} - total) {
           throw std::overflow_error("logical::sat::solver::add_pb: coefficient sum overflow");
         }
         total += coefficient;
+        small += coefficient < need ? coefficient : 0U;
       }
-      if (total < need || clausal) {
-        clause lits;
-        if (total >= need) {
-          for (const auto& term : net) {
-            lits.push_back(term.second);
+      if (total < need) {
+        return add_clause(std::span<const literal> {});
+      }
+      if (small <= need) {
+        // Clausal: with `B` the literals whose coefficient is the degree, the constraint is the clause `B` when the
+        // others sum below the degree (they cannot reach it without `B`), and `B or r` for each other literal `r`
+        // when they sum to it exactly (all of them are needed once `B` is false): `a + b + c + 3 ~y >= 3` is
+        // `y -> a & b & c`.
+        clause big;
+        for (const auto& [coefficient, l] : net) {
+          if (coefficient == need) {
+            big.push_back(l);
           }
         }
-        return add_clause(lits);
+        if (small < need) {
+          return add_clause(big);
+        }
+        clause lits;
+        for (const auto& [coefficient, l] : net) {
+          if (coefficient < need) {
+            lits.assign(big.begin(), big.end());
+            lits.push_back(l);
+            if (!add_clause(lits)) {
+              return false;
+            }
+          }
+        }
+        return true;
       }
       std::ranges::sort(net, [](const auto& a,
                                 const auto& b) {
@@ -1829,42 +1851,66 @@ namespace logical::sat {
       return std::uint32_t {1} << (level & 31U);
     }
 
-    //! \brief Whether `p` (false, with a reason, already marked `seen`) is implied by the other literals of `learnt_`.
+    /*!
+     * \brief Whether `p` (false, with a reason, already marked `seen`) is implied by the other literals of `learnt_`.
+     *
+     *        A depth-first search over reasons. A literal whose reason literals are all in the clause or implied is
+     *        marked implied (`seen` 1); when the search fails, the literals on the failing path (each has a reason
+     *        literal that is neither) are marked poisoned (`seen` 2), so later searches fail on them at once instead
+     *        of exploring them again; the implied marks of a failed search are dropped, which keeps reason-side
+     *        bumping as it was without the memo. The marks are cleared with `to_clear_`. Reason literals are copied to
+     *        `minimise_codes_`, since a pseudo-Boolean explanation is rebuilt in a shared buffer.
+     */
     [[nodiscard]] constexpr bool redundant(literal       p,
                                            std::uint32_t levels)
     {
-      stack_.clear();
-      stack_.push_back(p);
-      const std::size_t    top     {to_clear_.size()};
       const std::uint32_t* reasons {reason_.data()};
       const std::uint32_t* lvls    {level_.data()};
       std::uint8_t*        seen    {seen_.data()};
-      while (!stack_.empty()) {
-        const literal q                            {stack_.back()};
-        stack_.pop_back();
-        const std::span<const std::uint32_t> codes {reason_codes(reasons[q.var()], q.var())};
-        if (reasons[q.var()] == pb_reason) {
-          pb_minimise_budget_ -= std::min(pb_minimise_budget_, pb_explain_work_);
+      const std::size_t    top     {to_clear_.size()};
+      minimise_frames_.clear();
+      minimise_codes_.clear();
+      const auto open = [&](literal q) {
+                          const std::span<const std::uint32_t> codes {reason_codes(reasons[q.var()], q.var())};
+                          if (reasons[q.var()] == pb_reason) {
+                            pb_minimise_budget_ -= std::min(pb_minimise_budget_, pb_explain_work_);
+                          }
+                          const std::size_t begin {minimise_codes_.size()};
+                          minimise_codes_.insert(minimise_codes_.end(), codes.begin(), codes.end());
+                          minimise_frames_.push_back(minimise_frame {.lit = q, .begin = begin, .next = begin});
+                        };
+      open(p);
+      while (!minimise_frames_.empty()) {
+        minimise_frame& frame {minimise_frames_.back()};
+        if (frame.next == minimise_codes_.size()) { // every reason literal is in the clause or implied
+          if (minimise_frames_.size() > 1) {
+            seen[frame.lit.var()] = 1;
+            to_clear_.push_back(frame.lit);
+          }
+          minimise_codes_.resize(frame.begin); // the top frame's codes run to the end of the buffer
+          minimise_frames_.pop_back();
+          continue;
         }
-        for (const std::uint32_t code : codes) {
-          const literal       l {code};
-          const std::uint32_t v {l.var()};
-          if (seen[v] != 0 || lvls[v] == 0) {
-            continue;
-          }
-          if ((reasons[v] < pb_reason || (reasons[v] == pb_reason && pb_minimise_budget_ != 0))
-              && (abstract_level(lvls[v]) & levels) != 0) {
-            seen[v] = 1;
-            stack_.push_back(l);
-            to_clear_.push_back(l);
-            continue;
-          }
-          for (std::size_t m {top}; m < to_clear_.size(); ++m) {
-            seen[to_clear_[m].var()] = 0;
-          }
-          to_clear_.resize(top);
-          return false;
+        const literal       l {minimise_codes_[frame.next]};
+        const std::uint32_t v {l.var()};
+        ++frame.next;
+        if (seen[v] == 1 || lvls[v] == 0 || v == frame.lit.var()) { // a reason holds its literal
+          continue;
         }
+        if (seen[v] == 0 && (reasons[v] < pb_reason || (reasons[v] == pb_reason && pb_minimise_budget_ != 0))
+            && (abstract_level(lvls[v]) & levels) != 0) {
+          open(l);
+          continue;
+        }
+        for (std::size_t k {top}; k < to_clear_.size(); ++k) {
+          seen[to_clear_[k].var()] = 0;
+        }
+        to_clear_.resize(top);
+        for (std::size_t k {1}; k < minimise_frames_.size(); ++k) {
+          seen[minimise_frames_[k].lit.var()] = 2;
+          to_clear_.push_back(minimise_frames_[k].lit);
+        }
+        return false;
       }
       return true;
     }
@@ -1974,7 +2020,7 @@ namespace logical::sat {
           for (const std::uint32_t code : reason_codes(rc, learnt_[k].var())) {
             const literal       rl {code};
             const std::uint32_t rv {rl.var()};
-            if (seen[rv] == 0 && levels[rv] > 0) {
+            if (seen[rv] != 1 && levels[rv] > 0) { // poisoned by minimisation (2) counts as unseen
               if (focused_vmtf) {
                 analyzed_vars_.push_back(rv);
               }
@@ -5314,6 +5360,14 @@ namespace logical::sat {
     std::vector<std::uint32_t>            trail_limits_;
     std::size_t                           propagated_   {0};
     std::vector<std::uint32_t>            trail_pos_;
+    //! \brief A literal on the search path of `redundant`: its reason literals are `minimise_codes_[begin..]`,
+    //!        those before `next` already checked.
+    struct minimise_frame
+    {
+      literal     lit   {};
+      std::size_t begin {0};
+      std::size_t next  {0};
+    };
     //! \brief A native pseudo-Boolean constraint: its terms `pb_coefs_` / `pb_lits_` from `begin`, by decreasing
     //!        coefficient (at most `degree`, summing to `total`), and its slack over the literals it has seen false.
     struct pb_row
@@ -5355,7 +5409,8 @@ namespace logical::sat {
     clause                                scratch_;
     std::vector<std::uint32_t>            scratch_vars_;
     std::vector<literal>                  learnt_;
-    std::vector<literal>                  stack_;
+    std::vector<minimise_frame>           minimise_frames_; //!< The search path of `redundant`.
+    std::vector<std::uint32_t>            minimise_codes_;  //!< The reason literals of its frames, in path order.
     std::vector<literal>                  to_clear_;
     std::vector<std::uint32_t>            analyzed_vars_;
     std::vector<vmtf_rank>                vmtf_ranks_;

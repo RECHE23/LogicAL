@@ -26,6 +26,18 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   (`fuzz/pb.py`, every encoding forced in turn, brute force and pysat oracles) and a competition runner
   (`benchmarks/compete/pb_runner.cpp`).
 
+### Changed
+
+- `solver::add_pb`: a constraint whose coefficients below the degree sum to at most the degree is clausal (every
+  satisfying set holds a literal of coefficient `d`, or all the smaller ones) and is added as clauses instead of a
+  native constraint, as gates `a + b + c + d - 4y >= 0` are. On Fillomino-mini-8-0 (3.1 million such constraints)
+  native propagations drop from 122 million to 371 thousand.
+- `solver`: recursive minimisation of learnt clauses is an explicit depth-first search that marks the literals on a
+  failing path, so later searches of the same conflict fail on them at once instead of exploring them again. The
+  learnt clauses and the search are unchanged on pure SAT; on clauses of tens of thousands of literals from
+  pseudo-Boolean instances it was most of the time. On 73 PB25 DEC-LIN instances the two changes make solving 25%
+  faster (geometric mean).
+
 ### Fixed
 
 - `solver`: creating a variable no longer reallocates and copies the whole trail (its capacity now grows

@@ -87,12 +87,14 @@ TEST(pb_native_add_branches_and_overflow)
   EXPECT(zero.num_pb_constraints() == 0U);
 
   sat::solver                                      repeated;
-  std::array<std::pair<std::uint64_t, literal>, 3> repeated_terms {
+  std::array<std::pair<std::uint64_t, literal>, 5> repeated_terms {
     std::pair<std::uint64_t, literal> {2U, pos(0)},
     std::pair<std::uint64_t, literal> {1U, pos(0)},
     std::pair<std::uint64_t, literal> {1U, pos(1)},
+    std::pair<std::uint64_t, literal> {1U, pos(2)},
+    std::pair<std::uint64_t, literal> {1U, pos(3)},
   };
-  EXPECT(repeated.add_pb(repeated_terms, 3U));
+  EXPECT(repeated.add_pb(repeated_terms, 4U)); // 3 x0 + x1 + x2 + x3 >= 4
   EXPECT(repeated.num_pb_constraints() == 1U);
 
   sat::solver                                      complement;
@@ -379,21 +381,54 @@ TEST(pb_native_solver_native_statistics_and_empty_normal)
 
 TEST(pb_native_explanations_skip_literals_falsified_after_the_implied_one)
 {
-  // 3 x0 + x1 + x2 + x3 >= 3: assuming ~x3 implies x0; ~x1 and ~x2 are assumed after it, so the reason of x0 read by
-  // the final analysis of the failed assumption ~x0 must leave them out (they come first in coefficient order).
+  // 3 x0 + x1 + x2 + x3 + x4 >= 3 (native: the unit terms sum past the degree): assuming ~x4 and ~x3 implies x0;
+  // ~x1 and ~x2 are assumed after it, so the reason of x0 read by the final analysis of the failed assumption ~x0
+  // must leave them out (they come first among the unit terms).
   sat::solver                                      s;
-  std::array<std::pair<std::uint64_t, literal>, 4> terms {
+  std::array<std::pair<std::uint64_t, literal>, 5> terms {
     std::pair<std::uint64_t, literal> {3U, pos(0)},
     std::pair<std::uint64_t, literal> {1U, pos(1)},
     std::pair<std::uint64_t, literal> {1U, pos(2)},
     std::pair<std::uint64_t, literal> {1U, pos(3)},
+    std::pair<std::uint64_t, literal> {1U, pos(4)},
   };
   EXPECT(s.add_pb(terms, 3U));
-  EXPECT(s.solve({neg(3), neg(1), neg(2), neg(0)}) == sat::status::unsatisfiable);
-  std::vector<literal> core {s.core()};
+  EXPECT_EQ(s.num_pb_constraints(), 1U);
+  EXPECT(s.solve({neg(4), neg(3), neg(1), neg(2), neg(0)}) == sat::status::unsatisfiable);
+  std::vector<literal> core     {s.core()};
   std::ranges::sort(core);
-  EXPECT_EQ(core.size(), 2U);
-  EXPECT(core == (std::vector<literal> {neg(0), neg(3)}) || core == (std::vector<literal> {neg(3), neg(0)}));
+  std::vector<literal> expected {neg(0), neg(3), neg(4)};
+  std::ranges::sort(expected);
+  EXPECT(core == expected);
+}
+
+TEST(pb_native_conflict_still_updates_the_other_constraints)
+{
+  // x0 + x1 + x2 >= 2 and x0 + x1 + x3 >= 2: x5 falsifies x0 and x1 by clauses, so the second of them processed
+  // makes the first constraint conflict while the second constraint's slack must still be updated (it is restored
+  // on backtracking).
+  sat::solver                                      s;
+  std::array<std::pair<std::uint64_t, literal>, 3> first {
+    std::pair<std::uint64_t, literal> {1U, pos(0)},
+    std::pair<std::uint64_t, literal> {1U, pos(1)},
+    std::pair<std::uint64_t, literal> {1U, pos(2)},
+  };
+  std::array<std::pair<std::uint64_t, literal>, 3> second {
+    std::pair<std::uint64_t, literal> {1U, pos(0)},
+    std::pair<std::uint64_t, literal> {1U, pos(1)},
+    std::pair<std::uint64_t, literal> {1U, pos(3)},
+  };
+  EXPECT(s.add_pb(first, 2U));
+  EXPECT(s.add_pb(second, 2U));
+  EXPECT_EQ(s.num_pb_constraints(), 2U);
+  std::array<literal, 2> no_x0 {neg(5), neg(0)};
+  std::array<literal, 2> no_x1 {neg(5), neg(1)};
+  EXPECT(s.add_clause(no_x0));
+  EXPECT(s.add_clause(no_x1));
+  EXPECT(s.solve({pos(5)}) == sat::status::unsatisfiable);
+  EXPECT(s.solve({pos(0), pos(1)}) == sat::status::satisfiable);
+  EXPECT(s.solve({neg(2)}) == sat::status::satisfiable);
+  EXPECT(s.model_value(pos(0)) && s.model_value(pos(1)) && s.model_value(neg(5)));
 }
 
 TEST(pb_native_minimisation_budget_keeps_answers)
@@ -438,4 +473,71 @@ TEST(pb_native_minimisation_budget_keeps_answers)
       EXPECT(limited.solve() == reference.solve());
     }
   }
+}
+
+TEST(pb_native_clausal_constraints_become_clauses)
+{
+  // a + b + c + 3 ~y >= 3 is y -> a & b & c: three binary clauses, no native row.
+  sat::solver                                      implication;
+  std::array<std::pair<std::uint64_t, literal>, 4> gate {
+    std::pair<std::uint64_t, literal> {1U, pos(0)},
+    std::pair<std::uint64_t, literal> {1U, pos(1)},
+    std::pair<std::uint64_t, literal> {1U, pos(2)},
+    std::pair<std::uint64_t, literal> {3U, neg(3)},
+  };
+  EXPECT(implication.add_pb(gate, 3U));
+  EXPECT_EQ(implication.num_pb_constraints(), 0U);
+  EXPECT(implication.solve({pos(3), neg(1)}) == sat::status::unsatisfiable);
+  EXPECT(implication.solve({pos(3)}) == sat::status::satisfiable);
+  EXPECT(implication.model_value(pos(0)) && implication.model_value(pos(1)) && implication.model_value(pos(2)));
+  EXPECT(implication.solve({neg(0)}) == sat::status::satisfiable);
+  EXPECT(implication.model_value(neg(3)));
+
+  // Two literals reach the degree: 2 y + 2 z + a + b >= 2, with a + b = 2, is (y | z | a) & (y | z | b).
+  sat::solver                                      two;
+  std::array<std::pair<std::uint64_t, literal>, 4> pair {
+    std::pair<std::uint64_t, literal> {2U, pos(4)},
+    std::pair<std::uint64_t, literal> {2U, pos(5)},
+    std::pair<std::uint64_t, literal> {1U, pos(0)},
+    std::pair<std::uint64_t, literal> {1U, pos(1)},
+  };
+  EXPECT(two.add_pb(pair, 2U));
+  EXPECT_EQ(two.num_pb_constraints(), 0U);
+  EXPECT(two.solve({neg(4), neg(5), neg(0)}) == sat::status::unsatisfiable);
+  EXPECT(two.solve({neg(4), neg(5)}) == sat::status::satisfiable);
+  EXPECT(two.solve({pos(4), neg(0), neg(1)}) == sat::status::satisfiable);
+  std::array<std::pair<std::uint64_t, literal>, 3> weighted {
+    std::pair<std::uint64_t, literal> {2U, pos(6)},
+    std::pair<std::uint64_t, literal> {1U, pos(7)},
+    std::pair<std::uint64_t, literal> {2U, pos(8)},
+  };
+  EXPECT(two.add_pb(weighted, 2U)); // the others sum to 1 < 2: x7 is irrelevant, the clause (x6 | x8) remains
+  EXPECT_EQ(two.num_pb_constraints(), 0U);
+  std::array<std::pair<std::uint64_t, literal>, 3> loose {
+    std::pair<std::uint64_t, literal> {2U, pos(6)},
+    std::pair<std::uint64_t, literal> {1U, pos(7)},
+    std::pair<std::uint64_t, literal> {1U, pos(9)},
+  };
+  EXPECT(two.add_pb(loose, 2U)); // the others sum to the degree: (x6 | x7) & (x6 | x9)
+  EXPECT_EQ(two.num_pb_constraints(), 0U);
+  std::array<std::pair<std::uint64_t, literal>, 4> native {
+    std::pair<std::uint64_t, literal> {2U, pos(6)},
+    std::pair<std::uint64_t, literal> {1U, pos(7)},
+    std::pair<std::uint64_t, literal> {1U, pos(9)},
+    std::pair<std::uint64_t, literal> {1U, pos(10)},
+  };
+  EXPECT(two.add_pb(native, 2U)); // the others sum to 3 > 2: native
+  EXPECT_EQ(two.num_pb_constraints(), 1U);
+
+  // Without a literal at the degree, a + b >= 2 is the units a and b; with ~a | ~b already there, the second unit
+  // conflicts.
+  sat::solver            units;
+  std::array<literal, 2> exclusive                      {neg(0), neg(1)};
+  EXPECT(units.add_clause(exclusive));
+  std::array<std::pair<std::uint64_t, literal>, 2> both {
+    std::pair<std::uint64_t, literal> {1U, pos(0)},
+    std::pair<std::uint64_t, literal> {1U, pos(1)},
+  };
+  EXPECT(!units.add_pb(both, 2U));
+  EXPECT(!units.okay());
 }

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <initializer_list>
 #include <iterator>
 #include <algorithm>
@@ -24,6 +25,7 @@
 
 #include "encodings.hpp"
 #include "literal.hpp"
+#include "maxsat.hpp"
 #include "solver.hpp"
 
 namespace logical::sat {
@@ -1282,12 +1284,30 @@ namespace logical::sat {
     std::uint64_t sat_propagations      {0}; //!< SAT solver propagations.
     std::uint64_t pb_propagations       {0}; //!< Literals implied by native constraints.
     std::uint64_t pb_conflicts          {0}; //!< Conflicts on native constraints.
+    std::uint64_t improvements          {0}; //!< Improving models found by `minimise`.
+  };
+
+  //! \brief How `pb_solver::minimise` searches.
+  enum class pb_strategy : std::uint8_t
+  {
+    linear,      //!< From model to better model, until the bound is unsatisfiable.
+    core_guided, //!< OLL over the objective's terms, raising a lower bound until it meets a model.
+    hybrid,      //!< Linear until a first model, then both in turn, with doubling conflict budgets and shared models.
+  };
+
+  //! \brief Options of `pb_solver::minimise`.
+  struct pb_minimise_options
+  {
+    pb_strategy    strategy {pb_strategy::hybrid}; //!< The search.
+    std::uint64_t  budget   {1000};                //!< Conflicts of the first turns of the hybrid, or of each turn of the core-guided search alone.
+    maxsat_options maxsat   {};                    //!< Options of the core-guided search.
   };
 
   /*!
-   * \brief A decision solver for a pseudo-Boolean formula.
+   * \brief A decision and optimisation solver for a pseudo-Boolean formula.
    *
-   *        The objective is ignored.  Original constraints are checked against returned models.
+   *        `solve` ignores the objective; `minimise` minimises it.  Original constraints are checked against returned
+   *        models.
    */
   class pb_solver
   {
@@ -1300,7 +1320,7 @@ namespace logical::sat {
      */
     constexpr explicit pb_solver(const pb_formula&     formula,
                                  pb_encoding_options   options = {})
-      : formula_ {formula}
+      : formula_ {formula}, options_ {options}
     {
       for (std::uint32_t v {0}; v < formula.num_vars; ++v) {
         (void)solver_.new_var();
@@ -1322,30 +1342,7 @@ namespace logical::sat {
         ++stats_.clauses;
       }
       for (const pb_constraint& constraint : formula.constraints) {
-        if (options.native) {
-          for (const pb_normal& normal : normalise(constraint)) {
-            if (normal.terms.empty()) {
-              (void)solver_.add_clause(std::span<const literal> {});
-            }
-            else {
-              (void)solver_.add_pb(normal.terms, normal.degree);
-            }
-            ++stats_.native_constraints;
-          }
-          continue;
-        }
-        const pb_encoding_result result {encode(solver_, constraint, options)};
-        ++stats_.encodings;
-        if (result.kind == pb_encoding_kind::cardinality) {
-          ++stats_.cardinality_encodings;
-        }
-        else if (result.kind == pb_encoding_kind::bdd) {
-          ++stats_.bdd_encodings;
-        }
-        else {
-          ++stats_.adder_encodings;
-        }
-        stats_.clauses += static_cast<std::uint64_t>(result.clauses);
+        add_constraint(constraint);
       }
       stats_.variables = solver_.num_vars();
     }
@@ -1357,20 +1354,89 @@ namespace logical::sat {
      */
     constexpr status solve(stop_flag stop = nullptr)
     {
-      answer_ = solver_.solve(std::span<const literal> {}, unlimited, stop);
-      if (answer_ == status::satisfiable) {
-        model_.assign(solver_.model().begin(),
-                      solver_.model().begin() + static_cast<std::ptrdiff_t>(formula_.num_vars));
-      }
-      else {
+      optimal_ = false;
+      answer_  = solve_once(stop);
+      if (answer_ != status::satisfiable) {
         model_.clear();
       }
-      stats_.sat_conflicts    = solver_.stats().conflicts;
-      stats_.sat_decisions    = solver_.stats().decisions;
-      stats_.sat_propagations = solver_.stats().propagations;
-      stats_.pb_propagations  = solver_.stats().pb_propagations;
-      stats_.pb_conflicts     = solver_.stats().pb_conflicts;
       return answer_;
+    }
+
+    /*!
+     * \brief Minimises the objective.
+     *
+     *        Linear search: each model found tightens the bound to `objective <= cost - 1` until no better model
+     *        exists (natively one constraint whose degree is raised in place; encoded, a new encoding of the bound
+     *        each time). Core-guided search: OLL (`maxsat_solver`) over the objective's terms as weighted unit soft
+     *        clauses and the constraints as native hard constraints, raising a lower bound from unsatisfiable cores.
+     *        The hybrid searches linearly until a first model (cores only bound a model's cost), then alternates
+     *        the two with conflict budgets that double each round, sharing models: a model either finds is offered
+     *        to the other, and the search ends when the core-guided lower bound meets the best model or the linear
+     *        bound becomes unsatisfiable. The objective's variables are frozen.
+     * \param stop     Optional atomic stop flag.
+     * \param on_model Called with the objective value of each improving model, once `model()` holds it.
+     * \param options  The strategy and its budgets.
+     * \return UNSAT when the formula has no model; SAT with the best model found otherwise (`optimal()` tells
+     *         whether it is proven optimal); UNKNOWN when stopped before any model.
+     * \throws std::overflow_error If objective arithmetic overflows.
+     */
+    template <typename OnModel>
+    requires std::invocable<OnModel&, std::int64_t>
+    constexpr status minimise(stop_flag                  stop,
+                              OnModel                    on_model,
+                              const pb_minimise_options& options = {})
+    {
+      start_minimise(options);
+      while (minimise_step(stop)) {
+        on_model(best_cost_);
+      }
+      model_ = best_model_;
+      return answer_;
+    }
+
+    /*!
+     * \brief Minimises the objective (see the overload with a callback).
+     * \param stop    Optional atomic stop flag.
+     * \param options The strategy and its budgets.
+     * \return UNSAT, SAT (best model, `optimal()` if proven) or UNKNOWN.
+     */
+    constexpr status minimise(stop_flag                  stop    = nullptr,
+                              const pb_minimise_options& options = {})
+    {
+      return minimise(stop, [](std::int64_t) {}, options);
+    }
+
+    //! \brief Whether the last `minimise` proved its model optimal.
+    [[nodiscard]] constexpr bool optimal() const noexcept
+    {
+      return optimal_;
+    }
+
+    //! \brief The objective value of the best model of the last `minimise`.
+    [[nodiscard]] constexpr std::int64_t best_cost() const noexcept
+    {
+      return best_cost_;
+    }
+
+    /*!
+     * \brief The value of the stored objective (`max:` objectives are stored negated) under an assignment.
+     * \param assignment One truth value per formula variable.
+     * \return The sum of the coefficients of the true objective literals.
+     * \throws std::invalid_argument If the assignment is shorter than `num_vars`.
+     * \throws std::overflow_error If the sum overflows.
+     */
+    [[nodiscard]] constexpr std::int64_t objective_value(const std::vector<bool>& assignment) const
+    {
+      if (assignment.size() < formula_.num_vars) {
+        throw std::invalid_argument("logical::sat::pb_solver::objective_value: assignment shorter than the formula");
+      }
+      std::int64_t sum {0};
+      for (const pb_term& term : formula_.objective) {
+        if (assignment[term.lit.var()] != term.lit.sign()) {
+          sum = detail::add_i64(sum, term.coefficient);
+        }
+      }
+      return sum;
     }
 
     /*!
@@ -1442,11 +1508,259 @@ namespace logical::sat {
 
   private:
 
+    //! \brief Adds a constraint natively or encoded, per the options.
+    constexpr void add_constraint(const pb_constraint& constraint)
+    {
+      if (options_.native) {
+        for (const pb_normal& normal : normalise(constraint)) {
+          if (normal.terms.empty()) {
+            (void)solver_.add_clause(std::span<const literal> {});
+          }
+          else {
+            (void)solver_.add_pb(normal.terms, normal.degree);
+          }
+          ++stats_.native_constraints;
+        }
+        return;
+      }
+      const pb_encoding_result result {encode(solver_, constraint, options_)};
+      ++stats_.encodings;
+      if (result.kind == pb_encoding_kind::cardinality) {
+        ++stats_.cardinality_encodings;
+      }
+      else if (result.kind == pb_encoding_kind::bdd) {
+        ++stats_.bdd_encodings;
+      }
+      else {
+        ++stats_.adder_encodings;
+      }
+      stats_.clauses += static_cast<std::uint64_t>(result.clauses);
+    }
+
+    //! \brief Adds or tightens the bound `objective <= bound`.
+    constexpr void tighten(std::int64_t bound)
+    {
+      if (!options_.native) {
+        add_constraint(pb_constraint {.terms = formula_.objective, .relation = pb_relation::at_most, .bound = bound});
+        return;
+      }
+      // `sum c_i l_i <= bound` is `sum -c_i l_i >= -bound`: a positive `c l` becomes `c ~l` and `c` on the degree.
+      // The degree may be negative (the bound holds anyway); the native constraint gets at least 0.
+      if (!has_bound_) {
+        std::vector<std::pair<std::uint64_t, literal>> terms;
+        std::int64_t                                   degree {detail::neg_i64(bound)};
+        for (const pb_term& term : formula_.objective) {
+          if (term.coefficient > 0) {
+            degree = detail::add_i64(degree, term.coefficient);
+            terms.emplace_back(static_cast<std::uint64_t>(term.coefficient), ~term.lit);
+          }
+          else if (term.coefficient < 0) {
+            terms.emplace_back(static_cast<std::uint64_t>(detail::neg_i64(term.coefficient)), term.lit);
+          }
+        }
+        has_bound_    = true;
+        bound_degree_ = degree;
+        last_bound_   = bound;
+        (void)solver_.add_pb_bound(terms, static_cast<std::uint64_t>(std::max<std::int64_t>(degree, 0)), bound_id_);
+        ++stats_.native_constraints;
+        return;
+      }
+      const std::int64_t degree {detail::add_i64(bound_degree_, detail::add_i64(last_bound_, detail::neg_i64(bound)))};
+      const std::int64_t delta  {std::max<std::int64_t>(degree, 0) - std::max<std::int64_t>(bound_degree_, 0)};
+      bound_degree_ = degree;
+      last_bound_   = bound;
+      (void)solver_.raise_pb_degree(bound_id_, static_cast<std::uint64_t>(delta));
+    }
+
+    //! \brief Whether `stop` is raised.
+    [[nodiscard]] static constexpr bool stopped(stop_flag stop) noexcept
+    {
+      return stop != nullptr && stop->load(std::memory_order_relaxed);
+    }
+
+    /*!
+     * \brief Gives `oll` the formula: product gates as hard clauses, constraints as hard native constraints, and the
+     *        objective as weighted unit soft clauses.
+     * \return The objective's least value, the sum of its negative coefficients, which the soft costs start from.
+     */
+    constexpr std::int64_t feed(maxsat_solver& oll) const
+    {
+      for (const pb_product& product : formula_.products) {
+        std::vector<literal> gate {product.output};
+        for (const literal lit : product.literals) {
+          oll.add_hard({~product.output, lit});
+          gate.push_back(~lit);
+        }
+        oll.add_hard(gate);
+      }
+      for (const pb_constraint& constraint : formula_.constraints) {
+        for (const pb_normal& normal : normalise(constraint)) {
+          if (normal.terms.empty()) {
+            oll.add_hard(std::span<const literal> {});
+          }
+          else {
+            oll.add_hard_pb(normal.terms, normal.degree);
+          }
+        }
+      }
+      // `c l` costs `c` when `l` is true: the soft clause `~l` of weight `c`; a negative `c` is `c + |c| ~l`.
+      std::int64_t offset {0};
+      for (const pb_term& term : formula_.objective) {
+        if (term.coefficient > 0) {
+          oll.add_soft({~term.lit}, static_cast<std::uint64_t>(term.coefficient));
+        }
+        else if (term.coefficient < 0) {
+          offset = detail::add_i64(offset, term.coefficient);
+          oll.add_soft({term.lit}, static_cast<std::uint64_t>(detail::neg_i64(term.coefficient)));
+        }
+      }
+      return offset;
+    }
+
+    //! \brief Resets the minimisation state for `options`: the core-guided solver gets the formula, the linear
+    //!        search freezes the objective's variables.
+    constexpr void start_minimise(const pb_minimise_options& options)
+    {
+      optimal_  = false;
+      answer_   = status::unknown;
+      finished_ = false;
+      model_.clear();
+      best_model_.clear();
+      linear_       = options.strategy != pb_strategy::core_guided;
+      core_         = options.strategy != pb_strategy::linear;
+      budget_       = options.strategy == pb_strategy::linear ? unlimited : options.budget;
+      in_core_turn_ = true;
+      oll_          = maxsat_solver {wcnf {formula_.num_vars}, options.maxsat};
+      offset_       = core_ ? feed(oll_) : 0;
+      if (linear_) {
+        for (const pb_term& term : formula_.objective) {
+          solver_.freeze(term.lit.var());
+        }
+      }
+    }
+
+    /*!
+     * \brief Runs the minimisation until it finds a better model, finishes or is stopped: core-guided and linear
+     *        turns in alternation, each within the current conflict budget, which doubles after each pair.
+     * \return Whether a better model was found (it is in `best_model_` and `model_`).
+     */
+    constexpr bool minimise_step(stop_flag stop)
+    {
+      while (!finished_ && !stopped(stop)) {
+        if (in_core_turn_) {
+          in_core_turn_ = !linear_; // core-guided alone: only core-guided turns
+          linear_start_ = solver_.stats().conflicts;
+          // Hybrid: cores only bound a model's cost, so the linear search first finds one alone.
+          if (!core_ || (linear_ && answer_ != status::satisfiable)) {
+            continue;
+          }
+          const maxsat_status found {oll_.solve(budget_, stop)};
+          stats_.sat_conflicts = oll_.stats().sat_conflicts;
+          if (found == maxsat_status::unsatisfiable) {
+            answer_   = status::unsatisfiable;
+            finished_ = true;
+            return false;
+          }
+          const bool better {(found == maxsat_status::optimal || found == maxsat_status::satisfiable)
+                             && improve(oll_.model())};
+          // Offered models bound it too, so its lower bound meeting the best model is an optimal answer.
+          finished_ = found == maxsat_status::optimal;
+          optimal_  = finished_;
+          if (better) {
+            return true;
+          }
+          continue;
+        }
+        // A linear turn: models within the bound are better, until the turn's conflicts run out.
+        const std::uint64_t used  {solver_.stats().conflicts - linear_start_};
+        const status        found {solve_once(stop, budget_ == unlimited ? unlimited : budget_ - std::min(used, budget_))};
+        if (found == status::satisfiable) {
+          (void)improve(solver_.model());
+          return true;
+        }
+        if (found == status::unsatisfiable) {
+          optimal_  = answer_ == status::satisfiable;
+          answer_   = optimal_ ? answer_ : status::unsatisfiable;
+          finished_ = true;
+          return false;
+        }
+        next_round();
+      }
+      return false;
+    }
+
+    //! \brief Ends a pair of turns: the next is core-guided, with a doubled budget.
+    constexpr void next_round() noexcept
+    {
+      in_core_turn_ = true;
+      budget_       = std::min(budget_, unlimited / 2U) * 2U; // saturates near `unlimited`, which the solver treats alike
+    }
+
+    /*!
+     * \brief Records a model of the formula when it is better than the best one, tightening the linear search's
+     *        bound and offering it to the core-guided search.
+     * \param full A model of the SAT solver or of `oll_`, at least `num_vars` long.
+     * \return Whether it was better.
+     */
+    constexpr bool improve(const std::vector<bool>& full)
+    {
+      std::vector<bool>  candidate {full.begin(), full.begin() + static_cast<std::ptrdiff_t>(formula_.num_vars)};
+      const std::int64_t cost      {objective_value(candidate)};
+      if (answer_ == status::satisfiable && cost >= best_cost_) {
+        return false;
+      }
+      answer_     = status::satisfiable;
+      best_cost_  = cost;
+      model_      = candidate;
+      best_model_ = std::move(candidate);
+      ++stats_.improvements;
+      if (linear_) {
+        tighten(detail::add_i64(cost, -1));
+      }
+      if (core_) {
+        oll_.offer_model(best_model_);
+      }
+      return true;
+    }
+
+    //! \brief One SAT call within `max_conflicts`; on SAT, `model_` takes the model.  Updates the SAT statistics.
+    constexpr status solve_once(stop_flag     stop,
+                                std::uint64_t max_conflicts = unlimited)
+    {
+      const status answer {solver_.solve(std::span<const literal> {}, max_conflicts, stop)};
+      if (answer == status::satisfiable) {
+        model_.assign(solver_.model().begin(),
+                      solver_.model().begin() + static_cast<std::ptrdiff_t>(formula_.num_vars));
+      }
+      stats_.sat_conflicts    = solver_.stats().conflicts;
+      stats_.sat_decisions    = solver_.stats().decisions;
+      stats_.sat_propagations = solver_.stats().propagations;
+      stats_.pb_propagations  = solver_.stats().pb_propagations;
+      stats_.pb_conflicts     = solver_.stats().pb_conflicts;
+      return answer;
+    }
+
     pb_formula              formula_;
+    pb_encoding_options     options_;
     solver                  solver_;
-    pb_solver_statistics    stats_  {};
-    status                  answer_ {status::unknown};
+    pb_solver_statistics    stats_      {};
+    status                  answer_     {status::unknown};
+    bool                    optimal_    {false};
+    std::int64_t            best_cost_  {0};
     std::vector<bool>       model_;
+    std::vector<bool>       best_model_;
+    bool                    has_bound_    {false}; //!< Whether the native objective bound exists.
+    std::uint32_t           bound_id_     {0};     //!< Its constraint in `solver_`.
+    std::int64_t            bound_degree_ {0};     //!< Its degree before clamping at 0.
+    std::int64_t            last_bound_   {0};     //!< The bound it states.
+    maxsat_solver           oll_;                  //!< The core-guided search of `minimise`.
+    std::int64_t            offset_       {0};     //!< The objective's least value, where `oll_` costs start.
+    std::uint64_t           budget_       {0};     //!< The conflicts of each turn of the current round.
+    std::uint64_t           linear_start_ {0};     //!< The SAT solver's conflicts when the linear turn began.
+    bool                    linear_       {false}; //!< Whether `minimise` runs linear turns.
+    bool                    core_         {false}; //!< Whether it runs core-guided turns.
+    bool                    in_core_turn_ {true};  //!< Whether the next turn is core-guided.
+    bool                    finished_     {false}; //!< Whether `minimise` is over.
   };
 } // namespace logical::sat
 

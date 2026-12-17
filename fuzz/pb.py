@@ -28,6 +28,11 @@ SETTINGS: Tuple[DriverSetting, ...] = (
     DriverSetting("adder-weighted", ("--encode", "--bdd-node-limit", "0")),
     DriverSetting("adder-both", ("--encode", "--bdd-node-limit", "0", "--totalizer-limit", "0")),
 )
+# Run on small cases with an objective: the optimum is checked against brute force.
+OPT_SETTINGS: Tuple[DriverSetting, ...] = (
+    DriverSetting("min-native", ("--minimise",)),
+    DriverSetting("min-encoded", ("--encode", "--minimise")),
+)
 
 
 def parse_literal_name(name: LiteralName) -> Tuple[int, bool]:
@@ -62,7 +67,8 @@ def eval_formula(assignment: Sequence[bool], constraints: Sequence[Constraint]) 
     return all(eval_constraint(assignment, c) for c in constraints)
 
 
-def render_formula(num_vars: int, constraints: Sequence[Constraint], objective: Optional[List[Term]]) -> str:
+def render_formula(num_vars: int, constraints: Sequence[Constraint], objective: Optional[List[Term]],
+                   maximise: bool) -> str:
     lines = [f"* #variable= {num_vars} #constraint= {len(constraints)}"]
     for terms, relation, bound in constraints:
         pieces: List[str] = []
@@ -71,7 +77,7 @@ def render_formula(num_vars: int, constraints: Sequence[Constraint], objective: 
             pieces.append(f"{sign}{coefficient} {' '.join(lits)}")
         lines.append(" ".join(pieces) + f" {relation} {bound} ;")
     if objective is not None:
-        head = "min:" if random.random() < 0.5 else "max:"
+        head = "max:" if maximise else "min:"
         parts: List[str] = [head]
         for coefficient, lits in objective:
             sign = "+" if coefficient >= 0 else ""
@@ -98,7 +104,10 @@ def random_term(rng: random.Random, num_vars: int, large_coeffs: bool, allow_pro
     return coefficient, (f"{neg}x{var + 1}",)
 
 
-def generate_case(rng: random.Random, iteration: int) -> Tuple[str, int, List[Constraint]]:
+Case = Tuple[str, int, List[Constraint], Optional[List[Term]], bool]
+
+
+def generate_case(rng: random.Random, iteration: int) -> Case:
     small = (iteration % 5) != 0
     if small:
         num_vars = rng.randint(1, 14)
@@ -120,8 +129,26 @@ def generate_case(rng: random.Random, iteration: int) -> Tuple[str, int, List[Co
     if rng.random() < 0.35:
         objective = [random_term(rng, num_vars, large_coeffs=not small, allow_products=small)
                      for _ in range(rng.randint(0, 6))]
-    text = render_formula(num_vars, constraints, objective)
-    return text, num_vars, constraints
+    maximise = rng.random() < 0.5
+    text = render_formula(num_vars, constraints, objective, maximise)
+    return text, num_vars, constraints, objective, maximise
+
+
+def stored_cost(assignment: Sequence[bool], objective: Sequence[Term], maximise: bool) -> int:
+    """The objective as the solver minimises it: a max: objective is negated."""
+    value = sum(eval_term(assignment, term) for term in objective)
+    return -value if maximise else value
+
+
+def brute_optimum(num_vars: int, constraints: Sequence[Constraint], objective: Sequence[Term],
+                  maximise: bool) -> Optional[int]:
+    best: Optional[int] = None
+    for bits in range(1 << num_vars):
+        assignment = [((bits >> i) & 1) != 0 for i in range(num_vars)]
+        if eval_formula(assignment, constraints):
+            cost = stored_cost(assignment, objective, maximise)
+            best = cost if best is None or cost < best else best
+    return best
 
 
 def brute_oracle(num_vars: int, constraints: Sequence[Constraint]) -> Tuple[bool, Optional[List[bool]]]:
@@ -193,12 +220,13 @@ def parse_driver_output(output: str) -> Tuple[bool, Optional[List[bool]]]:
         raise RuntimeError("empty driver output")
     if lines[0] == "s UNSATISFIABLE":
         return False, None
-    if lines[0] != "s SATISFIABLE":
+    if lines[0] not in ("s SATISFIABLE", "s OPTIMUM FOUND"):
         raise RuntimeError(f"unexpected status line: {lines[0]}")
-    if len(lines) < 2 or not lines[1].startswith("v "):
+    model_lines = [line for line in lines[1:] if line.startswith("v ")]
+    if not model_lines:
         raise RuntimeError("missing model line")
     model: Dict[int, bool] = {}
-    tokens = lines[1].split()
+    tokens = model_lines[0].split()
     for token in tokens[1:]:
         value = int(token)
         if value == 0:
@@ -214,6 +242,29 @@ def check_model(model: Sequence[bool], num_vars: int, constraints: Sequence[Cons
     if len(model) < num_vars:
         return False
     return eval_formula(model[:num_vars], constraints)
+
+
+def check_optimum(proc: subprocess.CompletedProcess[str], num_vars: int, constraints: Sequence[Constraint],
+                  objective: Sequence[Term], maximise: bool, optimum: Optional[int]) -> Optional[str]:
+    """Checks a --minimise run: its status, its model and its `o` value against the brute-force optimum."""
+    if proc.returncode != 0:
+        return "driver failure"
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if optimum is None:
+        return None if lines and lines[0] == "s UNSATISFIABLE" else "missed unsatisfiability"
+    if not lines or lines[0] != "s OPTIMUM FOUND":
+        return "missing optimum"
+    try:
+        _, model = parse_driver_output(proc.stdout)
+    except RuntimeError:
+        return "parse failure"
+    assert model is not None
+    values = [int(line.split()[1]) for line in lines if line.startswith("o ")]
+    if not check_model(model, num_vars, constraints):
+        return "invalid model"
+    if values != [optimum] or stored_cost(model[:num_vars], objective, maximise) != optimum:
+        return "wrong optimum"
+    return None
 
 
 def run_driver(driver: str, setting: DriverSetting, text: str) -> subprocess.CompletedProcess[str]:
@@ -246,7 +297,7 @@ def main() -> None:
     counts = {setting.name: 0 for setting in SETTINGS}
     for iteration in range(args.iterations):
         rng = random.Random((args.seed * 1000003) + iteration)
-        text, num_vars, constraints = generate_case(rng, iteration)
+        text, num_vars, constraints, objective, maximise = generate_case(rng, iteration)
         small_case = num_vars <= 14
         oracle = brute_oracle(num_vars, constraints) if small_case else pysat_oracle(num_vars, constraints)
         if oracle is None:
@@ -289,6 +340,18 @@ def main() -> None:
                 if oracle_model is not None and not check_model(oracle_model, num_vars, constraints):
                     print(f"PB fuzz internal oracle error seed={args.seed} iteration={iteration}")
                     print(text)
+                    sys.exit(1)
+        if objective is not None and small_case:
+            optimum = brute_optimum(num_vars, constraints, objective, maximise)
+            for setting in OPT_SETTINGS:
+                counts[setting.name] = counts.get(setting.name, 0) + 1
+                proc = run_driver(args.driver, setting, text)
+                failure = check_optimum(proc, num_vars, constraints, objective, maximise, optimum)
+                if failure:
+                    print(f"PB fuzz optimisation {failure} seed={args.seed} iteration={iteration} setting={setting.name}")
+                    print(text)
+                    print(proc.stdout, proc.stderr)
+                    print("oracle optimum:", optimum)
                     sys.exit(1)
 
     print(

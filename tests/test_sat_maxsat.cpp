@@ -881,3 +881,34 @@ TEST(maxsat_probe_refuting_the_hard_clauses_proves_unsatisfiability)
     }
   }
 }
+
+TEST(maxsat_hard_pb_and_offered_models)
+{
+  using term = std::pair<std::uint64_t, sat::literal>;
+  const std::array<term, 3> terms {term {2U, sat::literal::positive(0)}, term {1U, sat::literal::positive(1)},
+                                   term {1U, sat::literal::positive(2)}};
+  // 2 x0 + x1 + x2 >= 2, each variable costing 1 when true: the optimum is x0 alone, cost 1.
+  sat::maxsat_solver solver {sat::wcnf {3}};
+  solver.add_hard_pb(terms, 2U);
+  for (std::uint32_t v {0}; v < 3U; ++v) {
+    solver.add_soft({sat::literal::negative(v)}, 1U);
+  }
+  EXPECT_THROWS(solver.offer_model(std::vector<bool> {true}), std::out_of_range);
+  // Offered before solving: the solver starts, keeps the model as its upper bound, then refuses additions.
+  solver.offer_model(std::vector<bool> {false, true, true});
+  EXPECT_EQ(solver.cost(), 2U);
+  EXPECT_THROWS(solver.add_hard_pb(terms, 1U), std::logic_error);
+  solver.offer_model(std::vector<bool> {true, true, true}); // worse: ignored
+  EXPECT_EQ(solver.cost(), 2U);
+  EXPECT(solver.solve() == sat::maxsat_status::optimal);
+  EXPECT_EQ(solver.cost(), 1U);
+  solver.offer_model(std::vector<bool> {false, true, true}); // after the proof: ignored
+  EXPECT_EQ(solver.cost(), 1U);
+  // A hard constraint false at once makes the formula unsatisfiable.
+  sat::maxsat_solver never {sat::wcnf {3}};
+  never.add_hard_pb(terms, 5U);
+  never.add_soft({sat::literal::negative(0)}, 1U);
+  EXPECT(never.solve() == sat::maxsat_status::unsatisfiable);
+  never.offer_model(std::vector<bool> {true, true, true}); // after the refutation: ignored
+  EXPECT(never.model().empty());
+}

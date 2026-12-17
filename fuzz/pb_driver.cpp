@@ -9,6 +9,7 @@
 //   --totalizer-limit N  totalizer size limit (0 forces adder fallback for non-trivial cardinalities)
 //   --encode             encode normal constraints into clauses instead of handing them to solver::add_pb
 //   --native             hand normal constraints to solver::add_pb (the default)
+//   --minimise           minimise the objective: `s OPTIMUM FOUND` (or `s SATISFIABLE`), `o <cost>` before `v`
 #include <logical/sat/sat.hpp>
 
 #include <cstdint>
@@ -40,7 +41,8 @@ namespace {
 int main(int    argc,
          char** argv)
 {
-  logical::sat::pb_encoding_options options {};
+  logical::sat::pb_encoding_options options  {};
+  bool                              minimise {false};
   for (int i {1}; i < argc; ++i) {
     const std::string_view arg {argv[i]};
     if (arg == "--bdd-node-limit") {
@@ -63,6 +65,9 @@ int main(int    argc,
     else if (arg == "--encode") {
       options.native = false;
     }
+    else if (arg == "--minimise") {
+      minimise = true;
+    }
     else {
       std::cerr << "x unknown option: " << arg << '\n';
       return 2;
@@ -76,9 +81,15 @@ int main(int    argc,
   try {
     const logical::sat::pb_formula formula {logical::sat::parse_opb(text)};
     logical::sat::pb_solver        solver  {formula, options};
-    const logical::sat::status     answer  {solver.solve()};
+    const logical::sat::status     answer  {minimise ? solver.minimise() : solver.solve()};
     if (answer == logical::sat::status::satisfiable) {
-      std::cout << "s SATISFIABLE\nv";
+      if (minimise) { // `o` is the minimised (stored) objective value, a max: objective negated
+        std::cout << (solver.optimal() ? "s OPTIMUM FOUND\n" : "s SATISFIABLE\n") << "o " << solver.best_cost() << '\n';
+      }
+      else {
+        std::cout << "s SATISFIABLE\n";
+      }
+      std::cout << "v";
       for (std::uint32_t v {0}; v < formula.num_vars; ++v) {
         const bool value {v < solver.model().size() && solver.model()[v]};
         std::cout << ' ' << (value ? static_cast<std::int64_t>(v) + 1

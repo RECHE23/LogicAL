@@ -562,6 +562,74 @@ namespace logical::sat {
     constexpr bool add_pb(std::span<const std::pair<std::uint64_t, literal>> terms,
                           std::uint64_t                                      degree)
     {
+      return add_pb_row(terms, degree, nullptr);
+    }
+
+    /*!
+     * \brief Adds `sum coefficient_i * literal_i >= degree` as a native constraint whose degree `raise_pb_degree`
+     *        can raise later, as optimisation tightens an objective bound.
+     *
+     *        As `add_pb`, except that the constraint always stays native and its coefficients are not capped at the
+     *        degree (a capped coefficient would be too small once the degree grows).
+     * \param terms  Its (coefficient, literal) terms; their variables are created if needed.
+     * \param degree Its degree.
+     * \param id     Receives the constraint's identifier when the result is `true`.
+     * \return `false` if the solver is now known unsatisfiable (`okay()` is false), `true` otherwise.
+     * \throws std::logic_error If the solver records a DRAT proof.
+     * \throws std::overflow_error If the coefficients sum past `INT64_MAX`.
+     * \throws std::length_error If a literal's variable is not below `max_variables`.
+     */
+    constexpr bool add_pb_bound(std::span<const std::pair<std::uint64_t, literal>> terms,
+                                std::uint64_t                                      degree,
+                                std::uint32_t&                                     id)
+    {
+      return add_pb_row(terms, degree, &id);
+    }
+
+    /*!
+     * \brief Raises the degree of a constraint added by `add_pb_bound` by `delta`, between searches.
+     * \param id    The constraint, from `add_pb_bound`.
+     * \param delta The increase of its degree.
+     * \return `false` if the solver is now known unsatisfiable (`okay()` is false), `true` otherwise.
+     */
+    constexpr bool raise_pb_degree(std::uint32_t id,
+                                   std::uint64_t delta)
+    {
+      if (!ok_) {
+        return false;
+      }
+      continued_ = false;
+      pb_row& row {pb_[id]};
+      if (std::cmp_greater(delta, std::max<std::int64_t>(row.slack, 0))) {
+        ok_ = false;
+        return false;
+      }
+      row.degree += delta;
+      row.slack  -= static_cast<std::int64_t>(delta);
+      const auto        slack {static_cast<std::uint64_t>(row.slack)};
+      const std::size_t end   {row.begin + row.size};
+      for (std::size_t k {row.begin}; k < end && pb_coefs_[k] > slack; ++k) {
+        const literal l {pb_lits_[k]};
+        if (values_[l.code] == 0) {
+          assign(l, pb_reason);
+          pb_owner_[l.var()] = id;
+          ++stats_.pb_propagations;
+        }
+      }
+      if (propagate() != no_clause) {
+        ok_ = false;
+        return false;
+      }
+      return true;
+    }
+
+  private:
+
+    //! \brief `add_pb`, or `add_pb_bound` when `bound_id` is set.
+    constexpr bool add_pb_row(std::span<const std::pair<std::uint64_t, literal>> terms,
+                              std::uint64_t                                      degree,
+                              std::uint32_t*                                     bound_id)
+    {
       if (options_.record_proof) {
         throw std::logic_error("logical::sat::solver::add_pb: a DRAT proof cannot express a pseudo-Boolean constraint");
       }
@@ -596,11 +664,23 @@ namespace logical::sat {
           }
           sum += net[i].first;
         }
+        frozen_[variable] |= auto_frozen_bit;
+        if (bound_id != nullptr) {
+          // A bound keeps both polarities and its true literals: folding them into the degree would lose what
+          // exceeds it, which a later, higher degree needs.
+          for (const literal side : {literal::positive(variable), literal::negative(variable)}) {
+            const std::uint64_t c {side.sign() ? negative : positive};
+            if (c != 0U && values_[side.code] >= 0) {
+              net[kept] = {c, side};
+              ++kept;
+            }
+          }
+          continue;
+        }
         const std::uint64_t common {std::min(positive, negative)};
         need -= std::min(need, common);
         const literal       l      {positive >= negative ? literal::positive(variable) : literal::negative(variable)};
         const std::uint64_t c      {positive >= negative ? positive - negative : negative - positive};
-        frozen_[variable] |= auto_frozen_bit;
         if (c == 0U || values_[l.code] < 0) {
           continue;
         }
@@ -612,13 +692,15 @@ namespace logical::sat {
         ++kept;
       }
       net.resize(kept);
-      if (need == 0U) {
+      if (need == 0U && bound_id == nullptr) {
         return true;
       }
       std::uint64_t total {0};
       std::uint64_t small {0}; // the coefficients below the degree
       for (auto& [coefficient, l] : net) {
-        coefficient = std::min(coefficient, need);
+        if (bound_id == nullptr) {
+          coefficient = std::min(coefficient, need);
+        }
         if (coefficient > std::uint64_t {std::numeric_limits<std::int64_t>::max()} - total) {
           throw std::overflow_error("logical::sat::solver::add_pb: coefficient sum overflow");
         }
@@ -628,7 +710,7 @@ namespace logical::sat {
       if (total < need) {
         return add_clause(std::span<const literal> {});
       }
-      if (small <= need) {
+      if (small <= need && bound_id == nullptr) {
         // Clausal: with `B` the literals whose coefficient is the degree, the constraint is the clause `B` when the
         // others sum below the degree (they cannot reach it without `B`), and `B or r` for each other literal `r`
         // when they sum to it exactly (all of them are needed once `B` is false): `a + b + c + 3 ~y >= 3` is
@@ -663,6 +745,9 @@ namespace logical::sat {
         pb_owner_.resize(num_vars());
       }
       const auto id {static_cast<std::uint32_t>(pb_.size())};
+      if (bound_id != nullptr) {
+        *bound_id = id;
+      }
       pb_.push_back(pb_row {.begin  = pb_lits_.size(),
                             .size   = net.size(),
                             .degree = need,
@@ -678,6 +763,9 @@ namespace logical::sat {
         if (coefficient <= total - need) {
           break;
         }
+        if (values_[l.code] != 0) { // a bound's true literal
+          continue;
+        }
         assign(l, pb_reason);
         pb_owner_[l.var()] = id;
         ++stats_.pb_propagations;
@@ -688,6 +776,8 @@ namespace logical::sat {
       }
       return true;
     }
+
+  public:
 
     //! \brief The number of native pseudo-Boolean constraints (`add_pb`).
     [[nodiscard]] constexpr std::size_t num_pb_constraints() const noexcept
@@ -5369,7 +5459,8 @@ namespace logical::sat {
       std::size_t next  {0};
     };
     //! \brief A native pseudo-Boolean constraint: its terms `pb_coefs_` / `pb_lits_` from `begin`, by decreasing
-    //!        coefficient (at most `degree`, summing to `total`), and its slack over the literals it has seen false.
+    //!        coefficient (at most `degree` but in a bound, summing to `total`), and its slack over the literals it
+    //!        has seen false.
     struct pb_row
     {
       std::size_t   begin  {0};

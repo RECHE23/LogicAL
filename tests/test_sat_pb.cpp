@@ -1,10 +1,12 @@
 // logical::sat::pb exhaustive checks: normalisation, OPB I/O, each encoding path, propagation strength and solver.
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <sciforge/test/framework.hpp>
@@ -634,6 +636,7 @@ TEST(pb_encode_pb_additional_sink_paths)
             sat::pb_encoding_kind::cardinality);
   const std::vector<sat::literal> one_lit {sat::literal::positive(0)};
   EXPECT_THROWS((void)sat::encode_totalizer(solver, one_lit, 0), std::invalid_argument);
+  EXPECT_THROWS((void)sat::encode_totalizer(solver, one_lit, 2), std::invalid_argument);
 
   const sat::pb_normal adder_solver {
     .terms = {
@@ -1075,4 +1078,211 @@ TEST(pb_encode_pb_degenerate_normals)
     sat::solver solver                    {formula};
     EXPECT(solver.solve() == sat::status::unsatisfiable);
   }
+}
+
+namespace {
+
+  // min: 3 x1 + 2 x2 + 4 x3 subject to x1 + x2 + x3 >= 2: optimum 5 (x1, x2).
+  constexpr std::string_view knapsack_opb {"min: +3 x1 +2 x2 +4 x3 ;\n+1 x1 +1 x2 +1 x3 >= 2 ;\n"};
+
+  [[nodiscard]] constexpr bool constexpr_minimise()
+  {
+    sat::pb_solver solver {sat::parse_opb(knapsack_opb)};
+    return solver.minimise() == sat::status::satisfiable && solver.optimal() && solver.best_cost() == 5;
+  }
+} // namespace
+
+TEST(pb_minimise_finds_and_proves_the_optimum)
+{
+  static_assert(constexpr_minimise());
+  const sat::pb_formula formula {sat::parse_opb(knapsack_opb)};
+  for (const bool native : {true, false}) {
+    for (const sat::pb_strategy strategy : {sat::pb_strategy::linear, sat::pb_strategy::core_guided, sat::pb_strategy::hybrid}) {
+      for (const std::uint64_t budget : {std::uint64_t {1}, std::uint64_t {1000}}) {
+        sat::pb_solver            solver {formula, sat::pb_encoding_options {.native = native}};
+        std::vector<std::int64_t> costs;
+        EXPECT(solver.minimise(nullptr, [&](std::int64_t cost) { costs.push_back(cost); },
+                               sat::pb_minimise_options {.strategy = strategy, .budget = budget}) == sat::status::satisfiable);
+        EXPECT(solver.optimal());
+        EXPECT_EQ(solver.best_cost(), 5);
+        EXPECT_EQ(solver.objective_value(solver.model()), 5);
+        EXPECT(solver.check(solver.model()));
+        EXPECT(!costs.empty());
+        EXPECT_EQ(costs.back(), 5);
+        for (std::size_t k {1}; k < costs.size(); ++k) {
+          EXPECT(costs[k] < costs[k - 1]);
+        }
+        EXPECT_EQ(solver.stats().improvements, costs.size());
+      }
+    }
+  }
+  // A max: objective is stored negated: max x1 + x2 under x1 + x2 <= 1 has stored optimum -1.
+  sat::pb_solver maximise {sat::parse_opb("max: +1 x1 +1 x2 ;\n+1 x1 +1 x2 <= 1 ;\n")};
+  EXPECT(maximise.minimise() == sat::status::satisfiable);
+  EXPECT(maximise.optimal());
+  EXPECT_EQ(maximise.best_cost(), -1);
+  // Negative coefficients: min -2 x1 + 1 ~x2 with x1 + x2 <= 1: x1 alone costs -2 + 1 = -1, the optimum.
+  sat::pb_solver negative {sat::parse_opb("min: -2 x1 +1 ~x2 ;\n+1 x1 +1 x2 <= 1 ;\n")};
+  EXPECT(negative.minimise() == sat::status::satisfiable);
+  EXPECT_EQ(negative.best_cost(), -1);
+  EXPECT(negative.optimal());
+}
+
+TEST(pb_minimise_unsat_empty_objective_and_stop_paths)
+{
+  for (const sat::pb_strategy strategy : {sat::pb_strategy::linear, sat::pb_strategy::core_guided, sat::pb_strategy::hybrid}) {
+    sat::pb_solver unsat {sat::parse_opb("min: +1 x1 ;\n+1 x1 >= 1 ;\n+1 ~x1 >= 1 ;\n")};
+    EXPECT(unsat.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy}) == sat::status::unsatisfiable);
+    EXPECT(!unsat.optimal());
+    EXPECT(unsat.model().empty());
+    // A product and an always-false constraint reach the core-guided search as hard clauses.
+    sat::pb_solver product {sat::parse_opb("min: +2 x1 x2 -1 x3 ;\n+1 x1 +1 x2 >= 2 ;\n")};
+    EXPECT(product.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy}) == sat::status::satisfiable);
+    EXPECT(product.optimal());
+    EXPECT_EQ(product.best_cost(), 1);
+    sat::pb_solver never {sat::parse_opb("min: +1 x1 ;\n+1 x1 >= 2 ;\n")};
+    EXPECT(never.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy}) == sat::status::unsatisfiable);
+  }
+  // Without an objective the first model is optimal.
+  sat::pb_solver plain {sat::parse_opb("+1 x1 +1 x2 >= 1 ;\n")};
+  EXPECT(plain.minimise() == sat::status::satisfiable);
+  EXPECT(plain.optimal());
+  EXPECT_EQ(plain.best_cost(), 0);
+  // Stopped before any model: unknown.
+  const sat::pb_formula   formula {sat::parse_opb(knapsack_opb)};
+  std::atomic<bool>       stop    {true};
+  sat::pb_solver          early   {formula};
+  EXPECT(early.minimise(&stop) == sat::status::unknown);
+  EXPECT(!early.optimal());
+  EXPECT(early.model().empty());
+  // Stopped after the first model: that model, not proven optimal (linear search: the core-guided turn would prove
+  // this small optimum at once).
+  stop.store(false);
+  sat::pb_solver          late    {formula};
+  std::int64_t            first   {-1};
+  EXPECT(late.minimise(&stop, [&](std::int64_t cost) {
+                         first = cost;
+                         stop.store(true);
+                       }, sat::pb_minimise_options {.strategy = sat::pb_strategy::linear}) == sat::status::satisfiable);
+  EXPECT(!late.optimal());
+  EXPECT_EQ(late.best_cost(), first);
+  EXPECT_EQ(late.objective_value(late.model()), first);
+  // solve() after minimise() keeps the tightened bound `objective < first`.
+  const bool better {late.solve() == sat::status::satisfiable};
+  EXPECT_EQ(better, first > 5);
+  EXPECT(!late.optimal());
+  if (better) {
+    EXPECT(late.objective_value(late.model()) < first);
+  }
+  EXPECT_THROWS((void)late.objective_value(std::vector<bool> {}), std::invalid_argument);
+}
+
+TEST(pb_minimise_strategies_agree_with_brute_force)
+{
+  // Small random formulas, every strategy with tiny hybrid budgets (so turns alternate and models cross over).
+  std::uint64_t state {12345};
+  const auto    draw  = [&](std::uint64_t bound) {
+                          state = (state * 6364136223846793005ULL) + 1442695040888963407ULL;
+                          return (state >> 33U) % bound;
+                        };
+  for (int round {0}; round < 120; ++round) {
+    const auto  n    {static_cast<std::uint32_t>(3U + draw(6U))};
+    std::string text {"min:"};
+    for (std::uint32_t v {1}; v <= n; ++v) {
+      text += " " + std::to_string(static_cast<std::int64_t>(draw(9U)) - 3) + (draw(2U) == 0U ? " ~x" : " x") + std::to_string(v);
+    }
+    text += " ;\n";
+    for (std::uint64_t c {0}, m {1U + draw(4U)}; c < m; ++c) {
+      for (std::uint64_t t {0}, k {2U + draw(n - 1U)}; t < k; ++t) {
+        text += std::to_string(static_cast<std::int64_t>(draw(7U)) - 2) + (draw(2U) == 0U ? " ~x" : " x") + std::to_string(1U + draw(n)) + " ";
+      }
+      text += ">= " + std::to_string(draw(4U)) + " ;\n";
+    }
+    const sat::pb_formula formula   {sat::parse_opb(text)};
+    const sat::pb_solver  reference {formula};
+    bool                  any       {false};
+    std::int64_t          best      {0};
+    for (std::uint32_t bits {0}; bits < (1U << n); ++bits) {
+      std::vector<bool> assignment(n);
+      for (std::uint32_t v {0}; v < n; ++v) {
+        assignment[v] = ((bits >> v) & 1U) != 0U;
+      }
+      if (reference.check(assignment)) {
+        const std::int64_t cost {reference.objective_value(assignment)};
+        best = any ? std::min(best, cost) : cost;
+        any  = true;
+      }
+    }
+    for (const sat::pb_strategy strategy : {sat::pb_strategy::linear, sat::pb_strategy::core_guided, sat::pb_strategy::hybrid}) {
+      sat::pb_solver    solver {formula};
+      const sat::status answer {solver.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy, .budget = 1U + draw(3U)})};
+      EXPECT_EQ(answer == sat::status::satisfiable, any);
+      if (any) {
+        EXPECT(solver.optimal());
+        EXPECT_EQ(solver.best_cost(), best);
+        EXPECT(solver.check(solver.model()));
+      }
+    }
+  }
+}
+
+TEST(pb_minimise_hybrid_turns_without_models)
+{
+  // 7 pigeons in 6 holes: every turn of one conflict ends without a model until a search refutes the formula.
+  std::string text {"min:"};
+  for (int p {0}; p < 7; ++p) {
+    for (int h {0}; h < 6; ++h) {
+      text += " +1 x" + std::to_string((p * 6) + h + 1);
+    }
+  }
+  text += " ;\n";
+  for (int p {0}; p < 7; ++p) {
+    for (int h {0}; h < 6; ++h) {
+      text += "+1 x" + std::to_string((p * 6) + h + 1) + " ";
+    }
+    text += ">= 1 ;\n";
+  }
+  for (int h {0}; h < 6; ++h) {
+    for (int p {0}; p < 7; ++p) {
+      text += "-1 x" + std::to_string((p * 6) + h + 1) + " ";
+    }
+    text += ">= -1 ;\n";
+  }
+  // The hybrid's linear turns run alone until a model exists; core-guided turns alone end without one.
+  for (const sat::pb_strategy strategy : {sat::pb_strategy::hybrid, sat::pb_strategy::core_guided}) {
+    sat::pb_solver solver {sat::parse_opb(text)};
+    EXPECT(solver.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy, .budget = 1U}) == sat::status::unsatisfiable);
+    EXPECT(!solver.optimal());
+  }
+}
+
+TEST(pb_minimise_hybrid_core_turn_without_improvement)
+{
+  // Found by search: with one-conflict turns, a core-guided turn ends on a model no better than the linear search's.
+  constexpr std::string_view text {
+    "min: +13 x1 +8 x2 +17 x3 +19 x4 +6 x5 +20 x6 +19 x7 +2 x8 +9 x9 +6 x10 +3 x11 +7 x12 +20 x13 +20 x14 +19 x15 +1 x16 +17 x17 +11 x18 +5 x19 +15 x20 +9 x21 +10 x22 +4 x23 +9 x24 +6 x25 +1 x26 +7 x27 +8 x28 +17 x29 +4 x30 +5 x31 +14 x32 +4 x33 +8 x34 +20 x35 +2 x36 +18 x37 ;\n"
+    "+1 ~x31 +1 x1 >= 1 ;\n"
+    "+1 ~x33 +1 x6 +1 ~x23 +1 x25 +1 ~x35 >= 2 ;\n"
+    "+1 ~x11 +1 ~x14 +1 x9 >= 2 ;\n"
+    "+1 x28 +1 x28 +1 x2 +1 x1 +1 x23 >= 2 ;\n"
+    "+1 ~x34 +1 x15 +1 x18 +1 x24 >= 2 ;\n"
+    "+1 x14 +1 ~x37 +1 x20 >= 1 ;\n"
+    "+1 x9 +1 x16 +1 x17 >= 2 ;\n"
+    "+1 ~x9 +1 x20 >= 2 ;\n"
+    "+1 x7 +1 x17 +1 x19 +1 x16 >= 1 ;\n"
+    "+1 x26 +1 x14 +1 x36 >= 2 ;\n"
+    "+1 x1 +1 ~x7 +1 ~x16 +1 x30 >= 2 ;\n"
+    "+1 x21 +1 x16 +1 x36 +1 x20 >= 1 ;\n"
+    "+1 x33 +1 x21 +1 x26 >= 2 ;\n"
+    "+1 x9 +1 x23 +1 x1 +1 ~x7 >= 2 ;\n"
+    "+1 x4 +1 x6 +1 x13 +1 x34 >= 1 ;\n"
+    "+1 ~x26 +1 x1 >= 1 ;\n"
+    "+1 ~x12 +1 x32 >= 2 ;\n"
+    "+1 ~x11 +1 x30 +1 ~x19 +1 x23 >= 2 ;\n"};
+  sat::pb_solver solver {sat::parse_opb(text)};
+  EXPECT(solver.minimise(nullptr, sat::pb_minimise_options {.strategy = sat::pb_strategy::hybrid, .budget = 1U}) == sat::status::satisfiable);
+  EXPECT(solver.optimal());
+  sat::pb_solver linear {sat::parse_opb(text)};
+  EXPECT(linear.minimise(nullptr, sat::pb_minimise_options {.strategy = sat::pb_strategy::linear}) == sat::status::satisfiable);
+  EXPECT_EQ(solver.best_cost(), linear.best_cost());
 }

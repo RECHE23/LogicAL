@@ -309,6 +309,20 @@ namespace logical::sat {
     }
 
     /*!
+     * \brief Adds a hard pseudo-Boolean constraint `sum coefficient_i * literal_i >= degree` before the first solve,
+     *        propagated natively by the SAT oracle (`solver::add_pb`).
+     * \param terms  Its (coefficient, literal) terms.
+     * \param degree Its degree.
+     * \throws std::logic_error If solving has already started.
+     */
+    constexpr void add_hard_pb(std::span<const std::pair<std::uint64_t, literal>> terms,
+                               std::uint64_t                                      degree)
+    {
+      require_building();
+      hard_pb_.emplace_back(std::vector<std::pair<std::uint64_t, literal>> {terms.begin(), terms.end()}, degree);
+    }
+
+    /*!
      * \brief Computes a MaxSAT model, optionally stopping at a conflict budget or stop flag.
      * \param max_conflicts The total additional CDCL conflicts allowed, or `unlimited`.
      * \param stop          A flag polled by the SAT searches.
@@ -392,6 +406,26 @@ namespace logical::sat {
         }
       }
       return answer_;
+    }
+
+    /*!
+     * \brief Offers a model of the hard constraints found elsewhere, kept when cheaper than the best one: a better
+     *        upper bound lets the search harden more objective literals.
+     * \param model One truth value per original variable (more are ignored).
+     * \throws std::out_of_range If the model is shorter than the formula's variables.
+     */
+    constexpr void offer_model(const std::vector<bool>& model)
+    {
+      if (!started_) {
+        initialise();
+        started_ = true;
+      }
+      if (model.size() < original_.num_vars()) {
+        throw std::out_of_range("logical::sat::maxsat_solver::offer_model: model is too short");
+      }
+      if (answer_ != maxsat_status::optimal && answer_ != maxsat_status::unsatisfiable) {
+        record_model(model);
+      }
     }
 
     //! \brief The best cost proved by `solve`; undefined if no model has been found.
@@ -486,6 +520,11 @@ namespace logical::sat {
       const cnf hard {hard_formula()};
       if (!oracle_.add_cnf(hard)) {
         return;
+      }
+      for (const auto& [terms, degree] : hard_pb_) {
+        if (!oracle_.add_pb(terms, degree)) {
+          return;
+        }
       }
       for (const soft_clause& c : original_.soft()) {
         literal assumption;
@@ -1351,33 +1390,34 @@ namespace logical::sat {
       strata_dirty_       = true;
     }
 
-    maxsat_options             options_;
-    solver                     oracle_;
-    wcnf                       original_;
-    std::vector<entry>         entries_;
-    std::vector<std::size_t>   active_entries_;
-    std::vector<std::size_t>   active_pos_;
-    std::size_t                inactive_entries_ {0};
-    std::vector<std::uint32_t> assumption_index_;
-    std::vector<counter>       counters_;
-    std::uint64_t              last_harden_gap_    {std::numeric_limits<std::uint64_t>::max()};
-    std::uint64_t              heaviest_added_     {0};
-    std::uint64_t              last_call_ticks_    {0};
-    bool                       strata_dirty_       {true};
-    std::vector<std::uint64_t> strata_weights_;
-    std::vector<std::uint64_t> strata_weight_sums_;
-    std::vector<std::size_t>   strata_weight_counts_;
-    std::vector<std::uint64_t> strata_smaller_sum_;
-    std::vector<std::size_t>   strata_smaller_count_;
-    maxsat_statistics          stats_;
-    bool                       started_     {false};
-    bool                       has_model_   {false};
-    maxsat_status              answer_      {maxsat_status::unknown};
-    std::uint64_t              lower_bound_ {0};
-    std::uint64_t              upper_bound_ {std::numeric_limits<std::uint64_t>::max()};
-    std::uint64_t              stratum_     {0};
-    std::vector<bool>          best_model_;
-    std::vector<bool>          model_;
+    maxsat_options                                                                        options_;
+    solver                                                                                oracle_;
+    wcnf                                                                                  original_;
+    std::vector<std::pair<std::vector<std::pair<std::uint64_t, literal>>, std::uint64_t>> hard_pb_; //!< `add_hard_pb` constraints.
+    std::vector<entry>                                                                    entries_;
+    std::vector<std::size_t>                                                              active_entries_;
+    std::vector<std::size_t>                                                              active_pos_;
+    std::size_t                                                                           inactive_entries_ {0};
+    std::vector<std::uint32_t>                                                            assumption_index_;
+    std::vector<counter>                                                                  counters_;
+    std::uint64_t                                                                         last_harden_gap_    {std::numeric_limits<std::uint64_t>::max()};
+    std::uint64_t                                                                         heaviest_added_     {0};
+    std::uint64_t                                                                         last_call_ticks_    {0};
+    bool                                                                                  strata_dirty_       {true};
+    std::vector<std::uint64_t>                                                            strata_weights_;
+    std::vector<std::uint64_t>                                                            strata_weight_sums_;
+    std::vector<std::size_t>                                                              strata_weight_counts_;
+    std::vector<std::uint64_t>                                                            strata_smaller_sum_;
+    std::vector<std::size_t>                                                              strata_smaller_count_;
+    maxsat_statistics                                                                     stats_;
+    bool                                                                                  started_     {false};
+    bool                                                                                  has_model_   {false};
+    maxsat_status                                                                         answer_      {maxsat_status::unknown};
+    std::uint64_t                                                                         lower_bound_ {0};
+    std::uint64_t                                                                         upper_bound_ {std::numeric_limits<std::uint64_t>::max()};
+    std::uint64_t                                                                         stratum_     {0};
+    std::vector<bool>                                                                     best_model_;
+    std::vector<bool>                                                                     model_;
   };
 
   namespace detail {

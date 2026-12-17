@@ -1,5 +1,5 @@
-// Pseudo-Boolean competition runner: decides an OPB instance (its objective is ignored for now) and checks the
-// model it finds.
+// Pseudo-Boolean competition runner: decides an OPB instance, or minimises its objective when it has one (unless
+// --decide), and checks the model it finds. Improving objective values go to stderr as `o <value> <seconds>`.
 #include "common.hpp"
 
 #include <logical/sat/sat.hpp>
@@ -23,13 +23,16 @@ int main(int    argc,
          char** argv)
 {
   if (argc < 2) {
-    (void)std::fprintf(stderr, "usage: pb_runner <file.opb> [-t <ms>] [--instance <name>] [--encode | --native]\n");
+    (void)std::fprintf(stderr, "usage: pb_runner <file.opb> [-t <ms>] [--instance <name>] [--encode | --native] [--decide]\n"
+                       "       [--strategy linear | core | hybrid]\n");
     return 2;
   }
-  const std::string        path     {argv[1]};
-  std::string              instance {compete::base_name(path)};
-  std::uint64_t            limit_ms {0};
-  sat::pb_encoding_options options  {};
+  const std::string        path             {argv[1]};
+  std::string              instance         {compete::base_name(path)};
+  std::uint64_t            limit_ms         {0};
+  sat::pb_encoding_options options          {};
+  bool                     decide           {false};
+  sat::pb_minimise_options minimise_options {};
   for (int i {2}; i < argc; ++i) {
     const std::string_view arg {argv[i]};
     if ((arg == "-t" || arg == "--time-limit") && i + 1 < argc) {
@@ -43,6 +46,25 @@ int main(int    argc,
     }
     else if (arg == "--encode") {
       options.native = false;
+    }
+    else if (arg == "--strategy" && i + 1 < argc) {
+      const std::string_view name {argv[++i]};
+      if (name == "linear") {
+        minimise_options.strategy = sat::pb_strategy::linear;
+      }
+      else if (name == "core") {
+        minimise_options.strategy = sat::pb_strategy::core_guided;
+      }
+      else if (name == "hybrid") {
+        minimise_options.strategy = sat::pb_strategy::hybrid;
+      }
+      else {
+        (void)std::fprintf(stderr, "pb_runner: unknown strategy '%s'\n", argv[i]);
+        return 2;
+      }
+    }
+    else if (arg == "--decide") {
+      decide = true;
     }
     else {
       (void)std::fprintf(stderr, "pb_runner: unknown or incomplete option '%s'\n", argv[i]);
@@ -68,7 +90,15 @@ int main(int    argc,
                                 }
                               }};
     }
-    const sat::status answer {solver.solve(&stop)};
+    const bool        optimise {!decide && !formula.objective.empty()};
+    // The value in the file's terms: a `max:` objective is stored negated.
+    const auto        reported = [&](std::int64_t cost) { return formula.minimise ? cost : -cost; };
+    const auto        on_model = [&](std::int64_t cost) {
+                                   const std::chrono::duration<double> at {std::chrono::steady_clock::now() - t_start};
+                                   (void)std::fprintf(stderr, "o %lld %.3f\n", static_cast<long long>(reported(cost)),
+                                                      at.count());
+                                 };
+    const sat::status answer   {optimise ? solver.minimise(&stop, on_model, minimise_options) : solver.solve(&stop)};
     if (watchdog.joinable()) {
       {
         const std::scoped_lock guard {lock};
@@ -83,7 +113,12 @@ int main(int    argc,
     if (answer == sat::status::satisfiable) {
       // Every model is checked against the original constraints and products: a wrong one is reported, never
       // counted as solved.
-      result = solver.check(solver.model()) ? "SATISFIABLE" : "WRONG_MODEL";
+      if (!solver.check(solver.model())) {
+        result = "WRONG_MODEL";
+      }
+      else {
+        result = solver.optimal() ? "OPTIMUM" : "SATISFIABLE";
+      }
     }
     else if (answer == sat::status::unsatisfiable) {
       result = "UNSATISFIABLE";
@@ -96,7 +131,9 @@ int main(int    argc,
       seconds.count(),
       compete::peak_rss_kb(),
     {
-      {"objective_ignored", "true"},
+      {"objective", optimise && answer == sat::status::satisfiable
+                      ? std::to_string(reported(solver.objective_value(solver.model()))) : std::string {"none"}},
+      {"improvements", std::to_string(stats.improvements)},
       {"variables", std::to_string(stats.variables)},
       {"clauses", std::to_string(stats.clauses)},
       {"encodings", std::to_string(stats.encodings)},

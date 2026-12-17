@@ -541,3 +541,90 @@ TEST(pb_native_clausal_constraints_become_clauses)
   EXPECT(!units.add_pb(both, 2U));
   EXPECT(!units.okay());
 }
+
+TEST(pb_native_bound_rows_are_raised_in_place)
+{
+  using term = std::pair<std::uint64_t, literal>;
+  // 3 x0 + 2 x1 + x2 >= 0: kept native although trivially true, coefficients uncapped, and clausal shapes are not
+  // turned into clauses.
+  {
+    sat::solver                s;
+    const std::array<term, 3>  terms {term {3U, pos(0)}, term {2U, pos(1)}, term {1U, pos(2)}};
+    std::uint32_t              id    {99};
+    EXPECT(s.add_pb_bound(terms, 0U, id));
+    EXPECT_EQ(id, 0U);
+    EXPECT_EQ(s.num_pb_constraints(), 1U);
+    // Degree 2: x0 or x1 needed, coefficient 3 stays above the degree.
+    EXPECT(s.raise_pb_degree(id, 2U));
+    EXPECT(s.solve({neg(0), neg(1)}) == sat::status::unsatisfiable);
+    EXPECT(s.solve({neg(0), pos(1)}) == sat::status::satisfiable);
+    // Degree 5: x0 and x1 at the root (slack 1 < 2, 3).
+    EXPECT(s.raise_pb_degree(id, 3U));
+    EXPECT(s.solve({neg(0)}) == sat::status::unsatisfiable);
+    EXPECT(s.solve({neg(1)}) == sat::status::unsatisfiable);
+    EXPECT(s.solve() == sat::status::satisfiable);
+    EXPECT(s.solve({neg(2)}) == sat::status::satisfiable);
+    // Degree 7 exceeds the total 6.
+    EXPECT(!s.raise_pb_degree(id, 2U));
+    EXPECT(!s.okay());
+    EXPECT(!s.raise_pb_degree(id, 0U));
+  }
+  // Raising implies a literal whose propagation conflicts with a clause.
+  {
+    sat::solver               s;
+    const std::array<term, 2> terms {term {2U, pos(0)}, term {2U, pos(1)}};
+    std::uint32_t             id    {0};
+    EXPECT(s.add_clause({neg(0), neg(1)}));
+    EXPECT(s.add_pb_bound(terms, 1U, id));
+    EXPECT(s.solve() == sat::status::satisfiable);
+    EXPECT(!s.raise_pb_degree(id, 3U));
+    EXPECT(s.solve() == sat::status::unsatisfiable);
+  }
+  // A true literal stays in a bound (its excess over the degree counts once the degree grows) and is not implied
+  // again: 5 x0 + x1 >= 5 with x0 true has slack 1.
+  {
+    sat::solver               s;
+    const std::array<term, 2> terms {term {5U, pos(0)}, term {1U, pos(1)}};
+    std::uint32_t             id    {0};
+    EXPECT(s.add_clause({pos(0)}));
+    EXPECT(s.add_pb_bound(terms, 5U, id));
+    EXPECT(s.raise_pb_degree(id, 1U));
+    EXPECT(s.solve({neg(1)}) == sat::status::unsatisfiable);
+  }
+  // A bound over too little is unsatisfiable at once; a bound on an unsatisfiable solver fails.
+  {
+    sat::solver               s;
+    const std::array<term, 1> terms {term {2U, pos(0)}};
+    std::uint32_t             id    {0};
+    EXPECT(!s.add_pb_bound(terms, 3U, id));
+    EXPECT(!s.add_pb_bound(terms, 1U, id));
+  }
+  // Bounds agree with brute force while being raised step by step.
+  std::mt19937 rng {11}; // NOLINT(cert-msc32-c,cert-msc51-cpp) Fixed differential seed.
+  const auto   draw = [&](std::uint32_t bound) { return static_cast<std::uint32_t>(rng() % bound); };
+  for (int round {0}; round < 300; ++round) {
+    const std::uint32_t n {3U + draw(5U)};
+    std::vector<term>   terms;
+    for (std::uint32_t v {0}; v < n; ++v) {
+      terms.emplace_back(1U + (rng() % 9U), (rng() % 2U) == 0U ? pos(v) : neg(v));
+    }
+    std::vector<literal> clauses;
+    sat::solver          s;
+    const literal        side {draw(2U) == 0U ? pos(draw(n)) : neg(draw(n))};
+    EXPECT(s.add_clause({side}));
+    clauses.push_back(side);
+    std::uint64_t degree {rng() % 4U};
+    std::uint32_t id     {0};
+    bool          ok     {s.add_pb_bound(terms, degree, id)};
+    while (true) {
+      const bool expected {brute_pb(n, {}, {{terms, degree}}, clauses)};
+      EXPECT_EQ(ok && s.solve() == sat::status::satisfiable, expected);
+      if (!ok || !expected) {
+        break;
+      }
+      const std::uint64_t delta {1U + (rng() % 4U)};
+      degree += delta;
+      ok      = s.raise_pb_degree(id, delta);
+    }
+  }
+}

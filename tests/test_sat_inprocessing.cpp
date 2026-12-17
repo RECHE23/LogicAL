@@ -3,6 +3,7 @@
 // elimination with model reconstruction and transitive restoration, freeze/melt, and vivification).
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include <sciforge/test/framework.hpp>
@@ -228,6 +229,41 @@ namespace {
   static_assert(constexpr_tarjan_components_are_correct());
   static_assert(constexpr_congruence_miter_unsat());
 } // namespace
+
+TEST(solution_phase_steers_models_through_substitutions)
+{
+  // x0 = ~x1 is substituted; a solution phase satisfying the formula is followed exactly, on both sides.
+  sat::solver_options options;
+  options.subsume   = false;
+  options.eliminate = false;
+  options.probe     = false;
+  sat::cnf formula {4};
+  formula.add_clause({pos(0), pos(1)});
+  formula.add_clause({neg(0), neg(1)});
+  formula.add_clause({pos(1), pos(2), pos(3)});
+  formula.add_clause({neg(2), neg(3)});
+  sat::solver s {formula, options};
+  EXPECT(s.solve() == sat::status::satisfiable);
+  EXPECT(s.stats().substituted_vars == 1U);
+  for (const std::vector<bool>& wanted : {std::vector<bool> {true, false, false, true}, std::vector<bool> {false, true, true, false},
+                                          std::vector<bool> {true, false, true, false, true, true}}) {
+    s.set_solution_phase(wanted);
+    EXPECT(s.solve() == sat::status::satisfiable);
+    for (std::uint32_t v {0}; v < 4U; ++v) {
+      EXPECT(s.model()[v] == wanted[v]);
+    }
+  }
+  // A shorter model leaves the other variables' phases as they were.
+  s.set_solution_phase(std::vector<bool> {false});
+  EXPECT(s.solve() == sat::status::satisfiable);
+  EXPECT(!s.model()[0] && s.model()[1]);
+
+  // Rephasing to the best phase uses the solution phase: a search on a hard formula rephases.
+  sat::solver hard {sat::pigeonhole(9, 8)};
+  hard.set_solution_phase(std::vector<bool>(hard.num_vars(), true));
+  (void)hard.solve(std::span<const literal> {}, 20000U);
+  EXPECT(hard.stats().rephases > 0U);
+}
 
 TEST(equivalent_literal_substitution_reconstructs_models_and_proofs)
 {

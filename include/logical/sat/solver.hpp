@@ -438,6 +438,22 @@ namespace logical::sat {
     }
 
     /*!
+     * \brief Sets a solution phase: rephasing to the best phase uses it instead, so that an optimisation keeps
+     *        searching near its best model; saved phases take it at once.
+     * \param model One value per variable, the first `num_vars()` used (a shorter model leaves the rest alone).
+     */
+    constexpr void set_solution_phase(const std::vector<bool>& model)
+    {
+      const auto n {static_cast<std::uint32_t>(std::min<std::size_t>(model.size(), num_vars()))};
+      solution_phase_.assign(num_vars(), 0);
+      for (std::uint32_t v {0}; v < n; ++v) {
+        const literal active {substitute_literal(literal::make(v, !model[v]))};
+        solution_phase_[active.var()] = static_cast<std::uint8_t>(active.sign() ? 1U : 2U);
+        phase_[active.var()]          = static_cast<std::uint8_t>(active.sign() ? 0U : 1U);
+      }
+    }
+
+    /*!
      * \brief Adds a clause (at the root, between `solve` calls).
      *
      *        The clause is simplified first: duplicate literals merged, literals false at the root dropped; a
@@ -5168,11 +5184,13 @@ namespace logical::sat {
     {
       ++stats_.rephases;
       const std::uint64_t kind             {rephase_count_++ % 6U};
+      // A solution phase, when set, replaces the best phase (one value per variable, 0 unset, else phase + 1).
       const auto          apply_best_phase {[this] {
-                                              const std::uint32_t n {num_vars()};
+                                              const std::vector<std::uint8_t>& best {solution_phase_.empty() ? best_phase_ : solution_phase_};
+                                              const std::uint32_t              n    {std::min(num_vars(), static_cast<std::uint32_t>(best.size()))};
                                               for (std::uint32_t v {0}; v < n; ++v) {
-                                                if (best_phase_[v] != 0U) {
-                                                  phase_[v] = static_cast<std::uint8_t>(best_phase_[v] - 1U);
+                                                if (best[v] != 0U) {
+                                                  phase_[v] = static_cast<std::uint8_t>(best[v] - 1U);
                                                 }
                                               }
                                             }};
@@ -5527,6 +5545,7 @@ namespace logical::sat {
     std::uint64_t                         last_walk_search_ticks_  {0};
     std::uint64_t                         walk_random_state_       {walk_seed};
     std::vector<std::uint8_t>             best_phase_;
+    std::vector<std::uint8_t>             solution_phase_;
     std::size_t                           best_trail_              {0};
     std::size_t                           best_dirty_trail_        {0};
     std::vector<std::uint8_t>             target_phase_;

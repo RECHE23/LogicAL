@@ -1716,6 +1716,7 @@ namespace logical::sat {
       ++stats_.improvements;
       if (linear_) {
         tighten(detail::add_i64(cost, -1));
+        solver_.set_solution_phase(best_model_);
       }
       if (core_) {
         oll_.offer_model(best_model_);

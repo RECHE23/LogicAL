@@ -20,9 +20,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
   `optimal()` tells a proven optimum; a callback reports each improving model, and a stop keeps the best one.
   `pb_runner` minimises instances with an objective (`--decide` ignores it, `--strategy` picks one) and
-  `fuzz/pb.py` checks optima against brute force. On the 315 PB25 OPT-LIN instances at 60 s, the hybrid proves 65
-  optima against RoundingSat's 61, about 1.7x faster on the optima both prove, and finds a model for 204 instances
-  against 183.
+  `fuzz/pb.py` checks optima against brute force. The linear search keeps searching near its best model
+  (`solver::set_solution_phase`: rephasing to the best phase uses the model instead). On the 315 PB25 OPT-LIN
+  instances at 60 s, the hybrid proves 67 optima against RoundingSat's 61, about 1.7x faster on the optima both
+  prove, finds a model for 205 instances against 183 and the better objective on 93 against 74.
 - **Native pseudo-Boolean propagation** (`solver::add_pb`): the CDCL solver keeps `sum a_i l_i >= d` as such, with
   a slack counter per constraint, instead of encoding it. Reasons and conflicts become clauses only when conflict
   analysis reads them, so learning stays clausal. `pb_solver` uses it by default (`pb_encoding_options::native`;

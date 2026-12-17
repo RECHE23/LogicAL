@@ -83,8 +83,9 @@ int main(int    argc,
     logical::sat::pb_solver        solver  {formula, options};
     const logical::sat::status     answer  {minimise ? solver.minimise() : solver.solve()};
     if (answer == logical::sat::status::satisfiable) {
-      if (minimise) { // `o` is the minimised (stored) objective value, a max: objective negated
-        std::cout << (solver.optimal() ? "s OPTIMUM FOUND\n" : "s SATISFIABLE\n") << "o " << solver.best_cost() << '\n';
+      if (minimise) { // `o` is the exact stored objective value of the model, a max: objective negated
+        std::cout << (solver.optimal() ? "s OPTIMUM FOUND\n" : "s SATISFIABLE\n") << "o "
+                  << solver.exact_objective_value(solver.model()).to_string() << '\n';
       }
       else {
         std::cout << "s SATISFIABLE\n";

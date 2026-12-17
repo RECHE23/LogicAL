@@ -9,6 +9,11 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Added
 
+- **Objective coefficients beyond 64 bits** (`pb_int128`, `pb_formula::objective_exact`): `parse_opb` reads
+  objective coefficients below 2^100 (PB25 OPT-NLC has 35 such instances, up to 79-bit coefficients) and keeps them
+  exactly, while `objective` holds them scaled by `2^-objective_shift` so the search stays in 64 bits;
+  `pb_solver::exact_objective_value` gives a model's exact value, `optimal()` is never claimed for a scaled
+  objective, and `to_opb` writes the exact coefficients. `pb_runner` and the fuzz driver report exact values.
 - **Pseudo-Boolean optimisation** (`pb_solver::minimise`), with three strategies (`pb_minimise_options`):
   - linear search from model to better model, each one tightening `objective <= cost - 1` until none is left. Natively
     the bound is one constraint whose degree is raised in place (`solver::add_pb_bound`, `solver::raise_pb_degree`);

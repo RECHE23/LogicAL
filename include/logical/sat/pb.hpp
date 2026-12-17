@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <array>
 #include <bit>
+#include <compare>
 #include <concepts>
 #include <initializer_list>
 #include <iterator>
@@ -29,6 +30,91 @@
 #include "solver.hpp"
 
 namespace logical::sat {
+
+  /*!
+   * \brief A signed 128-bit integer in two's complement, portable (no compiler extension): exact objective
+   *        coefficients and values beyond 64 bits.
+   */
+  struct pb_int128
+  {
+    std::uint64_t high {0}; //!< The upper 64 bits; the sign is its top bit.
+    std::uint64_t low  {0}; //!< The lower 64 bits.
+
+    //! \brief `value`, sign-extended.
+    [[nodiscard]] static constexpr pb_int128 from(std::int64_t value) noexcept
+    {
+      return pb_int128 {.high = value < 0 ? ~std::uint64_t {0} : std::uint64_t {0}, .low = static_cast<std::uint64_t>(value)};
+    }
+
+    //! \brief Whether the value is negative.
+    [[nodiscard]] constexpr bool negative() const noexcept
+    {
+      return (high >> 63U) != 0U;
+    }
+
+    //! \brief Whether the value fits in `std::int64_t`.
+    [[nodiscard]] constexpr bool fits_i64() const noexcept
+    {
+      return high == ((low >> 63U) != 0U ? ~std::uint64_t {0} : std::uint64_t {0});
+    }
+
+    //! \brief The sum, modulo 2^128.
+    [[nodiscard]] friend constexpr pb_int128 operator+(pb_int128 a,
+                                                       pb_int128 b) noexcept
+    {
+      const std::uint64_t sum {a.low + b.low};
+      return pb_int128 {.high = a.high + b.high + (sum < a.low ? 1U : 0U), .low = sum};
+    }
+
+    //! \brief The negation, modulo 2^128.
+    [[nodiscard]] friend constexpr pb_int128 operator-(pb_int128 a) noexcept
+    {
+      const std::uint64_t complement {~a.low + 1U};
+      return pb_int128 {.high = ~a.high + (complement == 0U ? 1U : 0U), .low = complement};
+    }
+
+    //! \brief Signed order.
+    [[nodiscard]] friend constexpr std::strong_ordering operator<=>(pb_int128 a,
+                                                                    pb_int128 b) noexcept
+    {
+      if (a.high != b.high) {
+        return static_cast<std::int64_t>(a.high) <=> static_cast<std::int64_t>(b.high);
+      }
+      return a.low <=> b.low;
+    }
+
+    //! \brief Equality.
+    [[nodiscard]] friend constexpr bool operator==(pb_int128 a,
+                                                   pb_int128 b) noexcept = default;
+
+    //! \brief The decimal form, `-` first when negative.
+    [[nodiscard]] constexpr std::string to_string() const
+    {
+      const bool                   minus {negative()};
+      const pb_int128              m     {minus ? -*this : *this};
+      // Long division by 10 over four 32-bit limbs, most significant first; the most negative value's magnitude
+      // is 2^127, which these unsigned limbs hold.
+      std::array<std::uint64_t, 4> limbs {m.high >> 32U, m.high & 0xFFFFFFFFU, m.low >> 32U, m.low & 0xFFFFFFFFU};
+      std::string                  digits;
+      for (;;) {
+        std::uint64_t remainder {0};
+        for (std::uint64_t& limb : limbs) {
+          const std::uint64_t current {(remainder << 32U) | limb};
+          limb      = current / 10U;
+          remainder = current % 10U;
+        }
+        digits += static_cast<char>('0' + static_cast<int>(remainder));
+        if (limbs[0] == 0U && limbs[1] == 0U && limbs[2] == 0U && limbs[3] == 0U) {
+          break;
+        }
+      }
+      if (minus) {
+        digits += '-';
+      }
+      std::ranges::reverse(digits);
+      return digits;
+    }
+  };
 
   //! \brief One coefficient/literal term of a pseudo-Boolean constraint or objective.
   struct pb_term
@@ -75,6 +161,10 @@ namespace logical::sat {
     std::vector<pb_term>           objective;               //!< Stored objective terms.
     bool                           minimise         {true}; //!< Whether the stored objective is minimised.
     std::vector<pb_product>        products;                //!< Distinct products linearised as fresh AND variables.
+    //! Empty, or the exact stored objective coefficients (parallel to `objective`) when one exceeds 64 bits:
+    //! `objective` then holds them divided by `2^objective_shift`, rounded to nearest.
+    std::vector<pb_int128>         objective_exact;
+    std::uint32_t                  objective_shift  {0};    //!< The scaling of `objective` against `objective_exact`.
 
     /*!
      * \brief Appends a hard constraint.
@@ -388,6 +478,29 @@ namespace logical::sat {
         return negative ? -static_cast<std::int64_t>(magnitude) : static_cast<std::int64_t>(magnitude);
       }
 
+      //! A signed integer below 2^100 in magnitude (objective coefficients may exceed 64 bits).
+      [[nodiscard]] constexpr pb_int128 wide(std::string_view token) const
+      {
+        const bool negative {token.starts_with('-')};
+        if (negative || token.starts_with('+')) {
+          token.remove_prefix(1);
+        }
+        if (token.empty()) {
+          pb_syntax("expected an integer below 2^100", line_);
+        }
+        pb_int128 value {};
+        for (const char c : token) {
+          if (c < '0' || c > '9' || (value.high >> 32U) != 0U) { // below 2^96 before the step: below 2^100 after
+            pb_syntax("expected an integer below 2^100", line_);
+          }
+          // value * 10 + digit = (value << 3) + (value << 1) + digit
+          const pb_int128 eight {.high = (value.high << 3U) | (value.low >> 61U), .low = value.low << 3U};
+          const pb_int128 two {.high = (value.high << 1U) | (value.low >> 63U), .low = value.low << 1U};
+          value = eight + two + pb_int128::from(c - '0');
+        }
+        return negative ? -value : value;
+      }
+
       //! A literal `xN` or `~xN`, `1 <= N <= max_variables`; records the largest variable seen.
       [[nodiscard]] constexpr literal lit(std::string_view token)
       {
@@ -563,8 +676,55 @@ namespace logical::sat {
           for (pb_term& term : formula_.objective) {
             term.coefficient = neg_i64(term.coefficient);
           }
+          for (pb_int128& exact : exact_) {
+            exact = -exact;
+          }
           formula_.minimise = false;
         }
+        if (!std::ranges::all_of(exact_, narrow)) {
+          scale_objective();
+        }
+      }
+
+      //! Whether `value` is a valid 64-bit coefficient (`INT64_MIN` excluded).
+      [[nodiscard]] static constexpr bool narrow(pb_int128 value) noexcept
+      {
+        return value.fits_i64() && value != pb_int128::from(std::numeric_limits<std::int64_t>::min());
+      }
+
+      //! `value >> 1` for a non-negative value.
+      [[nodiscard]] static constexpr pb_int128 half(pb_int128 value) noexcept
+      {
+        return pb_int128 {.high = value.high >> 1U, .low = (value.low >> 1U) | (value.high << 63U)};
+      }
+
+      /*!
+       * Keeps the exact objective and scales `objective` by `2^-s`, rounded to nearest, with `s` such that the
+       * magnitudes' sum stays below about 2^62: `n` terms below `2^w` each sum below `2^(w + bit_width(n))`.
+       */
+      constexpr void scale_objective()
+      {
+        int width {0};
+        for (const pb_int128 exact : exact_) {
+          const pb_int128 m {exact.negative() ? -exact : exact};
+          // std::bit_width returned its argument type before LWG 3656, so the casts are kept for older libraries.
+          // NOLINTNEXTLINE(readability-redundant-casting)
+          width = std::max(width, m.high != 0U ? 64 + static_cast<int>(std::bit_width(m.high)) : static_cast<int>(std::bit_width(m.low)));
+        }
+        // Some coefficient needs 64 bits or more, so the shift is at least 3.
+        // NOLINTNEXTLINE(readability-redundant-casting) Same LWG 3656 portability.
+        const auto shift {static_cast<std::uint32_t>(width + static_cast<int>(std::bit_width(exact_.size())) - 62)};
+        for (std::size_t k {0}; k < exact_.size(); ++k) {
+          pb_int128 m {exact_[k].negative() ? -exact_[k] : exact_[k]};
+          for (std::uint32_t step {1}; step < shift; ++step) {
+            m = half(m);
+          }
+          m = half(m + pb_int128::from(1)); // the last bit rounds
+          const auto scaled {static_cast<std::int64_t>(m.low)};
+          formula_.objective[k].coefficient = exact_[k].negative() ? -scaled : scaled;
+        }
+        formula_.objective_exact = std::move(exact_);
+        formula_.objective_shift = shift;
       }
 
       constexpr void constraint(std::string_view first)
@@ -597,9 +757,19 @@ namespace logical::sat {
       {
         while (pb_reader::is_number(token) || pb_reader::is_literal(token)) {
           std::int64_t coefficient {1};
-          if (pb_reader::is_number(token)) {
+          if (pb_reader::is_number(token) && owner == objective_owner) {
+            // Objective coefficients may exceed 64 bits: kept exactly, `0` stands in until the objective is scaled.
+            const pb_int128 exact {in_.wide(token)};
+            exact_.push_back(exact);
+            coefficient = narrow(exact) ? static_cast<std::int64_t>(exact.low) : 0;
+            token       = in_.next();
+          }
+          else if (pb_reader::is_number(token)) {
             coefficient = in_.integer(token);
             token       = in_.next();
+          }
+          else if (owner == objective_owner) {
+            exact_.push_back(pb_int128::from(1));
           }
           std::vector<literal> lits;
           while (pb_reader::is_literal(token)) {
@@ -626,6 +796,7 @@ namespace logical::sat {
       pb_formula                formula_;
       bool                      has_objective_ {false};
       std::vector<pending_term> pending_;
+      std::vector<pb_int128>    exact_; // the objective's exact coefficients
     };
 
     //! Appends ` x<v+1>` or ` ~x<v+1>`.
@@ -636,26 +807,32 @@ namespace logical::sat {
       pb_append_integer(out, static_cast<std::int64_t>(l.var()) + 1);
     }
 
-    //! Appends `terms`, negated if `negate`; `product_of[v]` is the product whose output is `v` (`none` if none).
+    /*!
+     * Appends `terms`, negated if `negate`, with the coefficients of `exact` instead when it is not empty;
+     * `product_of[v]` is the product whose output is `v` (`none` if none).
+     */
     constexpr void pb_write_terms(std::string&                    out,
                                   const pb_formula&               formula,
                                   const std::vector<std::size_t>& product_of,
                                   const std::vector<pb_term>&     terms,
+                                  const std::vector<pb_int128>&   exact,
                                   bool                            negate)
     {
       const std::size_t none {formula.products.size()};
-      for (const pb_term& term : terms) {
-        const std::int64_t coefficient {negate ? neg_i64(term.coefficient) : term.coefficient};
-        out += coefficient < 0 ? " " : " +";
-        pb_append_integer(out, coefficient);
+      for (std::size_t k {0}; k < terms.size(); ++k) {
+        const pb_term&  term        {terms[k]};
+        const pb_int128 stored      {exact.empty() ? pb_int128::from(term.coefficient) : exact[k]};
+        const pb_int128 coefficient {negate ? -stored : stored};
+        out += coefficient.negative() ? " " : " +";
+        out += coefficient.to_string();
         // A formula built by hand may use variables beyond `num_vars`: those are no product output.
-        const bool        output {!term.lit.sign() && term.lit.var() < product_of.size()};
-        const std::size_t k      {output ? product_of[term.lit.var()] : none};
-        if (k == none) {
+        const bool        output  {!term.lit.sign() && term.lit.var() < product_of.size()};
+        const std::size_t product {output ? product_of[term.lit.var()] : none};
+        if (product == none) {
           pb_write_literal(out, term.lit);
         }
         else {
-          for (const literal l : formula.products[k].literals) {
+          for (const literal l : formula.products[product].literals) {
             pb_write_literal(out, l);
           }
         }
@@ -716,11 +893,11 @@ namespace logical::sat {
     out += '\n';
     if (!formula.objective.empty()) {
       out += formula.minimise ? "min:" : "max:";
-      detail::pb_write_terms(out, formula, product_of, formula.objective, !formula.minimise);
+      detail::pb_write_terms(out, formula, product_of, formula.objective, formula.objective_exact, !formula.minimise);
       out += " ;\n";
     }
     for (const pb_constraint& constraint : formula.constraints) {
-      detail::pb_write_terms(out, formula, product_of, constraint.terms, false);
+      detail::pb_write_terms(out, formula, product_of, constraint.terms, {}, false);
       if (constraint.relation == pb_relation::at_least) {
         out += " >= ";
       }
@@ -1317,11 +1494,15 @@ namespace logical::sat {
      * \brief Builds an encoded decision solver.
      * \param formula The formula to encode.
      * \param options Encoding limits.
+     * \throws std::invalid_argument If `objective_exact` is neither empty nor as long as `objective`.
      */
     constexpr explicit pb_solver(const pb_formula&     formula,
                                  pb_encoding_options   options = {})
       : formula_ {formula}, options_ {options}
     {
+      if (!formula.objective_exact.empty() && formula.objective_exact.size() != formula.objective.size()) {
+        throw std::invalid_argument("logical::sat::pb_solver: objective_exact must match objective");
+      }
       for (std::uint32_t v {0}; v < formula.num_vars; ++v) {
         (void)solver_.new_var();
       }
@@ -1406,16 +1587,41 @@ namespace logical::sat {
       return minimise(stop, [](std::int64_t) {}, options);
     }
 
-    //! \brief Whether the last `minimise` proved its model optimal.
+    /*!
+     * \brief Whether the last `minimise` proved its model optimal; never for a scaled objective (`objective_exact`
+     *        set), whose optimum may differ from the exact one.
+     */
     [[nodiscard]] constexpr bool optimal() const noexcept
     {
-      return optimal_;
+      return optimal_ && formula_.objective_shift == 0U;
     }
 
-    //! \brief The objective value of the best model of the last `minimise`.
+    //! \brief The objective value of the best model of the last `minimise` (of the scaled objective, if it is).
     [[nodiscard]] constexpr std::int64_t best_cost() const noexcept
     {
       return best_cost_;
+    }
+
+    /*!
+     * \brief The exact value of the stored objective under an assignment, with `objective_exact`'s coefficients
+     *        when the formula has them, modulo 2^128.
+     * \param assignment One truth value per formula variable.
+     * \return The sum of the exact coefficients of the true objective literals.
+     * \throws std::invalid_argument If the assignment is shorter than `num_vars`.
+     */
+    [[nodiscard]] constexpr pb_int128 exact_objective_value(const std::vector<bool>& assignment) const
+    {
+      if (assignment.size() < formula_.num_vars) {
+        throw std::invalid_argument("logical::sat::pb_solver::exact_objective_value: assignment shorter than the formula");
+      }
+      pb_int128 sum {};
+      for (std::size_t k {0}; k < formula_.objective.size(); ++k) {
+        const pb_term& term {formula_.objective[k]};
+        if (assignment[term.lit.var()] != term.lit.sign()) {
+          sum = sum + (formula_.objective_exact.empty() ? pb_int128::from(term.coefficient) : formula_.objective_exact[k]);
+        }
+      }
+      return sum;
     }
 
     /*!

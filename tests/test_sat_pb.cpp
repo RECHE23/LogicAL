@@ -444,8 +444,8 @@ TEST(pb_parse_opb_error_paths_and_integer_edges)
   EXPECT_THROWS((void)sat::parse_opb("+1 xa >= 1 ;\n"), std::invalid_argument);
   EXPECT_THROWS((void)sat::parse_opb("+1 x1 > 1 ;\n"), std::invalid_argument);
   EXPECT_THROWS((void)sat::parse_opb("+1 x1 >= ;\n"), std::invalid_argument);
-  EXPECT_THROWS((void)sat::parse_opb("min: +9223372036854775808 x1 ;\n"), std::invalid_argument);
-  EXPECT_THROWS((void)sat::parse_opb("min: -9223372036854775808 x1 ;\n"), std::invalid_argument);
+  EXPECT_THROWS((void)sat::parse_opb("+9223372036854775808 x1 >= 1 ;\n"), std::invalid_argument);
+  EXPECT_THROWS((void)sat::parse_opb("-9223372036854775808 x1 >= 1 ;\n"), std::invalid_argument);
   EXPECT_THROWS((void)sat::parse_opb("+1 ~x0 >= 1 ;\n"), std::invalid_argument);
 }
 
@@ -1285,4 +1285,74 @@ TEST(pb_minimise_hybrid_core_turn_without_improvement)
   sat::pb_solver linear {sat::parse_opb(text)};
   EXPECT(linear.minimise(nullptr, sat::pb_minimise_options {.strategy = sat::pb_strategy::linear}) == sat::status::satisfiable);
   EXPECT_EQ(solver.best_cost(), linear.best_cost());
+}
+
+TEST(pb_int128_arithmetic_and_decimal_form)
+{
+  using sat::pb_int128;
+  constexpr pb_int128 one       {pb_int128::from(1)};
+  constexpr pb_int128 minus_one {pb_int128::from(-1)};
+  static_assert(minus_one.negative() && !one.negative() && one + minus_one == pb_int128 {});
+  static_assert(-one == minus_one && minus_one < one && one > pb_int128 {} && pb_int128 {.high = 1U, .low = 0U} > one);
+  static_assert(one.fits_i64() && minus_one.fits_i64() && !pb_int128 {.high                    = 0U, .low = 1ULL << 63U}.fits_i64());
+  static_assert(!pb_int128 {.high                                                              = 1U, .low = 0U}.fits_i64());
+  // Run-time comparisons, the high words different (signed) or equal (low words unsigned).
+  const std::vector<pb_int128> ordered {pb_int128::from(-2), pb_int128::from(-1), pb_int128::from(1), pb_int128::from(2), pb_int128 {.high = 1U, .low = 0U}};
+  for (std::size_t i {0}; i < ordered.size(); ++i) {
+    for (std::size_t j {0}; j < ordered.size(); ++j) {
+      EXPECT((ordered[i] < ordered[j]) == (i < j));
+    }
+  }
+  EXPECT(pb_int128 {}.to_string() == "0");
+  EXPECT(pb_int128::from(-1234567).to_string() == "-1234567");
+  // 2^64 carries out of the low word; 2^127 is the most negative value.
+  EXPECT((pb_int128::from(-1) + pb_int128 {.high = 0U, .low = 1U} + pb_int128 {.high = 0U, .low = ~0ULL} + one).to_string() == "18446744073709551616");
+  EXPECT((pb_int128 {.high = 1ULL << 63U, .low = 0U}).to_string() == "-170141183460469231731687303715884105728");
+  EXPECT((pb_int128 {.high = ~0ULL >> 1U, .low = ~0ULL}).to_string() == "170141183460469231731687303715884105727");
+}
+
+TEST(pb_objective_coefficients_beyond_64_bits)
+{
+  // 2^70 x1 + 1.5 * 2^70 x2 - 3 x3 + x4, at least one of x1 and x2: the exact optimum takes x1 and x3.
+  constexpr std::string_view text    {"min: +1180591620717411303424 x1 +1770887431076116955136 x2 -3 x3 +1 x4 ;\n+1 x1 +1 x2 >= 1 ;\n"};
+  const sat::pb_formula      formula {sat::parse_opb(text)};
+  EXPECT(formula.objective_exact.size() == 4U);
+  EXPECT(formula.objective_shift == 12U); // 71-bit coefficients, 4 terms (3 bits): 71 + 3 - 62
+  EXPECT(formula.objective[0].coefficient == (1LL << 58) && formula.objective[1].coefficient == (3LL << 57));
+  EXPECT(formula.objective[2].coefficient == 0 && formula.objective[3].coefficient == 0);
+  EXPECT(formula.objective_exact[2] == sat::pb_int128::from(-3) && formula.objective_exact[3] == sat::pb_int128::from(1));
+  // Written exactly, and read back alike.
+  const std::string written {sat::to_opb(formula)};
+  EXPECT(written.find("+1180591620717411303424 x1 +1770887431076116955136 x2 -3 x3 +1 x4") != std::string::npos);
+  EXPECT(sat::parse_opb(written).objective_exact == formula.objective_exact);
+  for (const sat::pb_strategy strategy : {sat::pb_strategy::linear, sat::pb_strategy::core_guided, sat::pb_strategy::hybrid}) {
+    sat::pb_solver solver {formula};
+    EXPECT(solver.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy}) == sat::status::satisfiable);
+    EXPECT(!solver.optimal()); // the scaled optimum is not proven exact
+    EXPECT(solver.model()[0] && !solver.model()[1]);
+    EXPECT(solver.exact_objective_value(solver.model()).to_string() == "1180591620717411303424"
+           || solver.exact_objective_value(solver.model()).to_string() == "1180591620717411303421"
+           || solver.exact_objective_value(solver.model()).to_string() == "1180591620717411303425"
+           || solver.exact_objective_value(solver.model()).to_string() == "1180591620717411303422");
+  }
+  // A max: objective is stored negated, exactly too; INT64_MIN is not a 64-bit coefficient.
+  const sat::pb_formula maximised {sat::parse_opb("max: -9223372036854775808 x1 +5 x2 ;\n")};
+  EXPECT(!maximised.minimise && maximised.objective_shift > 0U);
+  EXPECT(maximised.objective_exact[0].to_string() == "9223372036854775808" && maximised.objective_exact[1] == sat::pb_int128::from(-5));
+  EXPECT(sat::to_opb(maximised).find("max: -9223372036854775808 x1 +5 x2") != std::string::npos);
+  // Narrow objectives keep no exact copy; exact values then come from the coefficients.
+  const sat::pb_formula narrow {sat::parse_opb("min: x1 +2 x2 ;\n")};
+  EXPECT(narrow.objective_exact.empty() && narrow.objective_shift == 0U);
+  sat::pb_solver narrow_solver {narrow};
+  EXPECT(narrow_solver.minimise() == sat::status::satisfiable && narrow_solver.optimal());
+  EXPECT(narrow_solver.exact_objective_value({true, true}) == sat::pb_int128::from(3));
+  EXPECT_THROWS((void)narrow_solver.exact_objective_value({true}), std::invalid_argument);
+  // 2^100 and malformed numbers are rejected; an exact objective must match the objective.
+  EXPECT_THROWS((void)sat::parse_opb("min: +1267650600228229401496703205376 x1 ;\n"), std::invalid_argument);
+  EXPECT_THROWS((void)sat::parse_opb("min: +12a x1 ;\n"), std::invalid_argument);
+  EXPECT_THROWS((void)sat::parse_opb("min: +1-2 x1 ;\n"), std::invalid_argument);
+  EXPECT_THROWS((void)sat::parse_opb("min: + x1 ;\n"), std::invalid_argument);
+  sat::pb_formula mismatched {formula};
+  mismatched.objective_exact.pop_back();
+  EXPECT_THROWS((void)sat::pb_solver {mismatched}, std::invalid_argument);
 }

@@ -28,7 +28,8 @@ SETTINGS: Tuple[DriverSetting, ...] = (
     DriverSetting("adder-weighted", ("--encode", "--bdd-node-limit", "0")),
     DriverSetting("adder-both", ("--encode", "--bdd-node-limit", "0", "--totalizer-limit", "0")),
 )
-# Run on small cases with an objective: the optimum is checked against brute force.
+# Run on small cases with an objective: the optimum is checked against brute force (with coefficients beyond 64
+# bits, only the model and its exact value).
 OPT_SETTINGS: Tuple[DriverSetting, ...] = (
     DriverSetting("min-native", ("--minimise",)),
     DriverSetting("min-encoded", ("--encode", "--minimise")),
@@ -129,6 +130,10 @@ def generate_case(rng: random.Random, iteration: int) -> Case:
     if rng.random() < 0.35:
         objective = [random_term(rng, num_vars, large_coeffs=not small, allow_products=small)
                      for _ in range(rng.randint(0, 6))]
+    if objective and small and rng.random() < 0.25:
+        # Coefficients beyond 64 bits: the solver minimises a scaled objective and reports exact values.
+        shift = rng.randint(56, 84)
+        objective = [((coefficient << shift) + rng.randint(-1000, 1000), lits) for coefficient, lits in objective]
     maximise = rng.random() < 0.5
     text = render_formula(num_vars, constraints, objective, maximise)
     return text, num_vars, constraints, objective, maximise
@@ -252,7 +257,9 @@ def check_optimum(proc: subprocess.CompletedProcess[str], num_vars: int, constra
     lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
     if optimum is None:
         return None if lines and lines[0] == "s UNSATISFIABLE" else "missed unsatisfiability"
-    if not lines or lines[0] != "s OPTIMUM FOUND":
+    # A coefficient beyond 64 bits scales the searched objective: a model with its exact value, never an optimum.
+    wide = any(not -(1 << 63) < coefficient < (1 << 63) for coefficient, _ in objective)
+    if not lines or lines[0] != ("s SATISFIABLE" if wide else "s OPTIMUM FOUND"):
         return "missing optimum"
     try:
         _, model = parse_driver_output(proc.stdout)
@@ -262,7 +269,8 @@ def check_optimum(proc: subprocess.CompletedProcess[str], num_vars: int, constra
     values = [int(line.split()[1]) for line in lines if line.startswith("o ")]
     if not check_model(model, num_vars, constraints):
         return "invalid model"
-    if values != [optimum] or stored_cost(model[:num_vars], objective, maximise) != optimum:
+    cost = stored_cost(model[:num_vars], objective, maximise)
+    if values != [cost] or (not wide and cost != optimum):
         return "wrong optimum"
     return None
 

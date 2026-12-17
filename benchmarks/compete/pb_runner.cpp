@@ -91,12 +91,15 @@ int main(int    argc,
                               }};
     }
     const bool        optimise {!decide && !formula.objective.empty()};
-    // The value in the file's terms: a `max:` objective is stored negated.
-    const auto        reported = [&](std::int64_t cost) { return formula.minimise ? cost : -cost; };
-    const auto        on_model = [&](std::int64_t cost) {
+    // The exact value of the current model in the file's terms (a `max:` objective is stored negated), also when
+    // coefficients beyond 64 bits made the search use a scaled objective.
+    const auto        reported = [&] {
+                                   const sat::pb_int128 value {solver.exact_objective_value(solver.model())};
+                                   return (formula.minimise ? value : -value).to_string();
+                                 };
+    const auto        on_model = [&](std::int64_t) {
                                    const std::chrono::duration<double> at {std::chrono::steady_clock::now() - t_start};
-                                   (void)std::fprintf(stderr, "o %lld %.3f\n", static_cast<long long>(reported(cost)),
-                                                      at.count());
+                                   (void)std::fprintf(stderr, "o %s %.3f\n", reported().c_str(), at.count());
                                  };
     const sat::status answer   {optimise ? solver.minimise(&stop, on_model, minimise_options) : solver.solve(&stop)};
     if (watchdog.joinable()) {
@@ -132,7 +135,7 @@ int main(int    argc,
       compete::peak_rss_kb(),
     {
       {"objective", optimise && answer == sat::status::satisfiable
-                      ? std::to_string(reported(solver.objective_value(solver.model()))) : std::string {"none"}},
+                      ? reported() : std::string {"none"}},
       {"improvements", std::to_string(stats.improvements)},
       {"variables", std::to_string(stats.variables)},
       {"clauses", std::to_string(stats.clauses)},

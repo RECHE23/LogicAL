@@ -1,0 +1,1179 @@
+/*!
+ * \file syntax.hpp
+ * \brief The input language of answer set programs (the ASP-Core-2 subset that gringo reads): its abstract syntax
+ *        and its reader.
+ *
+ *        A program is a sequence of statements ending in `.`: facts `p(1, a).`, rules `h :- b1, not b2, X < Y.`,
+ *        disjunctive rules `a ; b :- c.` (`|` also separates), integrity constraints `:- a, not b.`, and the
+ *        directives `#show p/2.`, `#show.` and `#const n = 3.`. Terms are integers, constants (`a`, `blue`),
+ *        strings (`"text"`), variables (`X`, `_X`, and `_`, anonymous: each occurrence a new variable), function
+ *        terms `f(X, a)` and tuples `(1, 2)`, `(1,)`, `()`, arithmetic `+ - * / \ **`, unary `-`, `|t|`, and intervals
+ *        `1..n` (in facts and heads, one atom per value; in a body as `X = 1..n`). Argument lists of atoms may hold
+ *        pools, `p(1; 2)` and `q(1, a; 2, b)`, read as one rule per alternative. A body literal is an atom, `not`
+ *        or `not not` before an atom, or a comparison `= != < <= > >=`. `-p(X)` is the classical negation of `p`.
+ *        Comments run from `%` to the end of the line, or between `%*` and `*%`.
+ */
+#ifndef LOGICAL_ASP_SYNTAX_HPP
+#define LOGICAL_ASP_SYNTAX_HPP
+
+#include "symbol.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace logical::asp {
+
+  /*!
+   * \brief A syntax error, with its place in the source.
+   */
+  class parse_error : public std::invalid_argument
+  {
+  public:
+
+    /*!
+     * \brief An error at `line`, `column`.
+     * \param message What is wrong.
+     * \param line    The line, from 1.
+     * \param column  The column, from 1, in bytes.
+     */
+    parse_error(const std::string& message,
+                std::size_t        line,
+                std::size_t        column)
+      : std::invalid_argument("line " + std::to_string(line) + ", column " + std::to_string(column) + ": " + message),
+        line_ {line}, column_ {column}
+    {}
+
+    //! \brief The line of the error, from 1.
+    [[nodiscard]] std::size_t line() const noexcept
+    {
+      return line_;
+    }
+
+    //! \brief The column of the error, from 1.
+    [[nodiscard]] std::size_t column() const noexcept
+    {
+      return column_;
+    }
+
+  private:
+
+    std::size_t line_;
+    std::size_t column_;
+  };
+
+  //! \brief The operation of a term node.
+  enum class term_op : std::uint8_t
+  {
+    value,     //!< A ground integer, constant or string, in `term_node::value`.
+    variable,  //!< A variable, `term_node::variable`.
+    function,  //!< A function term or tuple of `term_node::arity` arguments, named by `term_node::value`.
+    interval,  //!< `a..b`: every integer from a to b.
+    negate,    //!< Unary minus.
+    absolute,  //!< `|t|`.
+    add,       //!< `+`.
+    subtract,  //!< `-`.
+    multiply,  //!< `*`.
+    divide,    //!< `/`, truncating toward zero.
+    remainder, //!< `\`, with the sign of the dividend.
+    power,     //!< `**`.
+  };
+
+  /*!
+   * \brief One node of a term, stored after its operands in a program's term arena, so that a term is the
+   *        `size` nodes ending at its root.
+   */
+  struct term_node
+  {
+    term_op       op         {term_op::value};
+    std::uint32_t size       {1};         //!< The nodes of this term, itself included.
+    std::uint32_t arity      {0};         //!< The arguments of a function (or operands of an operator).
+    symbol        value      {no_symbol}; //!< The ground value, or a function's name as a constant.
+    std::uint32_t variable   {0};         //!< The variable's index in its rule.
+    bool          ground     {true};      //!< No variable occurs in it.
+    bool          multiple   {false};     //!< An interval occurs in it (it may stand for several values).
+    bool          arithmetic {false};     //!< An arithmetic operator applies to a variable in it.
+  };
+
+  //! \brief A predicate: name, arity, and whether it is classically negated (`-p`).
+  struct predicate
+  {
+    std::string   name;            //!< Its name.
+    std::uint32_t arity   {0};     //!< Its number of arguments.
+    bool          negated {false}; //!< `-name`, the classical negation of `name/arity`.
+  };
+
+  //! \brief An atom: a predicate and its arguments (term roots in the arena).
+  struct atom_syntax
+  {
+    std::uint32_t              predicate {0}; //!< Index into `program::predicates()`.
+    std::vector<std::uint32_t> arguments;     //!< One term root per argument.
+  };
+
+  //! \brief The comparison operators.
+  enum class comparison : std::uint8_t
+  {
+    equal,         //!< `=`
+    not_equal,     //!< `!=` (also `<>`)
+    less,          //!< `<`
+    less_equal,    //!< `<=`
+    greater,       //!< `>`
+    greater_equal, //!< `>=`
+  };
+
+  //! \brief The sign of a body literal.
+  enum class literal_sign : std::uint8_t
+  {
+    positive,        //!< `a`
+    negative,        //!< `not a`
+    double_negative, //!< `not not a`
+  };
+
+  //! \brief A body literal: a signed atom, or a comparison.
+  struct literal_syntax
+  {
+    bool          is_comparison {false};                  //!< A comparison rather than an atom.
+    literal_sign  sign          {literal_sign::positive}; //!< The sign of an atom.
+    atom_syntax   atom;                                   //!< The atom.
+    comparison    op            {comparison::equal};      //!< The comparison.
+    std::uint32_t left          {0};                      //!< The comparison's left term.
+    std::uint32_t right         {0};                      //!< The comparison's right term.
+  };
+
+  //! \brief A rule: a head (empty for an integrity constraint; several atoms for a disjunction) and a body.
+  struct rule_syntax
+  {
+    std::vector<atom_syntax>    head;          //!< The head atoms, read as a disjunction.
+    std::vector<literal_syntax> body;          //!< The body literals, read as a conjunction.
+    std::uint32_t               variables {0}; //!< Its variables, numbered from 0.
+    std::vector<std::string>    names;         //!< Per variable, its name (`_` for an anonymous one).
+    std::size_t                 line      {0}; //!< Where it starts.
+  };
+
+  /*!
+   * \brief A non-ground answer set program: its symbols, terms, predicates, rules and directives.
+   */
+  class program
+  {
+  public:
+
+    constexpr program() = default;
+
+    /*!
+     * \brief A program read from `source`.
+     * \throws parse_error On a syntax error.
+     */
+    constexpr explicit program(std::string_view source)
+    {
+      consult(source);
+    }
+
+    /*!
+     * \brief Adds the statements of `source`.
+     * \throws parse_error On a syntax error, or a construct this reader does not know.
+     */
+    constexpr void consult(std::string_view source);
+
+    /*!
+     * \brief Sets the constant `name` to `value`, overriding any `#const` of the program (as `clingo -c`).
+     * \throws parse_error When `value` is not a ground term.
+     */
+    constexpr void define(std::string_view name,
+                          std::string_view value);
+
+    //! \brief The rules.
+    [[nodiscard]] constexpr const std::vector<rule_syntax>& rules() const noexcept
+    {
+      return rules_;
+    }
+
+    //! \brief The predicates.
+    [[nodiscard]] constexpr const std::vector<predicate>& predicates() const noexcept
+    {
+      return predicates_;
+    }
+
+    //! \brief The term arena the rules point into.
+    [[nodiscard]] constexpr const std::vector<term_node>& terms() const noexcept
+    {
+      return terms_;
+    }
+
+    //! \brief The ground terms met so far.
+    [[nodiscard]] constexpr const symbol_store& symbols() const noexcept
+    {
+      return symbols_;
+    }
+
+    //! \brief The ground terms, to add more (the grounder does).
+    [[nodiscard]] constexpr symbol_store& symbols() noexcept
+    {
+      return symbols_;
+    }
+
+    //! \brief The `#const` definitions (with `define` overrides), as (name, value).
+    [[nodiscard]] constexpr const std::vector<std::pair<std::string, symbol>>& constants() const noexcept
+    {
+      return constants_;
+    }
+
+    //! \brief Whether `#show` statements choose what an answer shows (otherwise every atom is shown).
+    [[nodiscard]] constexpr bool show_selected() const noexcept
+    {
+      return show_selected_;
+    }
+
+    //! \brief The predicates `#show p/n.` names.
+    [[nodiscard]] constexpr const std::vector<std::uint32_t>& shown() const noexcept
+    {
+      return shown_;
+    }
+
+    //! \brief The index of the predicate `name/arity` (classically negated when `negated`), added if new.
+    constexpr std::uint32_t predicate_index(std::string_view name,
+                                            std::uint32_t    arity,
+                                            bool             negated)
+    {
+      for (std::size_t k {0}; k < predicates_.size(); ++k) {
+        const predicate& p {predicates_[k]};
+        if (p.arity == arity && p.negated == negated && p.name == name) {
+          return static_cast<std::uint32_t>(k);
+        }
+      }
+      predicates_.push_back({.name = std::string {name}, .arity = arity, .negated = negated});
+      return static_cast<std::uint32_t>(predicates_.size() - 1);
+    }
+
+  private:
+
+    friend class reader;
+
+    std::vector<rule_syntax>                    rules_;
+    std::vector<predicate>                      predicates_;
+    std::vector<term_node>                      terms_;
+    symbol_store                                symbols_;
+    std::vector<std::pair<std::string, symbol>> constants_;
+    std::vector<std::string>                    defined_; //!< Constants set by `define`, which `#const` keeps.
+    std::vector<std::uint32_t>                  shown_;
+    bool                                        show_selected_ {false};
+  };
+
+  namespace detail {
+
+    //! \brief Token kinds.
+    enum class token_kind : std::uint8_t
+    {
+      end,
+      identifier,  // a, foo_bar, _a
+      variable,    // X, _X
+      anonymous,   // _
+      number,      // 42
+      string,      // "text"
+      directive,   // #show, #const, ...
+      punctuation, // ( ) , ; . : :- | { } [ ] @ .. and operators
+    };
+
+    //! \brief A token and where it starts.
+    struct token
+    {
+      token_kind       kind   {token_kind::end};
+      std::string_view text;
+      std::size_t      line   {1};
+      std::size_t      column {1};
+    };
+
+    [[nodiscard]] constexpr bool is_lower(char c) noexcept
+    {
+      return c >= 'a' && c <= 'z';
+    }
+
+    [[nodiscard]] constexpr bool is_upper(char c) noexcept
+    {
+      return c >= 'A' && c <= 'Z';
+    }
+
+    [[nodiscard]] constexpr bool is_digit(char c) noexcept
+    {
+      return c >= '0' && c <= '9';
+    }
+
+    [[nodiscard]] constexpr bool is_word(char c) noexcept
+    {
+      return is_lower(c) || is_upper(c) || is_digit(c) || c == '_' || c == '\'';
+    }
+
+    //! \brief Splits a source into tokens, skipping blanks and comments.
+    class lexer
+    {
+    public:
+
+      constexpr explicit lexer(std::string_view source) : source_ {source}
+      {}
+
+      //! \brief The next token (an `end` token at the end, again and again).
+      constexpr token next()
+      {
+        skip();
+        token t {.kind = token_kind::end, .text = {}, .line = line_, .column = column()};
+        if (at_ >= source_.size()) {
+          return t;
+        }
+        const std::size_t start {at_};
+        const char        c     {source_[at_]};
+        if (is_lower(c) || c == '_' || is_upper(c)) {
+          std::size_t k {at_};
+          while (k < source_.size() && source_[k] == '_') {
+            ++k;
+          }
+          if (k == source_.size() || !is_word(source_[k])) {
+            t.kind = k - at_ == 1 ? token_kind::anonymous : token_kind::variable;
+            if (k - at_ > 1) {
+              fail("'" + std::string {source_.substr(at_, k - at_)} + "' is not a name", t);
+            }
+          }
+          else {
+            t.kind = is_upper(source_[k]) ? token_kind::variable : token_kind::identifier;
+            if (is_digit(source_[k]) || source_[k] == '\'') {
+              fail("a name starts with a letter", t);
+            }
+          }
+          while (k < source_.size() && is_word(source_[k])) {
+            ++k;
+          }
+          at_ = k;
+        }
+        else if (is_digit(c)) {
+          t.kind = token_kind::number;
+          while (at_ < source_.size() && is_digit(source_[at_])) {
+            ++at_;
+          }
+        }
+        else if (c == '"') {
+          t.kind = token_kind::string;
+          ++at_;
+          while (at_ < source_.size() && source_[at_] != '"') {
+            if (source_[at_] == '\n') {
+              fail("unterminated string", t);
+            }
+            at_ += source_[at_] == '\\' ? std::size_t {2} : std::size_t {1};
+          }
+          if (at_ >= source_.size()) {
+            fail("unterminated string", t);
+          }
+          ++at_;
+        }
+        else if (c == '#') {
+          t.kind = token_kind::directive;
+          ++at_;
+          while (at_ < source_.size() && is_word(source_[at_])) {
+            ++at_;
+          }
+          if (at_ < source_.size() && source_[at_] == '+') { // #sum+
+            ++at_;
+          }
+        }
+        else {
+          t.kind = token_kind::punctuation;
+          constexpr std::string_view two[] {":-", ":~", "..", "**", "!=", "<>", "<=", ">=", "=="};
+          bool                       found {false};
+          for (const std::string_view p : two) {
+            if (source_.substr(at_, 2) == p) {
+              at_   += 2;
+              found  = true;
+              break;
+            }
+          }
+          if (!found) {
+            if (std::string_view {"(),;.:|{}[]@+-*/\\<>=!"}.find(c) == std::string_view::npos) {
+              fail(std::string {"unexpected character '"} + c + "'", t);
+            }
+            ++at_;
+          }
+        }
+        t.text = source_.substr(start, at_ - start);
+        return t;
+      }
+
+      //! \brief Throws a `parse_error` at `t`.
+      [[noreturn]] static void fail(const std::string& message,
+                                    const token&       t)
+      {
+        throw parse_error(message, t.line, t.column);
+      }
+
+    private:
+
+      [[nodiscard]] constexpr std::size_t column() const noexcept
+      {
+        return at_ - line_start_ + 1;
+      }
+
+      constexpr void skip()
+      {
+        while (at_ < source_.size()) {
+          const char c {source_[at_]};
+          if (c == '\n') {
+            ++at_;
+            ++line_;
+            line_start_ = at_;
+          }
+          else if (c == ' ' || c == '\t' || c == '\r') {
+            ++at_;
+          }
+          else if (c == '%' && at_ + 1 < source_.size() && source_[at_ + 1] == '*') {
+            const token here {.kind = token_kind::end, .text = {}, .line = line_, .column = column()};
+            at_ += 2;
+            while (at_ + 1 < source_.size() && (source_[at_] != '*' || source_[at_ + 1] != '%')) {
+              if (source_[at_] == '\n') {
+                ++line_;
+                line_start_ = at_ + 1;
+              }
+              ++at_;
+            }
+            if (at_ + 1 >= source_.size()) {
+              fail("unterminated comment", here);
+            }
+            at_ += 2;
+          }
+          else if (c == '%') {
+            while (at_ < source_.size() && source_[at_] != '\n') {
+              ++at_;
+            }
+          }
+          else {
+            return;
+          }
+        }
+      }
+
+      std::string_view source_;
+      std::size_t      at_         {0};
+      std::size_t      line_       {1};
+      std::size_t      line_start_ {0};
+    };
+  } // namespace detail
+
+  /*!
+   * \brief Reads statements into a `program` (recursive descent for statements; terms by precedence climbing with
+   *        an explicit operator stack, so nesting depth costs no call stack).
+   */
+  class reader
+  {
+  public:
+
+    //! \brief A reader adding to `p` the statements of `source`.
+    constexpr reader(program&         p,
+                     std::string_view source) : program_ {p}, lexer_ {source}
+    {
+      advance();
+    }
+
+    //! \brief Reads every statement.
+    constexpr void read_all()
+    {
+      while (current_.kind != detail::token_kind::end) {
+        statement();
+      }
+    }
+
+    //! \brief Reads one ground term and the end of input (for `program::define`).
+    constexpr symbol read_ground_term()
+    {
+      begin_rule();
+      const std::uint32_t root {term()};
+      if (current_.kind != detail::token_kind::end) {
+        fail("expected the end of the value");
+      }
+      return ground_value(root);
+    }
+
+  private:
+
+    using kind = detail::token_kind;
+
+    // A body or head literal before pools are expanded: alternatives of argument lists.
+    struct pooled_atom
+    {
+      std::uint32_t                           predicate {0};
+      std::vector<std::vector<std::uint32_t>> alternatives;
+    };
+    struct pooled_literal
+    {
+      literal_syntax literal;
+      pooled_atom    atom;
+    };
+
+    constexpr void advance()
+    {
+      current_ = lexer_.next();
+    }
+
+    [[nodiscard]] constexpr bool is(std::string_view punctuation) const noexcept
+    {
+      return current_.kind == kind::punctuation && current_.text == punctuation;
+    }
+
+    constexpr void expect(std::string_view punctuation)
+    {
+      if (!is(punctuation)) {
+        fail("expected '" + std::string {punctuation} + "'");
+      }
+      advance();
+    }
+
+    [[noreturn]] void fail(const std::string& message) const
+    {
+      detail::lexer::fail(message + (current_.kind == kind::end ? " at the end" : ", found '" + std::string {current_.text} + "'"), current_);
+    }
+
+    constexpr void begin_rule()
+    {
+      names_.clear();
+      line_ = current_.line;
+    }
+
+    constexpr void statement()
+    {
+      begin_rule();
+      if (current_.kind == kind::directive) {
+        directive();
+        return;
+      }
+      std::vector<pooled_atom> head;
+      if (is(":-")) {
+        advance();
+      }
+      else if (is(":~")) {
+        fail("weak constraints are not supported yet");
+      }
+      else {
+        head = head_atoms();
+        if (is(".")) {
+          advance();
+          add_rules(head, {});
+          return;
+        }
+        expect(":-");
+      }
+      const std::vector<pooled_literal> body {body_literals()};
+      expect(".");
+      add_rules(head, body);
+    }
+
+    constexpr std::vector<pooled_atom> head_atoms()
+    {
+      if (is("{")) {
+        fail("choice rules are not supported yet");
+      }
+      std::vector<pooled_atom> head;
+      for (;;) {
+        const std::uint32_t root {term()};
+        if (current_.kind == kind::punctuation && (is(":") || is("<") || is("<=") || is(">") || is(">=") || is("=") || is("!=") || is("<>"))) {
+          fail("aggregate or conditional heads are not supported yet");
+        }
+        head.push_back(to_atom(root));
+        if (is(";") || is("|")) {
+          advance();
+          continue;
+        }
+        return head;
+      }
+    }
+
+    constexpr std::vector<pooled_literal> body_literals()
+    {
+      std::vector<pooled_literal> body;
+      for (;;) {
+        body.push_back(body_literal());
+        if (is(",") || is(";")) {
+          advance();
+          continue;
+        }
+        return body;
+      }
+    }
+
+    constexpr pooled_literal body_literal()
+    {
+      pooled_literal l;
+      if (current_.kind == kind::identifier && current_.text == "not") {
+        advance();
+        l.literal.sign = literal_sign::negative;
+        if (current_.kind == kind::identifier && current_.text == "not") {
+          advance();
+          l.literal.sign = literal_sign::double_negative;
+        }
+      }
+      if (current_.kind == kind::directive) {
+        fail("aggregates are not supported yet");
+      }
+      const std::uint32_t left {term()};
+      comparison          op   {};
+      if (comparison_operator(op)) {
+        if (l.literal.sign != literal_sign::positive) {
+          fail("'not' applies to atoms only");
+        }
+        if (current_.kind == kind::directive) {
+          fail("aggregates are not supported yet");
+        }
+        l.literal.is_comparison = true;
+        l.literal.op            = op;
+        l.literal.left          = left;
+        l.literal.right         = term();
+        if (pool_root_ != no_symbol) {
+          fail("a pool is allowed only in the arguments of an atom");
+        }
+        return l;
+      }
+      l.atom = to_atom(left);
+      return l;
+    }
+
+    constexpr bool comparison_operator(comparison& op)
+    {
+      if (current_.kind != kind::punctuation) {
+        return false;
+      }
+      const std::string_view t {current_.text};
+      if (t == "=" || t == "==") {
+        op = comparison::equal;
+      }
+      else if (t == "!=" || t == "<>") {
+        op = comparison::not_equal;
+      }
+      else if (t == "<") {
+        op = comparison::less;
+      }
+      else if (t == "<=") {
+        op = comparison::less_equal;
+      }
+      else if (t == ">") {
+        op = comparison::greater;
+      }
+      else if (t == ">=") {
+        op = comparison::greater_equal;
+      }
+      else {
+        return false;
+      }
+      advance();
+      return true;
+    }
+
+    // Turns a parsed term into an atom: a constant, a function term, or either under unary minus.
+    constexpr pooled_atom to_atom(std::uint32_t root)
+    {
+      std::vector<term_node>& terms   {program_.terms_};
+      bool                    negated {false};
+      std::uint32_t           node    {root};
+      if (terms[node].op == term_op::negate) {
+        negated = true;
+        node    = node - 1;
+      }
+      const term_node& t        {terms[node]};
+      const bool       named    {t.op == term_op::function && !program_.symbols_.name(t.value).empty()};
+      const bool       constant {t.op == term_op::value && program_.symbols_.kind(t.value) == symbol_kind::constant
+                                 && !program_.symbols_.name(t.value).empty()};
+      if (!named && !constant) {
+        fail("expected an atom");
+      }
+      if (pool_root_ != no_symbol && pool_root_ != node) {
+        fail("a pool is allowed only in the arguments of an atom");
+      }
+      pooled_atom a;
+      if (constant) {
+        a.predicate = program_.predicate_index(program_.symbols_.name(t.value), 0, negated);
+        a.alternatives.emplace_back();
+        return a;
+      }
+      // The pools of this function's argument list, recorded when it was read.
+      const std::vector<std::vector<std::uint32_t>> alternatives {argument_alternatives(node)};
+      a.predicate = program_.predicate_index(program_.symbols_.name(t.value), static_cast<std::uint32_t>(alternatives.front().size()), negated);
+      for (const std::vector<std::uint32_t>& args : alternatives) {
+        if (args.size() != alternatives.front().size()) {
+          fail("the alternatives of a pool must have the same number of arguments");
+        }
+      }
+      a.alternatives = alternatives;
+      pool_root_     = no_symbol;
+      return a;
+    }
+
+    [[nodiscard]] constexpr std::vector<std::vector<std::uint32_t>> argument_alternatives(std::uint32_t node) const
+    {
+      for (const auto& [root, alternatives] : pools_) {
+        if (root == node) {
+          return alternatives;
+        }
+      }
+      return {children(node)};
+    }
+
+    // The argument roots of node `n`, first to last.
+    [[nodiscard]] constexpr std::vector<std::uint32_t> children(std::uint32_t n) const
+    {
+      const std::vector<term_node>& terms {program_.terms_};
+      std::vector<std::uint32_t>    out(terms[n].arity);
+      std::uint32_t                 child {n};
+      for (std::uint32_t k {terms[n].arity}; k > 0; --k) {
+        child      = child - 1;
+        out[k - 1] = child;
+        child      = child - terms[child].size + 1;
+      }
+      return out;
+    }
+
+    constexpr void add_rules(const std::vector<pooled_atom>&    head,
+                             const std::vector<pooled_literal>& body)
+    {
+      if (pool_root_ != no_symbol) {
+        fail("a pool is allowed only in the arguments of an atom");
+      }
+      // One rule per combination of alternatives: a head pool gives one rule per head alternative only when the
+      // head is a single atom (a fact or normal rule); in a disjunction each alternative is one more disjunct.
+      rule_syntax base;
+      base.line      = line_;
+      base.variables = static_cast<std::uint32_t>(names_.size());
+      base.names     = names_;
+      for (const pooled_atom& a : head) {
+        if (head.size() > 1) {
+          for (const std::vector<std::uint32_t>& args : a.alternatives) {
+            base.head.push_back({.predicate = a.predicate, .arguments = args});
+          }
+        }
+      }
+      std::vector<rule_syntax> rules {base};
+      if (head.size() == 1) {
+        std::vector<rule_syntax> expanded;
+        for (const std::vector<std::uint32_t>& args : head.front().alternatives) {
+          rule_syntax r {base};
+          r.head.push_back({.predicate = head.front().predicate, .arguments = args});
+          expanded.push_back(std::move(r));
+        }
+        rules = std::move(expanded);
+      }
+      for (const pooled_literal& l : body) {
+        std::vector<rule_syntax> expanded;
+        for (const rule_syntax& r : rules) {
+          if (l.literal.is_comparison) {
+            expanded.push_back(r);
+            expanded.back().body.push_back(l.literal);
+            continue;
+          }
+          for (const std::vector<std::uint32_t>& args : l.atom.alternatives) {
+            expanded.push_back(r);
+            literal_syntax copy {l.literal};
+            copy.atom = {.predicate = l.atom.predicate, .arguments = args};
+            expanded.back().body.push_back(std::move(copy));
+          }
+        }
+        rules = std::move(expanded);
+      }
+      for (rule_syntax& r : rules) {
+        program_.rules_.push_back(std::move(r));
+      }
+      pools_.clear();
+    }
+
+    constexpr void directive()
+    {
+      const std::string_view name {current_.text};
+      if (name == "#show") {
+        advance();
+        program_.show_selected_ = true;
+        if (is(".")) {
+          advance();
+          return;
+        }
+        bool negated {false};
+        if (is("-")) {
+          negated = true;
+          advance();
+        }
+        if (current_.kind != kind::identifier) {
+          fail("expected a predicate name/arity ('#show t : body.' is not supported yet)");
+        }
+        const std::string_view predicate_name {current_.text};
+        advance();
+        if (!is("/")) {
+          fail("expected '/' ('#show t : body.' is not supported yet)");
+        }
+        advance();
+        const std::int64_t arity {number()};
+        expect(".");
+        program_.shown_.push_back(program_.predicate_index(predicate_name, static_cast<std::uint32_t>(arity), negated));
+        return;
+      }
+      if (name == "#const") {
+        advance();
+        if (current_.kind != kind::identifier) {
+          fail("expected a constant name");
+        }
+        const std::string constant_name {current_.text};
+        advance();
+        expect("=");
+        const std::uint32_t root  {term()};
+        const symbol        value {ground_value(root)};
+        expect(".");
+        for (const std::string& d : program_.defined_) {
+          if (d == constant_name) {
+            return;
+          }
+        }
+        set_constant(constant_name, value);
+        return;
+      }
+      fail("unsupported directive");
+    }
+
+    constexpr std::int64_t number()
+    {
+      if (current_.kind != kind::number) {
+        fail("expected an integer");
+      }
+      std::int64_t value {0};
+      for (const char c : current_.text) {
+        if (value > (std::numeric_limits<std::int64_t>::max() - (c - '0')) / 10) {
+          fail("integer too large");
+        }
+        value = (value * 10) + (c - '0');
+      }
+      advance();
+      return value;
+    }
+
+  public:
+
+    //! \brief Sets constant `name` to `value` (replacing an earlier definition).
+    constexpr void set_constant(const std::string& name,
+                                symbol             value)
+    {
+      for (auto& [n, v] : program_.constants_) {
+        if (n == name) {
+          v = value;
+          return;
+        }
+      }
+      program_.constants_.emplace_back(name, value);
+    }
+
+  private:
+
+    // The value of a ground term without intervals, evaluated now.
+    constexpr symbol ground_value(std::uint32_t root)
+    {
+      const term_node& t {program_.terms_[root]};
+      if (!t.ground || t.multiple || pool_root_ != no_symbol) {
+        fail("expected a ground term");
+      }
+      if (t.op == term_op::value) {
+        return t.value;
+      }
+      fail("expected a constant, integer, or string");
+    }
+
+    // -- Terms ---------------------------------------------------------------------------------------------------
+
+    // Binary operators: precedence (higher binds tighter) and right associativity.
+    struct binary
+    {
+      term_op op;
+      int     precedence;
+    };
+
+    [[nodiscard]] constexpr bool binary_operator(binary& b) const noexcept
+    {
+      if (current_.kind != kind::punctuation) {
+        return false;
+      }
+      const std::string_view t {current_.text};
+      if (t == "..") {
+        b = {.op = term_op::interval, .precedence = 1};
+      }
+      else if (t == "+") {
+        b = {.op = term_op::add, .precedence = 2};
+      }
+      else if (t == "-") {
+        b = {.op = term_op::subtract, .precedence = 2};
+      }
+      else if (t == "*") {
+        b = {.op = term_op::multiply, .precedence = 3};
+      }
+      else if (t == "/") {
+        b = {.op = term_op::divide, .precedence = 3};
+      }
+      else if (t == "\\") {
+        b = {.op = term_op::remainder, .precedence = 3};
+      }
+      else if (t == "**") {
+        b = {.op = term_op::power, .precedence = 4};
+      }
+      else {
+        return false;
+      }
+      return true;
+    }
+
+    // Pushes an operator node over the last `arity` terms of the arena.
+    constexpr std::uint32_t push_operator(term_op       op,
+                                          std::uint32_t arity)
+    {
+      std::vector<term_node>& terms {program_.terms_};
+      term_node               n {.op = op, .size = 1, .arity = arity};
+      std::uint32_t           child     {static_cast<std::uint32_t>(terms.size())};
+      bool                    variables {false};
+      for (std::uint32_t k {0}; k < arity; ++k) {
+        child         = child - 1;
+        if (child == pool_root_) {
+          fail("a pool is allowed only in the arguments of an atom");
+        }
+        const term_node& c {terms[child]};
+        n.size       += c.size;
+        n.ground      = n.ground && c.ground;
+        n.multiple    = n.multiple || c.multiple;
+        n.arithmetic  = n.arithmetic || c.arithmetic;
+        variables     = variables || !c.ground;
+        child         = child - c.size + 1;
+      }
+      if (op == term_op::interval) {
+        n.multiple = true;
+      }
+      if (op != term_op::function && op != term_op::interval && variables) {
+        n.arithmetic = true;
+      }
+      terms.push_back(n);
+      return static_cast<std::uint32_t>(terms.size() - 1);
+    }
+
+    // A term by precedence climbing over an explicit stack of pending operators.
+    constexpr std::uint32_t term()
+    {
+      std::vector<binary>  stack;
+      std::uint32_t        root {unary()};
+      for (;;) {
+        binary b {};
+        if (!binary_operator(b)) {
+          break;
+        }
+        advance();
+        // Reduce while the stacked operator binds at least as tightly (power is right associative).
+        while (!stack.empty() && (stack.back().precedence > b.precedence || (stack.back().precedence == b.precedence && b.op != term_op::power))) {
+          static_cast<void>(push_operator(stack.back().op, 2));
+          stack.pop_back();
+        }
+        stack.push_back(b);
+        root = unary();
+      }
+      while (!stack.empty()) {
+        root = push_operator(stack.back().op, 2);
+        stack.pop_back();
+      }
+      return root;
+    }
+
+    // Unary minus binds tighter than every binary operator.
+    constexpr std::uint32_t unary()
+    {
+      std::size_t minus {0};
+      while (is("-")) {
+        advance();
+        ++minus;
+      }
+      std::uint32_t root {primary()};
+      for (; minus > 0; --minus) {
+        std::vector<term_node>& terms {program_.terms_};
+        // A minus before an integer is part of it.
+        if (terms[root].op == term_op::value && program_.symbols_.kind(terms[root].value) == symbol_kind::number) {
+          const std::int64_t v {program_.symbols_.value(terms[root].value)};
+          if (v != std::numeric_limits<std::int64_t>::min()) {
+            terms[root].value = program_.symbols_.number(-v);
+            continue;
+          }
+        }
+        root = push_operator(term_op::negate, 1);
+      }
+      return root;
+    }
+
+    constexpr std::uint32_t push_value(symbol s)
+    {
+      program_.terms_.push_back({.op = term_op::value, .size = 1, .arity = 0, .value = s});
+      return static_cast<std::uint32_t>(program_.terms_.size() - 1);
+    }
+
+    constexpr std::uint32_t variable(std::string_view name)
+    {
+      std::uint32_t index {static_cast<std::uint32_t>(names_.size())};
+      if (name != "_") {
+        for (std::size_t k {0}; k < names_.size(); ++k) {
+          if (names_[k] == name) {
+            index = static_cast<std::uint32_t>(k);
+          }
+        }
+      }
+      if (index == names_.size()) {
+        names_.emplace_back(name);
+      }
+      program_.terms_.push_back({.op = term_op::variable, .size = 1, .arity = 0, .value = no_symbol, .variable = index, .ground = false});
+      return static_cast<std::uint32_t>(program_.terms_.size() - 1);
+    }
+
+    constexpr std::uint32_t primary()
+    {
+      const detail::token t {current_};
+      switch (t.kind) {
+        case kind::number: {
+            return push_value(program_.symbols_.number(number()));
+          }
+        case kind::string: {
+            advance();
+            return push_value(program_.symbols_.string(unescape(t)));
+          }
+        case kind::variable:
+        case kind::anonymous: {
+            advance();
+            return variable(t.text);
+          }
+        case kind::identifier: {
+            advance();
+            if (!is("(")) {
+              return push_value(program_.symbols_.constant(t.text));
+            }
+            return arguments(program_.symbols_.constant(t.text));
+          }
+        case kind::punctuation: {
+            if (t.text == "(") {
+              return arguments(program_.symbols_.constant(""));
+            }
+            if (t.text == "|") {
+              advance();
+              term();
+              expect("|");
+              return push_operator(term_op::absolute, 1);
+            }
+            break;
+          }
+        default: {
+            break;
+          }
+      }
+      fail("expected a term");
+    }
+
+    // `(t1, ..., tn)` after a function name (or a tuple when `name` is the empty constant), pools included.
+    constexpr std::uint32_t arguments(symbol name)
+    {
+      expect("(");
+      const bool                              tuple          {program_.symbols_.name(name).empty()};
+      std::vector<std::vector<std::uint32_t>> alternatives   {{}};
+      const auto                              first          {static_cast<std::uint32_t>(program_.terms_.size())};
+      bool                                    trailing_comma {false};
+      while (!is(")")) {
+        trailing_comma = false;
+        alternatives.back().push_back(term());
+        if (is(",")) {
+          advance();
+          trailing_comma = true;
+          continue;
+        }
+        if (is(";")) {
+          advance();
+          alternatives.emplace_back();
+          continue;
+        }
+        if (!is(")")) {
+          fail("expected ',', ';' or ')'");
+        }
+      }
+      advance();
+      if (alternatives.size() > 1) {
+        // A pool: the function node below spans every alternative's terms; to_atom expands it.
+        if (tuple) {
+          fail("a pool is allowed only in the arguments of an atom");
+        }
+        std::vector<term_node>& terms {program_.terms_};
+        term_node               n {.op = term_op::function, .size = 1, .arity = 0, .value = name};
+        for (auto k {first}; k < terms.size(); ++k) {
+          n.ground   = n.ground && terms[k].ground;
+          n.multiple = n.multiple || terms[k].multiple;
+        }
+        n.size  = static_cast<std::uint32_t>(terms.size() - first + 1);
+        n.arity = static_cast<std::uint32_t>(alternatives.front().size());
+        terms.push_back(n);
+        const auto root {static_cast<std::uint32_t>(terms.size() - 1)};
+        pools_.emplace_back(root, alternatives);
+        pool_root_ = root;
+        return root;
+      }
+      const auto arity {static_cast<std::uint32_t>(alternatives.front().size())};
+      if (tuple && arity == 1 && !trailing_comma) {
+        // `(t)` is t itself, parenthesised.
+        return alternatives.front().front();
+      }
+      if (arity == 0 && !tuple) {
+        fail("expected an argument");
+      }
+      if (arity == 0) {
+        return push_value(name);
+      }
+      const std::uint32_t root {push_operator(term_op::function, arity)};
+      program_.terms_[root].value = name;
+      return root;
+    }
+
+    [[nodiscard]] constexpr std::string unescape(const detail::token& t) const
+    {
+      std::string out;
+      for (std::size_t k {1}; k + 1 < t.text.size(); ++k) {
+        char c {t.text[k]};
+        if (c == '\\') {
+          ++k;
+          c = t.text[k];
+          if (c == 'n') {
+            c = '\n';
+          }
+          else if (c != '\\' && c != '"') {
+            detail::lexer::fail("unknown escape in a string", t);
+          }
+        }
+        out += c;
+      }
+      return out;
+    }
+
+    program&                                                                       program_;
+    detail::lexer                                                                  lexer_;
+    detail::token                                                                  current_;
+    std::vector<std::string>                                                       names_;
+    std::size_t                                                                    line_      {1};
+    std::vector<std::pair<std::uint32_t, std::vector<std::vector<std::uint32_t>>>> pools_;
+    symbol                                                                         pool_root_ {no_symbol};
+  };
+
+  constexpr void program::consult(std::string_view source)
+  {
+    reader r {*this, source};
+    r.read_all();
+  }
+
+  constexpr void program::define(std::string_view name,
+                                 std::string_view value)
+  {
+    reader       r {*this, value};
+    const symbol v {r.read_ground_term()};
+    r.set_constant(std::string {name}, v);
+    for (const std::string& d : defined_) {
+      if (d == name) {
+        return;
+      }
+    }
+    defined_.emplace_back(name);
+  }
+} // namespace logical::asp
+
+#endif // LOGICAL_ASP_SYNTAX_HPP

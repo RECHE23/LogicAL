@@ -6,6 +6,7 @@
 #ifndef LOGICAL_LOGICAL_HPP
 #define LOGICAL_LOGICAL_HPP
 
+#include "asp/asp.hpp"
 #include "core/core.hpp"
 #include "csp/csp.hpp"
 #include "graph/graph.hpp"

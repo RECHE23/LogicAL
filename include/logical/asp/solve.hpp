@@ -25,7 +25,10 @@
 #include <cstdint>
 #include <span>
 #include <stdexcept>
+#include <functional>
+#include <limits>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -43,6 +46,19 @@ namespace logical::asp {
   };
 
   /*!
+   * \brief The default options of the SAT solver under `answer_set_solver`: Luby restarts with unit 60, as clasp's
+   *        ASP configurations use (alternating focused and stable modes with Glucose restarts takes up to a thousand
+   *        times more conflicts on structured answer set programs such as the n-queens).
+   */
+  [[nodiscard]] constexpr sat::solver_options answer_set_options() noexcept
+  {
+    sat::solver_options o {};
+    o.restarts  = sat::restart_policy::luby;
+    o.luby_unit = 60;
+    return o;
+  }
+
+  /*!
    * \brief Finds the answer sets of a ground program one after the other.
    */
   class answer_set_solver
@@ -57,7 +73,7 @@ namespace logical::asp {
      *         positively on each other), which this solver does not handle yet.
      */
     constexpr explicit answer_set_solver(ground_program             program,
-                                         const sat::solver_options& options = {})
+                                         const sat::solver_options& options = answer_set_options())
       : program_ {std::move(program)}, sat_ {options}
     {
       build();
@@ -81,25 +97,78 @@ namespace logical::asp {
           return status::unsatisfiable;
         }
       }
-      for (;;) {
-        const status s {sat_.solve(std::span<const sat::literal> {}, sat::unlimited, stop)};
-        if (s != status::satisfiable) {
-          exhausted_ = s == status::unsatisfiable;
-          return s;
-        }
-        ++stats_.models;
-        if (founded()) {
-          ++stats_.answers;
-          found_ = true;
-          return status::satisfiable;
-        }
+      const status s {search({}, stop)};
+      exhausted_ = s == status::unsatisfiable;
+      found_     = s == status::satisfiable;
+      return s;
+    }
+
+    /*!
+     * \brief Looks for an optimal answer set: the least cost at the highest priority, then at the next, and so on
+     *        (lexicographically), by linear search on bounds of each priority's cost.
+     *
+     *        Without an objective it finds one answer set. Each improving answer set replaces `answer()`. Use it
+     *        once, instead of `next`.
+     * \param stop A pointer to an atomic<bool> stop flag, or nullptr if no flag.
+     * \return `satisfiable` with an optimal `answer()` and `costs()`; `unsatisfiable` when there is no answer set;
+     *         `unknown` when stopped (`answer()` and `costs()` then hold the best answer set found, if any).
+     */
+    constexpr status minimise(stop_flag stop = nullptr)
+    {
+      if (exhausted_) {
+        return status::unsatisfiable;
       }
+      const status first {search({}, stop)};
+      if (first != status::satisfiable) {
+        exhausted_ = first == status::unsatisfiable;
+        return first;
+      }
+      for (std::size_t level {0}; level < levels_.size(); ++level) {
+        for (;;) {
+          if (costs_[level] == std::numeric_limits<std::int64_t>::min()) {
+            break;
+          }
+          const sat::literal                    a {fresh()};
+          const std::vector<sat::literal> assumptions {a};
+          bound(level, costs_[level] - 1, &a);
+          const status s {search(assumptions, stop)};
+          sat_.add_clause({~a}); // retire the trial bound
+          if (s == status::unknown) {
+            return s;
+          }
+          if (s == status::unsatisfiable) {
+            break;
+          }
+        }
+        // The best cost at this level is optimal: keep it for good, then go down a level.
+        bound(level, costs_[level], nullptr);
+      }
+      optimal_ = true;
+      return status::satisfiable;
+    }
+
+    //! \brief The costs of the answer set found last, from the highest priority down (empty without objective).
+    [[nodiscard]] constexpr const std::vector<std::int64_t>& costs() const noexcept
+    {
+      return costs_;
+    }
+
+    //! \brief The priorities of the objective, highest first (as `costs()` lists them).
+    [[nodiscard]] constexpr const std::vector<std::int64_t>& priorities() const noexcept
+    {
+      return levels_;
+    }
+
+    //! \brief Whether `minimise` proved the answer set it found optimal.
+    [[nodiscard]] constexpr bool optimal() const noexcept
+    {
+      return optimal_;
     }
 
     //! \brief Whether atom `a` (of the ground program) holds in the answer set found last.
     [[nodiscard]] constexpr bool holds(std::uint32_t a) const
     {
-      return sat_.model().at(a);
+      return model_.at(a);
     }
 
     //! \brief The shown atoms of the answer set found last, as text, sorted.
@@ -110,7 +179,7 @@ namespace logical::asp {
         out.push_back(program_.to_string(s));
       }
       for (std::uint32_t a {0}; a < program_.atom_count(); ++a) {
-        if (program_.shown(a) && sat_.model().at(a)) {
+        if (program_.shown(a) && model_.at(a)) {
           out.push_back(program_.to_string(program_.atom(a)));
         }
       }
@@ -122,6 +191,12 @@ namespace logical::asp {
     [[nodiscard]] constexpr const answer_set_statistics& stats() const noexcept
     {
       return stats_;
+    }
+
+    //! \brief The counters of the underlying SAT solver.
+    [[nodiscard]] constexpr const sat::statistics& sat_statistics() const noexcept
+    {
+      return sat_.stats();
     }
 
     //! \brief Whether the program is tight (no positive cycle among its atoms): no unfounded set check needed.
@@ -152,6 +227,240 @@ namespace logical::asp {
     constexpr sat::literal fresh()
     {
       return sat::literal::positive(sat_.new_var());
+    }
+
+    // Models of the completion under `assumptions` until one is an answer set (loop nogoods added on the way).
+    constexpr status search(const std::vector<sat::literal>& assumptions,
+                            stop_flag                        stop)
+    {
+      for (;;) {
+        const status s {sat_.solve(std::span<const sat::literal> {assumptions}, sat::unlimited, stop)};
+        if (s != status::satisfiable) {
+          return s;
+        }
+        ++stats_.models;
+        if (founded()) {
+          ++stats_.answers;
+          const std::vector<bool>& m {sat_.model()};
+          model_.assign(m.begin(), m.begin() + static_cast<std::ptrdiff_t>(program_.atom_count()));
+          costs_.assign(levels_.size(), 0);
+          for (const auto& [level, weight, l] : objective_) {
+            if (m[l.var()] != l.sign()) {
+              costs_[level] += weight;
+            }
+          }
+          return status::satisfiable;
+        }
+      }
+    }
+
+    // The literal that holds exactly when every literal of `literals` holds.
+    constexpr sat::literal all_of(std::vector<sat::literal> literals)
+    {
+      return body_literal(std::move(literals));
+    }
+
+    // The literal that holds exactly when some literal of `literals` holds.
+    constexpr sat::literal any_of(std::vector<sat::literal> literals)
+    {
+      for (sat::literal& l : literals) {
+        l = ~l;
+      }
+      return ~body_literal(std::move(literals));
+    }
+
+    constexpr sat::literal constant(bool value)
+    {
+      const sat::literal t {body_literal({})};
+      return value ? t : ~t;
+    }
+
+    // The literals of a ground body (atoms and aggregates).
+    constexpr std::vector<sat::literal> literals_of(const ground_body& b)
+    {
+      std::vector<sat::literal> out;
+      out.reserve(b.positive.size() + b.double_negative.size() + b.negative.size() + b.aggregates.size() + b.negated_aggregates.size());
+      for (const std::uint32_t p : b.positive) {
+        out.push_back(sat::literal::positive(p));
+      }
+      for (const std::uint32_t p : b.double_negative) {
+        out.push_back(sat::literal::positive(p));
+      }
+      for (const std::uint32_t p : b.negative) {
+        out.push_back(sat::literal::negative(p));
+      }
+      for (const std::uint32_t x : b.aggregates) {
+        out.push_back(aggregate_literal(x));
+      }
+      for (const std::uint32_t x : b.negated_aggregates) {
+        out.push_back(~aggregate_literal(x));
+      }
+      return out;
+    }
+
+    static constexpr std::uint64_t add_checked(std::uint64_t a,
+                                               std::uint64_t b)
+    {
+      if (b > std::numeric_limits<std::uint64_t>::max() / 4 || a > (std::numeric_limits<std::uint64_t>::max() / 4) - b) {
+        throw std::overflow_error("logical::asp: aggregate or objective weights too large");
+      }
+      return a + b;
+    }
+
+    static constexpr std::uint64_t magnitude(std::int64_t w) noexcept
+    {
+      return w < 0 ? 0U - static_cast<std::uint64_t>(w) : static_cast<std::uint64_t>(w);
+    }
+
+    // The literal that holds exactly when `sum w_i * l_i >= k`, by two native constraints.
+    constexpr sat::literal at_least(const std::vector<std::pair<std::int64_t, sat::literal>>& terms,
+                                    std::int64_t                                             k)
+    {
+      // A negative weight: w * l = |w| * ~l - |w|, so the degree grows by |w|.
+      std::vector<std::pair<std::uint64_t, sat::literal>> positive;
+      positive.reserve(terms.size() + 1);
+      std::uint64_t shift {0};
+      std::uint64_t total {0};
+      for (const auto& [w, l] : terms) {
+        if (w == 0) {
+          continue;
+        }
+        const std::uint64_t m {magnitude(w)};
+        positive.emplace_back(m, w > 0 ? l : ~l);
+        total = add_checked(total, m);
+        if (w < 0) {
+          shift = add_checked(shift, m);
+        }
+      }
+      const std::uint64_t mk {magnitude(k)};
+      if (k < 0 && mk >= shift) {
+        return constant(true);
+      }
+      const std::uint64_t degree {k < 0 ? shift - mk : add_checked(shift, mk)};
+      if (degree == 0) {
+        return constant(true);
+      }
+      if (degree > total) {
+        return constant(false);
+      }
+      const sat::literal                                  r {fresh()};
+      std::vector<std::pair<std::uint64_t, sat::literal>> forward {positive};
+      forward.emplace_back(degree, ~r);
+      sat_.add_pb(forward, degree);
+      // not r -> sum <= degree - 1, that is: the complements sum to at least total - degree + 1.
+      const std::uint64_t                                 back {total - degree + 1};
+      std::vector<std::pair<std::uint64_t, sat::literal>> backward;
+      backward.reserve(positive.size() + 1);
+      for (const auto& [c, l] : positive) {
+        backward.emplace_back(c, ~l);
+      }
+      backward.emplace_back(back, r);
+      sat_.add_pb(backward, back);
+      return r;
+    }
+
+    // The literal of `value >= v` for a #min or #max aggregate over `terms` (weight, condition).
+    constexpr sat::literal extreme_at_least(aggregate_function                                        function,
+                                            const std::vector<std::pair<std::int64_t, sat::literal>>& terms,
+                                            std::int64_t                                              v)
+    {
+      std::vector<sat::literal> picked;
+      if (function == aggregate_function::max) {
+        // #max >= v: some element of weight >= v holds (#inf when empty, below every v but #inf itself).
+        if (v == std::numeric_limits<std::int64_t>::min()) {
+          return constant(true);
+        }
+        for (const auto& [w, l] : terms) {
+          if (w >= v) {
+            picked.push_back(l);
+          }
+        }
+        return any_of(picked);
+      }
+      // #min >= v: no element below v holds (#sup when empty).
+      for (const auto& [w, l] : terms) {
+        if (w < v) {
+          picked.push_back(~l);
+        }
+      }
+      return all_of(picked);
+    }
+
+    // The literal of ground aggregate `x`, created on first use.
+    constexpr sat::literal aggregate_literal(std::uint32_t x)
+    {
+      if (aggregate_literals_.size() <= x) {
+        aggregate_literals_.resize(x + 1, std::pair<bool, sat::literal> {false, sat::literal {}});
+      }
+      if (aggregate_literals_[x].first) {
+        return aggregate_literals_[x].second;
+      }
+      const ground_aggregate&                            g {program_.aggregates()[x]};
+      std::vector<std::pair<std::int64_t, sat::literal>> terms;
+      terms.reserve(g.elements.size());
+      for (const ground_element& e : g.elements) {
+        if (g.function == aggregate_function::sum_plus && e.weight < 0) {
+          continue;
+        }
+        std::vector<sat::literal> conditions;
+        conditions.reserve(e.conditions.size());
+        for (const ground_body& c : e.conditions) {
+          conditions.push_back(all_of(literals_of(c)));
+        }
+        terms.emplace_back(g.function == aggregate_function::count ? 1 : e.weight, any_of(conditions));
+      }
+      const bool extreme {g.function == aggregate_function::min || g.function == aggregate_function::max};
+      const auto ge = [&](std::int64_t v) {
+                        return extreme ? extreme_at_least(g.function, terms, v) : at_least(terms, v);
+                      };
+      const auto le = [&](std::int64_t v) {
+                        return v == std::numeric_limits<std::int64_t>::max() ? constant(true) : ~ge(v + 1);
+                      };
+      std::vector<sat::literal> guards;
+      for (const ground_guard& guard : g.guards) {
+        switch (guard.op) {
+          case comparison::greater_equal: {
+            guards.push_back(ge(guard.bound));
+            break;
+          }
+          case comparison::less_equal: {
+            guards.push_back(le(guard.bound));
+            break;
+          }
+          case comparison::equal: {
+            guards.push_back(all_of({ge(guard.bound), le(guard.bound)}));
+            break;
+          }
+          default: {
+            guards.push_back(~all_of({ge(guard.bound), le(guard.bound)}));
+            break;
+          }
+        }
+      }
+      const sat::literal l {all_of(guards)};
+      aggregate_literals_[x] = {true, l};
+      return l;
+    }
+
+    // Adds `cost(level) <= limit`, under the activation literal `*a` when given.
+    constexpr void bound(std::size_t         level,
+                         std::int64_t        limit,
+                         const sat::literal* a)
+    {
+      std::vector<std::pair<std::int64_t, sat::literal>> terms;
+      for (const auto& [l, weight, literal] : objective_) {
+        if (l == level) {
+          terms.emplace_back(weight == std::numeric_limits<std::int64_t>::min() ? std::numeric_limits<std::int64_t>::max() : -weight, literal);
+        }
+      }
+      // cost <= limit, that is -cost >= -limit.
+      const sat::literal holds {limit == std::numeric_limits<std::int64_t>::min() ? constant(false) : at_least(terms, -limit)};
+      if (a == nullptr) {
+        sat_.add_clause({holds});
+      }
+      else {
+        sat_.add_clause({~*a, holds});
+      }
     }
 
     // The variable of a body: one per distinct literal set; a single literal stands for itself.
@@ -205,9 +514,24 @@ namespace logical::asp {
       }
       // Positive dependency graph: head atom -> positive body atom.
       std::vector<graph::edge> arcs;
-      for (const ground_rule& r : program_.rules()) {
+      // The atoms an aggregate of a rule's body reads count as positive dependencies (an over-approximation).
+      std::vector<std::vector<std::uint32_t>> through(program_.rules().size());
+      for (std::uint32_t k {0}; k < program_.rules().size(); ++k) {
+        const ground_rule& r {program_.rules()[k]};
+        for (const std::uint32_t x : r.aggregates) {
+          for (const ground_element& e : program_.aggregates()[x].elements) {
+            for (const ground_body& c : e.conditions) {
+              for (const std::vector<std::uint32_t>* list : {&c.positive, &c.negative, &c.double_negative}) {
+                through[k].insert(through[k].end(), list->begin(), list->end());
+              }
+            }
+          }
+        }
         for (const std::uint32_t h : r.head) {
           for (const std::uint32_t p : r.positive) {
+            arcs.emplace_back(h, p);
+          }
+          for (const std::uint32_t p : through[k]) {
             arcs.emplace_back(h, p);
           }
         }
@@ -225,19 +549,23 @@ namespace logical::asp {
           ++cyclic_count_;
         }
       }
+      for (std::uint32_t k {0}; k < program_.rules().size(); ++k) {
+        for (const std::uint32_t h : program_.rules()[k].head) {
+          for (const std::uint32_t p : through[k]) {
+            if (p == h || (component_[h] != no_symbol && component_[h] == component_[p])) {
+              throw std::invalid_argument("logical::asp: an aggregate or conditional literal in a positive cycle is not supported yet");
+            }
+          }
+        }
+      }
       // A rule `a :- a, ...` never supports `a`: it is left out of the atom's supports below.
       for (const ground_rule& r : program_.rules()) {
-        std::vector<sat::literal> literals;
-        literals.reserve(r.positive.size() + r.double_negative.size() + r.negative.size());
-        for (const std::uint32_t p : r.positive) {
-          literals.push_back(sat::literal::positive(p));
-        }
-        for (const std::uint32_t p : r.double_negative) {
-          literals.push_back(sat::literal::positive(p));
-        }
-        for (const std::uint32_t p : r.negative) {
-          literals.push_back(sat::literal::negative(p));
-        }
+        const ground_body         b {.positive           = r.positive,
+                                     .negative           = r.negative,
+                                     .double_negative    = r.double_negative,
+                                     .aggregates         = r.aggregates,
+                                     .negated_aggregates = r.negated_aggregates};
+        const std::vector<sat::literal> literals {literals_of(b)};
         if (r.head.empty() && !r.choice) {
           sat_.add_clause(negated(body_literal(literals)));
           continue;
@@ -283,6 +611,23 @@ namespace logical::asp {
         clause.insert(clause.end(), supports[a].begin(), supports[a].end());
         sat_.add_clause(clause);
         sat_.freeze(a); // blocking clauses and loop nogoods name atoms
+      }
+      // The objective: one literal per term, its priority's rank (highest first) as level.
+      for (const ground_minimize& m : program_.objective()) {
+        levels_.push_back(m.priority);
+      }
+      std::ranges::sort(levels_, std::ranges::greater {});
+      levels_.erase(std::ranges::unique(levels_).begin(), levels_.end());
+      for (const ground_minimize& m : program_.objective()) {
+        std::vector<sat::literal> conditions;
+        conditions.reserve(m.conditions.size());
+        for (const ground_body& c : m.conditions) {
+          conditions.push_back(all_of(literals_of(c)));
+        }
+        const auto level {static_cast<std::size_t>(std::ranges::find(levels_, m.priority) - levels_.begin())};
+        const sat::literal l {any_of(conditions)};
+        sat_.freeze(l.var()); // the cost bounds name it
+        objective_.emplace_back(level, m.weight, l);
       }
       // Unfounded set bookkeeping.
       watches_.assign(n, {});
@@ -417,7 +762,7 @@ namespace logical::asp {
     {
       std::vector<sat::literal> clause;
       for (std::uint32_t a {0}; a < program_.atom_count(); ++a) {
-        clause.push_back(sat::literal::make(a, sat_.model()[a]));
+        clause.push_back(sat::literal::make(a, model_[a]));
       }
       if (clause.empty() || !sat_.add_clause(clause)) {
         exhausted_ = true;
@@ -438,6 +783,13 @@ namespace logical::asp {
     std::vector<std::vector<std::uint32_t>> watches_;
     std::vector<std::vector<std::uint32_t>> by_head_;
     answer_set_statistics                   stats_;
+    std::vector<std::pair<bool, sat::literal>> aggregate_literals_;
+    std::vector<std::int64_t>               levels_;
+    std::vector<std::tuple<std::size_t, std::int64_t, sat::literal>> objective_;
+    std::vector<std::int64_t>               costs_;
+    std::vector<bool>                       model_;
+    bool                                    has_answer_ {false};
+    bool                                    optimal_ {false};
     bool                                    found_     {false};
     bool                                    exhausted_ {false};
   };

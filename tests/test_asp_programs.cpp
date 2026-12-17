@@ -144,6 +144,6 @@ TEST(asp_errors)
   EXPECT_THROWS((void)ground(program {"p(X) :- not q(X)."}), std::invalid_argument);
   EXPECT_THROWS((void)ground(program {"p(X) :- q(Y)."}), std::invalid_argument);
   EXPECT_THROWS((void)program {"p(1"}, parse_error);
-  EXPECT_THROWS((void)program {"p :- #count{X : q(X)} > 1."}, parse_error);
+  EXPECT_THROWS((void)program {"p :- #count{X : q(X) > 1."}, parse_error);
   EXPECT_THROWS((void)answer_set_solver {ground(program {"a ; b. a :- b. b :- a."})}, std::invalid_argument);
 }

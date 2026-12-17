@@ -2,8 +2,8 @@
  * \file symbol.hpp
  * \brief Ground terms of answer set programs, hash-consed: integers, constants, strings and function terms (tuples
  *        are function terms with an empty name), each a 32-bit `symbol` into a `symbol_store`, so that two equal
- *        terms have the same id. Terms are ordered as clingo orders them: integers, then constants, then strings,
- *        then function terms by arity, name and arguments.
+ *        terms have the same id. Terms are ordered as clingo orders them: `#inf`, integers, constants, strings,
+ *        function terms by arity, name and arguments, then `#sup`.
  */
 #ifndef LOGICAL_ASP_SYMBOL_HPP
 #define LOGICAL_ASP_SYMBOL_HPP
@@ -29,10 +29,12 @@ namespace logical::asp {
   //! \brief The kinds of ground terms, in the order clingo sorts them.
   enum class symbol_kind : std::uint8_t
   {
+    infimum,  //!< `#inf`, below every other term.
     number,   //!< A 64-bit integer.
     constant, //!< A symbolic constant (`a`, `blue`), or the empty tuple `()`.
     string,   //!< A quoted string.
     function, //!< A function term `f(t1, ..., tn)` or a tuple `(t1, ..., tn)`, n >= 1.
+    supremum, //!< `#sup`, above every other term.
   };
 
   namespace detail {
@@ -148,6 +150,17 @@ namespace logical::asp {
       return s != no_symbol ? s : add(h, {.kind = symbol_kind::number, .value = value});
     }
 
+    //! \brief `#inf` (when `top` is false) or `#sup`.
+    constexpr symbol extreme(bool top)
+    {
+      const symbol_kind   kind {top ? symbol_kind::supremum : symbol_kind::infimum};
+      const std::uint64_t h    {detail::mix(top ? 5 : 4, 0)};
+      const symbol        s    {table_.find(h, [&](symbol c) {
+                                              return entries_[c].kind == kind;
+                                            })};
+      return s != no_symbol ? s : add(h, {.kind = kind});
+    }
+
     //! \brief The constant `name` (the empty tuple `()` when `name` is empty).
     constexpr symbol constant(std::string_view name)
     {
@@ -213,11 +226,12 @@ namespace logical::asp {
       return entries_.at(s).value;
     }
 
-    //! \brief The name of the constant or function `s`, or the text of the string `s` (empty for an integer).
+    //! \brief The name of the constant or function `s`, or the text of the string `s` (empty for other kinds).
     [[nodiscard]] constexpr std::string_view name(symbol s) const
     {
       const entry& e {entries_.at(s)};
-      return e.kind == symbol_kind::number ? std::string_view {} : std::string_view {names_[e.name]};
+      const bool   named {e.kind == symbol_kind::constant || e.kind == symbol_kind::string || e.kind == symbol_kind::function};
+      return named ? std::string_view {names_[e.name]} : std::string_view {};
     }
 
     //! \brief The interned id of the name or text of `s` (equal names have equal ids).
@@ -350,6 +364,9 @@ namespace logical::asp {
     {
       if (e.kind == symbol_kind::number) {
         append_integer(out, e.value);
+      }
+      else if (e.kind == symbol_kind::infimum || e.kind == symbol_kind::supremum) {
+        out += e.kind == symbol_kind::infimum ? "#inf" : "#sup";
       }
       else if (e.kind == symbol_kind::string) {
         out += '"';

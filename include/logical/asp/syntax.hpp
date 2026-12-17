@@ -134,25 +134,104 @@ namespace logical::asp {
     double_negative, //!< `not not a`
   };
 
-  //! \brief A body literal: a signed atom, or a comparison.
-  struct literal_syntax
+  //! \brief The aggregate functions.
+  enum class aggregate_function : std::uint8_t
   {
-    bool          is_comparison {false};                  //!< A comparison rather than an atom.
-    literal_sign  sign          {literal_sign::positive}; //!< The sign of an atom.
-    atom_syntax   atom;                                   //!< The atom.
-    comparison    op            {comparison::equal};      //!< The comparison.
-    std::uint32_t left          {0};                      //!< The comparison's left term.
-    std::uint32_t right         {0};                      //!< The comparison's right term.
+    count,    //!< `#count`: the number of distinct tuples.
+    sum,      //!< `#sum`: the sum of the first terms (integers) of the distinct tuples.
+    sum_plus, //!< `#sum+`: as `#sum`, over the positive first terms only.
+    min,      //!< `#min`: the least first term (`#sup` when empty).
+    max,      //!< `#max`: the greatest first term (`#inf` when empty).
   };
 
-  //! \brief A rule: a head (empty for an integrity constraint; several atoms for a disjunction) and a body.
+  //! \brief A bound of an aggregate: `aggregate op term`.
+  struct guard_syntax
+  {
+    comparison    op   {comparison::equal}; //!< The comparison, with the aggregate on its left.
+    std::uint32_t term {0};                 //!< The bound.
+  };
+
+  struct literal_syntax;
+
+  /*!
+   * \brief An element `t1, ..., tn : L1, ..., Lm` of an aggregate: a tuple counted once when some instance of its
+   *        condition holds. In a set aggregate `{ L : C }` the tuple is the literal `L` itself (`literal_tuple`).
+   */
+  struct aggregate_element_syntax
+  {
+    std::vector<std::uint32_t>  terms;                 //!< The tuple.
+    std::vector<literal_syntax> condition;             //!< The condition.
+    bool                        literal_tuple {false}; //!< The tuple is the condition's first literal.
+  };
+
+  //! \brief An aggregate `#count{...} >= 2`: its function, elements and bounds.
+  struct aggregate_syntax
+  {
+    aggregate_function                    function {aggregate_function::count}; //!< The function.
+    std::vector<aggregate_element_syntax> elements;                             //!< The elements.
+    std::vector<guard_syntax>             guards;                               //!< The bounds (none: true).
+  };
+
+  //! \brief The kinds of body literals.
+  enum class literal_kind : std::uint8_t
+  {
+    atom,        //!< A signed atom.
+    comparison,  //!< A comparison of two terms.
+    aggregate,   //!< A signed aggregate.
+    conditional, //!< `L : C`: the signed atom holds for every instance of the condition `C`.
+  };
+
+  //! \brief A body literal: a signed atom, a comparison, a signed aggregate, or a conditional literal.
+  struct literal_syntax
+  {
+    literal_kind                kind  {literal_kind::atom};     //!< What it is.
+    literal_sign                sign  {literal_sign::positive}; //!< The sign of an atom or aggregate.
+    atom_syntax                 atom;                           //!< The atom.
+    comparison                  op    {comparison::equal};      //!< The comparison.
+    std::uint32_t               left  {0};                      //!< The comparison's left term.
+    std::uint32_t               right {0};                      //!< The comparison's right term.
+    aggregate_syntax            aggregate;                      //!< The aggregate.
+    std::vector<literal_syntax> condition;                      //!< The condition of a conditional literal.
+  };
+
+  //! \brief An element `a : C` of a choice rule's head.
+  struct choice_element_syntax
+  {
+    atom_syntax                 atom;      //!< The atom that may be chosen.
+    std::vector<literal_syntax> condition; //!< When it may be.
+  };
+
+  /*!
+   * \brief A rule: a head (empty for an integrity constraint; several atoms for a disjunction; elements for a choice
+   *        rule `l { a : C ; b } u :- body.`) and a body.
+   */
   struct rule_syntax
   {
-    std::vector<atom_syntax>    head;          //!< The head atoms, read as a disjunction.
-    std::vector<literal_syntax> body;          //!< The body literals, read as a conjunction.
-    std::uint32_t               variables {0}; //!< Its variables, numbered from 0.
-    std::vector<std::string>    names;         //!< Per variable, its name (`_` for an anonymous one).
-    std::size_t                 line      {0}; //!< Where it starts.
+    std::vector<atom_syntax>           head;           //!< The head atoms, read as a disjunction.
+    std::vector<literal_syntax>        body;           //!< The body literals, read as a conjunction.
+    std::uint32_t                      variables {0};  //!< Its variables, numbered from 0.
+    std::vector<std::string>           names;          //!< Per variable, its name (`_` for an anonymous one).
+    std::size_t                        line      {0};  //!< Where it starts.
+    bool                               choice {false}; //!< A choice rule.
+    std::vector<choice_element_syntax> choices;        //!< The elements of a choice rule.
+    std::vector<guard_syntax>          guards;         //!< The bounds of a choice rule, on the count of chosen atoms.
+  };
+
+  /*!
+   * \brief One term of an objective: `w@p, t1, ..., tn : C` of a `#minimize` or `#maximize` statement, or a weak
+   *        constraint `:~ C. [w@p, t1, ..., tn]`. Each distinct `(w, p, t1, ..., tn)` whose condition holds adds `w`
+   *        to the cost at priority `p` (`#maximize` negates `w`).
+   */
+  struct minimize_syntax
+  {
+    std::uint32_t               weight {0};           //!< The weight term.
+    std::uint32_t               priority {no_symbol}; //!< The priority term (no_symbol: 0).
+    std::vector<std::uint32_t>  terms;                //!< The rest of the tuple.
+    std::vector<literal_syntax> condition;            //!< The condition.
+    bool                        maximize {false};     //!< From `#maximize`: the weight counts negated.
+    std::uint32_t               variables {0};        //!< Its variables, numbered from 0.
+    std::vector<std::string>    names;                //!< Per variable, its name.
+    std::size_t                 line {0};             //!< Where it starts.
   };
 
   /*!
@@ -190,6 +269,12 @@ namespace logical::asp {
     [[nodiscard]] constexpr const std::vector<rule_syntax>& rules() const noexcept
     {
       return rules_;
+    }
+
+    //! \brief The objective terms of `#minimize`, `#maximize` and weak constraints.
+    [[nodiscard]] constexpr const std::vector<minimize_syntax>& objective() const noexcept
+    {
+      return objective_;
     }
 
     //! \brief The predicates.
@@ -254,6 +339,7 @@ namespace logical::asp {
     friend class reader;
 
     std::vector<rule_syntax>                    rules_;
+    std::vector<minimize_syntax>                objective_;
     std::vector<predicate>                      predicates_;
     std::vector<term_node>                      terms_;
     symbol_store                                symbols_;
@@ -544,15 +630,24 @@ namespace logical::asp {
         directive();
         return;
       }
-      std::vector<pooled_atom> head;
+      if (is(":~")) {
+        advance();
+        const std::vector<pooled_literal> body {body_literals()};
+        expect(".");
+        expect("[");
+        minimize_syntax m;
+        weight_tuple(m);
+        expect("]");
+        m.condition = plain(body);
+        add_objective(std::move(m));
+        return;
+      }
+      head_syntax head;
       if (is(":-")) {
         advance();
       }
-      else if (is(":~")) {
-        fail("weak constraints are not supported yet");
-      }
       else {
-        head = head_atoms();
+        head = head_part();
         if (is(".")) {
           advance();
           add_rules(head, {});
@@ -565,18 +660,63 @@ namespace logical::asp {
       add_rules(head, body);
     }
 
-    constexpr std::vector<pooled_atom> head_atoms()
+    // A rule head: atoms (a disjunction), or a choice.
+    struct head_syntax
     {
-      if (is("{")) {
-        fail("choice rules are not supported yet");
+      std::vector<pooled_atom>           atoms;
+      bool                               choice {false};
+      std::vector<choice_element_syntax> choices;
+      std::vector<guard_syntax>          guards;
+    };
+
+    [[nodiscard]] static constexpr comparison flipped(comparison op) noexcept
+    {
+      switch (op) {
+        case comparison::less: {
+          return comparison::greater;
+        }
+        case comparison::less_equal: {
+          return comparison::greater_equal;
+        }
+        case comparison::greater: {
+          return comparison::less;
+        }
+        case comparison::greater_equal: {
+          return comparison::less_equal;
+        }
+        default: {
+          return op;
+        }
       }
-      std::vector<pooled_atom> head;
+    }
+
+    constexpr head_syntax head_part()
+    {
+      head_syntax head;
+      if (is("{")) {
+        choice(head);
+        return head;
+      }
       for (;;) {
         const std::uint32_t root {term()};
-        if (current_.kind == kind::punctuation && (is(":") || is("<") || is("<=") || is(">") || is(">=") || is("=") || is("!=") || is("<>"))) {
-          fail("aggregate or conditional heads are not supported yet");
+        comparison          op   {};
+        if (head.atoms.empty() && is("{")) {
+          head.guards.push_back({.op = comparison::greater_equal, .term = root});
+          choice(head);
+          return head;
         }
-        head.push_back(to_atom(root));
+        if (head.atoms.empty() && comparison_operator(op)) {
+          if (!is("{")) {
+            fail("expected '{' after a choice rule's lower bound");
+          }
+          head.guards.push_back({.op = flipped(op), .term = root});
+          choice(head);
+          return head;
+        }
+        if (is(":")) {
+          fail("conditional literals in disjunctive heads are not supported yet");
+        }
+        head.atoms.push_back(to_atom(root));
         if (is(";") || is("|")) {
           advance();
           continue;
@@ -585,11 +725,57 @@ namespace logical::asp {
       }
     }
 
+    // `{ a : C ; b } u` (the lower bound, if any, already read).
+    constexpr void choice(head_syntax& head)
+    {
+      head.choice = true;
+      expect("{");
+      while (!is("}")) {
+        const pooled_atom                 a {to_atom(term())};
+        std::vector<literal_syntax>       condition;
+        if (is(":")) {
+          advance();
+          condition = simple_literals();
+        }
+        for (const std::vector<std::uint32_t>& args : a.alternatives) {
+          head.choices.push_back({.atom = {.predicate = a.predicate, .arguments = args}, .condition = condition});
+        }
+        if (is(";")) {
+          advance();
+        }
+        else if (!is("}")) {
+          fail("expected ';' or '}'");
+        }
+      }
+      advance();
+      comparison op {};
+      if (comparison_operator(op)) {
+        head.guards.push_back({.op = op, .term = term()});
+      }
+      else if (!is(":-") && !is(".")) {
+        head.guards.push_back({.op = comparison::less_equal, .term = term()});
+      }
+    }
+
+    // Literals separated by ',' (atoms, possibly negated, and comparisons): a condition.
+    constexpr std::vector<literal_syntax> simple_literals()
+    {
+      std::vector<literal_syntax> out;
+      for (;;) {
+        const pooled_literal l {body_literal(false)};
+        out.push_back(single(l));
+        if (!is(",")) {
+          return out;
+        }
+        advance();
+      }
+    }
+
     constexpr std::vector<pooled_literal> body_literals()
     {
       std::vector<pooled_literal> body;
       for (;;) {
-        body.push_back(body_literal());
+        body.push_back(body_literal(true));
         if (is(",") || is(";")) {
           advance();
           continue;
@@ -598,7 +784,20 @@ namespace logical::asp {
       }
     }
 
-    constexpr pooled_literal body_literal()
+    [[nodiscard]] constexpr bool aggregate_start() const
+    {
+      if (is("{")) {
+        return true;
+      }
+      if (current_.kind != kind::directive) {
+        return false;
+      }
+      const std::string_view t {current_.text};
+      return t == "#count" || t == "#sum" || t == "#sum+" || t == "#min" || t == "#max";
+    }
+
+    // A body literal; `full` allows aggregates and conditional literals.
+    constexpr pooled_literal body_literal(bool full)
     {
       pooled_literal l;
       if (current_.kind == kind::identifier && current_.text == "not") {
@@ -609,29 +808,179 @@ namespace logical::asp {
           l.literal.sign = literal_sign::double_negative;
         }
       }
-      if (current_.kind == kind::directive) {
-        fail("aggregates are not supported yet");
+      if (aggregate_start()) {
+        if (!full) {
+          fail("an aggregate is not allowed here");
+        }
+        aggregate(l.literal, {});
+        return l;
       }
       const std::uint32_t left {term()};
       comparison          op   {};
+      if (aggregate_start()) {
+        // `l #agg{...}`, `l {...}`: a lower bound without an operator.
+        if (!full) {
+          fail("an aggregate is not allowed here");
+        }
+        aggregate(l.literal, {{.op = comparison::greater_equal, .term = left}});
+        return l;
+      }
       if (comparison_operator(op)) {
+        if (aggregate_start()) {
+          if (!full) {
+            fail("an aggregate is not allowed here");
+          }
+          aggregate(l.literal, {{.op = flipped(op), .term = left}});
+          return l;
+        }
         if (l.literal.sign != literal_sign::positive) {
-          fail("'not' applies to atoms only");
+          fail("'not' applies to atoms and aggregates only");
         }
-        if (current_.kind == kind::directive) {
-          fail("aggregates are not supported yet");
-        }
-        l.literal.is_comparison = true;
-        l.literal.op            = op;
-        l.literal.left          = left;
-        l.literal.right         = term();
+        l.literal.kind  = literal_kind::comparison;
+        l.literal.op    = op;
+        l.literal.left  = left;
+        l.literal.right = term();
         if (pool_root_ != no_symbol) {
           fail("a pool is allowed only in the arguments of an atom");
         }
         return l;
       }
       l.atom = to_atom(left);
+      if (full && is(":")) {
+        advance();
+        l.literal.kind      = literal_kind::conditional;
+        l.literal.atom      = only(l.atom);
+        l.literal.condition = simple_literals();
+      }
       return l;
+    }
+
+    // An aggregate `#f{ ... } op u` with the bounds read before it.
+    constexpr void aggregate(literal_syntax&           l,
+                             std::vector<guard_syntax> guards)
+    {
+      l.kind = literal_kind::aggregate;
+      aggregate_syntax& a {l.aggregate};
+      const bool        set {is("{")};
+      if (!set) {
+        const std::string_view f {current_.text};
+        if (f == "#count") {
+          a.function = aggregate_function::count;
+        }
+        else if (f == "#sum") {
+          a.function = aggregate_function::sum;
+        }
+        else if (f == "#sum+") {
+          a.function = aggregate_function::sum_plus;
+        }
+        else if (f == "#min") {
+          a.function = aggregate_function::min;
+        }
+        else {
+          a.function = aggregate_function::max;
+        }
+        advance();
+      }
+      expect("{");
+      while (!is("}")) {
+        aggregate_element_syntax e;
+        if (set) {
+          // `{ L : C }`: the literal is the tuple and the first conjunct of the condition.
+          e.literal_tuple = true;
+          e.condition.push_back(single(body_literal(false)));
+          if (e.condition.front().kind != literal_kind::atom) {
+            fail("expected a literal");
+          }
+        }
+        else if (!is(":")) {
+          for (;;) {
+            e.terms.push_back(term());
+            if (pool_root_ != no_symbol) {
+              fail("a pool is allowed only in the arguments of an atom");
+            }
+            if (!is(",")) {
+              break;
+            }
+            advance();
+          }
+        }
+        if (is(":")) {
+          advance();
+          for (literal_syntax& c : simple_literals()) {
+            e.condition.push_back(std::move(c));
+          }
+        }
+        a.elements.push_back(std::move(e));
+        if (is(";")) {
+          advance();
+        }
+        else if (!is("}")) {
+          fail("expected ';' or '}'");
+        }
+      }
+      advance();
+      comparison op {};
+      if (comparison_operator(op)) {
+        guards.push_back({.op = op, .term = term()});
+      }
+      else if (!is(",") && !is(";") && !is(".") && !is(":") && !is("|") && !is(":-")) {
+        guards.push_back({.op = comparison::less_equal, .term = term()}); // `#agg{...} u`
+      }
+      a.guards = std::move(guards);
+    }
+
+    // `w@p, t1, ..., tn` of a weak constraint or objective element.
+    constexpr void weight_tuple(minimize_syntax& m)
+    {
+      m.weight = term();
+      if (is("@")) {
+        advance();
+        m.priority = term();
+      }
+      while (is(",")) {
+        advance();
+        m.terms.push_back(term());
+      }
+      if (pool_root_ != no_symbol) {
+        fail("a pool is allowed only in the arguments of an atom");
+      }
+    }
+
+    constexpr void add_objective(minimize_syntax m)
+    {
+      m.variables = static_cast<std::uint32_t>(names_.size());
+      m.names     = names_;
+      m.line      = line_;
+      program_.objective_.push_back(std::move(m));
+      pools_.clear();
+    }
+
+    // The atom of a literal without pools.
+    [[nodiscard]] constexpr atom_syntax only(const pooled_atom& a) const
+    {
+      if (a.alternatives.size() != 1) {
+        fail("a pool is not allowed here");
+      }
+      return {.predicate = a.predicate, .arguments = a.alternatives.front()};
+    }
+
+    [[nodiscard]] constexpr literal_syntax single(const pooled_literal& l) const
+    {
+      literal_syntax out {l.literal};
+      if (out.kind == literal_kind::atom) {
+        out.atom = only(l.atom);
+      }
+      return out;
+    }
+
+    [[nodiscard]] constexpr std::vector<literal_syntax> plain(const std::vector<pooled_literal>& body) const
+    {
+      std::vector<literal_syntax> out;
+      out.reserve(body.size());
+      for (const pooled_literal& l : body) {
+        out.push_back(single(l));
+      }
+      return out;
     }
 
     constexpr bool comparison_operator(comparison& op)
@@ -728,7 +1077,7 @@ namespace logical::asp {
       return out;
     }
 
-    constexpr void add_rules(const std::vector<pooled_atom>&    head,
+    constexpr void add_rules(const head_syntax&                 parts,
                              const std::vector<pooled_literal>& body)
     {
       if (pool_root_ != no_symbol) {
@@ -736,10 +1085,14 @@ namespace logical::asp {
       }
       // One rule per combination of alternatives: a head pool gives one rule per head alternative only when the
       // head is a single atom (a fact or normal rule); in a disjunction each alternative is one more disjunct.
-      rule_syntax base;
+      const std::vector<pooled_atom>& head {parts.atoms};
+      rule_syntax                     base;
       base.line      = line_;
       base.variables = static_cast<std::uint32_t>(names_.size());
       base.names     = names_;
+      base.choice    = parts.choice;
+      base.choices   = parts.choices;
+      base.guards    = parts.guards;
       for (const pooled_atom& a : head) {
         if (head.size() > 1) {
           for (const std::vector<std::uint32_t>& args : a.alternatives) {
@@ -760,7 +1113,7 @@ namespace logical::asp {
       for (const pooled_literal& l : body) {
         std::vector<rule_syntax> expanded;
         for (const rule_syntax& r : rules) {
-          if (l.literal.is_comparison) {
+          if (l.literal.kind != literal_kind::atom) {
             expanded.push_back(r);
             expanded.back().body.push_back(l.literal);
             continue;
@@ -826,6 +1179,30 @@ namespace logical::asp {
           }
         }
         set_constant(constant_name, value);
+        return;
+      }
+      if (name == "#minimize" || name == "#minimise" || name == "#maximize" || name == "#maximise") {
+        const bool maximize {name.starts_with("#max")};
+        advance();
+        expect("{");
+        while (!is("}")) {
+          minimize_syntax m;
+          m.maximize = maximize;
+          weight_tuple(m);
+          if (is(":")) {
+            advance();
+            m.condition = simple_literals();
+          }
+          add_objective(std::move(m));
+          if (is(";")) {
+            advance();
+          }
+          else if (!is("}")) {
+            fail("expected ';' or '}'");
+          }
+        }
+        advance();
+        expect(".");
         return;
       }
       fail("unsupported directive");
@@ -1046,6 +1423,13 @@ namespace logical::asp {
             }
             return arguments(program_.symbols_.constant(t.text));
           }
+        case kind::directive: {
+          if (t.text == "#inf" || t.text == "#sup") {
+            advance();
+            return push_value(program_.symbols_.extreme(t.text == "#sup"));
+          }
+          break;
+        }
         case kind::punctuation: {
             if (t.text == "(") {
               return arguments(program_.symbols_.constant(""));

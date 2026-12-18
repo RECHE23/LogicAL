@@ -711,11 +711,10 @@ namespace logical::asp {
           fail("conditional literals in disjunctive heads are not supported yet");
         }
         head.atoms.push_back(to_atom(root));
-        if (is(";") || is("|")) {
-          advance();
-          continue;
+        if (!is(";") && !is("|")) {
+          return head;
         }
-        return head;
+        advance();
       }
     }
 
@@ -754,28 +753,22 @@ namespace logical::asp {
     // Literals separated by ',' (atoms, possibly negated, and comparisons): a condition.
     constexpr std::vector<literal_syntax> simple_literals()
     {
-      std::vector<literal_syntax> out;
-      for (;;) {
-        const pooled_literal l {body_literal(false)};
-        out.push_back(single(l));
-        if (!is(",")) {
-          return out;
-        }
+      std::vector<literal_syntax> out {single(body_literal(false))};
+      while (is(",")) {
         advance();
+        out.push_back(single(body_literal(false)));
       }
+      return out;
     }
 
     constexpr std::vector<pooled_literal> body_literals()
     {
-      std::vector<pooled_literal> body;
-      for (;;) {
+      std::vector<pooled_literal> body {body_literal(true)};
+      while (is(",") || is(";")) {
+        advance();
         body.push_back(body_literal(true));
-        if (is(",") || is(";")) {
-          advance();
-          continue;
-        }
-        return body;
       }
+      return body;
     }
 
     [[nodiscard]] constexpr bool aggregate_start() const

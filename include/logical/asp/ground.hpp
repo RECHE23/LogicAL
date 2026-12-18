@@ -1278,13 +1278,10 @@ namespace logical::asp {
     {
       out.clear();
       const term_node& top {terms_[root]};
-      if (top.op == term_op::value) {
-        out.push_back(top.value);
-        return true;
-      }
-      if (top.op == term_op::variable) {
-        out.push_back(binding_[top.variable]);
-        return true;
+      if (!top.multiple) {
+        const symbol v {value(root)};
+        out.push_back(v);
+        return v != no_symbol;
       }
       // Post-order over the term's nodes, each a set of values (a singleton unless an interval occurs).
       std::vector<std::vector<symbol>>& stack {value_stack_};
@@ -1329,51 +1326,37 @@ namespace logical::asp {
           }
         }
         else if (t.arity == 1) {
+          // Each value on its own: an undefined one drops out, as in clingo.
           for (const symbol s : stack[base]) {
-            const symbol_kind kind  {symbols_.kind(s)};
-            const bool        named {kind == symbol_kind::function || (kind == symbol_kind::constant && !symbols_.name(s).empty())};
-            if (t.op == term_op::negate && named) {
-              // `-a`, `-f(1)`, `-(1,2)`: the symbolic negation, undone by a second minus.
-              const std::string_view        name    {symbols_.name(s)};
-              const std::string             flipped {name.starts_with('-') ? std::string {name.substr(1)} : "-" + std::string {name}};
-              const std::span<const symbol> view    {symbols_.arguments(s)};
-              const std::vector<symbol>     args(view.begin(), view.end()); // the store may grow under `view`
-              result.push_back(symbols_.function(flipped, args));
-              continue;
+            item x {.s = s, .v = 0};
+            if (symbols_.integer(s, x.v)) {
+              x.s = no_symbol;
             }
-            if (kind != symbol_kind::number) {
-              return false;
+            if (unary(t.op, x)) {
+              result.push_back(interned(x));
             }
-            const std::int64_t v {symbols_.value(s)};
-            if (v == std::numeric_limits<std::int64_t>::min()) {
-              return false;
-            }
-            const bool flip {t.op == term_op::negate || v < 0};
-            result.push_back(symbols_.number(flip ? -v : v));
           }
         }
         else {
           for (const symbol a : stack[base]) {
             for (const symbol b : stack[base + 1]) {
-              if (symbols_.kind(a) != symbol_kind::number || symbols_.kind(b) != symbol_kind::number) {
-                return false;
+              item x {};
+              item y {};
+              if (!symbols_.integer(a, x.v) || !symbols_.integer(b, y.v)) {
+                continue;
               }
-              const std::int64_t x {symbols_.value(a)};
-              const std::int64_t y {symbols_.value(b)};
-              if (t.op == term_op::interval) {
-                for (std::int64_t v {x}; v <= y; ++v) {
-                  result.push_back(symbols_.number(v));
-                  if (v == std::numeric_limits<std::int64_t>::max()) {
-                    break;
-                  }
+              if (t.op != term_op::interval) {
+                if (checked(x.v, t.op, x.v, y.v)) {
+                  result.push_back(symbols_.number(x.v));
                 }
                 continue;
               }
-              std::int64_t v {0};
-              if (!checked(v, t.op, x, y)) {
-                return false;
+              for (std::int64_t v {x.v}; v <= y.v; ++v) {
+                result.push_back(symbols_.number(v));
+                if (v == std::numeric_limits<std::int64_t>::max()) {
+                  break;
+                }
               }
-              result.push_back(symbols_.number(v));
             }
           }
         }
@@ -1385,23 +1368,131 @@ namespace logical::asp {
       return !out.empty();
     }
 
+    // The value of a term without intervals: an integer not yet interned (`s` no_symbol), or a symbol.
+    struct item
+    {
+      symbol       s {no_symbol};
+      std::int64_t v {0};
+    };
+
+    [[nodiscard]] constexpr symbol interned(const item& x)
+    {
+      return x.s == no_symbol ? symbols_.number(x.v) : x.s;
+    }
+
+    // The value of `root` (no interval in it) into `out`, integers kept as such: false when undefined.
+    constexpr bool single(std::uint32_t root,
+                          item&         out)
+    {
+      const auto leaf = [&](const term_node& t) {
+                          const symbol v {t.op == term_op::value ? t.value : binding_[t.variable]};
+                          item         x {.s = v, .v = 0};
+                          if (symbols_.integer(v, x.v)) {
+                            x.s = no_symbol;
+                          }
+                          return x;
+                        };
+      const term_node& top {terms_[root]};
+      if (top.size == 1) {
+        out = leaf(top);
+        return true;
+      }
+      std::vector<item>& stack  {items_};
+      stack.clear();
+      const std::uint32_t first {root + 1 - top.size};
+      for (std::uint32_t n {first}; n <= root; ++n) {
+        const term_node& t {terms_[n]};
+        if (t.op == term_op::value || t.op == term_op::variable) {
+          stack.push_back(leaf(t));
+          continue;
+        }
+        const std::size_t base {stack.size() - t.arity};
+        if (t.op == term_op::function) {
+          std::vector<symbol>& args {item_args_};
+          args.clear();
+          for (std::size_t k {base}; k < stack.size(); ++k) {
+            args.push_back(interned(stack[k]));
+          }
+          const symbol f {symbols_.function(symbols_.name(t.value), args)};
+          stack.resize(base);
+          stack.push_back({.s = f, .v = 0});
+          continue;
+        }
+        if (t.arity == 1) {
+          if (!unary(t.op, stack[base])) {
+            return false;
+          }
+          continue;
+        }
+        const item y {stack.back()};
+        stack.pop_back();
+        item& x      {stack.back()};
+        if (x.s != no_symbol || y.s != no_symbol || !checked(x.v, t.op, x.v, y.v)) {
+          return false;
+        }
+      }
+      out = stack.front();
+      return true;
+    }
+
+    // `-x` or `|x|` in place: false when undefined.
+    constexpr bool unary(term_op op,
+                         item&   x)
+    {
+      if (x.s != no_symbol) {
+        x.s = symbolic_negation(op, x.s);
+        return x.s != no_symbol;
+      }
+      if (x.v == std::numeric_limits<std::int64_t>::min()) {
+        return false;
+      }
+      x.v = op == term_op::negate || x.v < 0 ? -x.v : x.v;
+      return true;
+    }
+
+    // `-t` of a constant or function term `s` (`-a`, `-f(1)`, `-(1,2)`, undone by a second minus), or no_symbol.
+    constexpr symbol symbolic_negation(term_op op,
+                                       symbol  s)
+    {
+      const symbol_kind kind  {symbols_.kind(s)};
+      const bool        named {kind == symbol_kind::function || (kind == symbol_kind::constant && !symbols_.name(s).empty())};
+      if (op != term_op::negate || !named) {
+        return no_symbol;
+      }
+      const std::string_view        name    {symbols_.name(s)};
+      const std::string             flipped {name.starts_with('-') ? std::string {name.substr(1)} : "-" + std::string {name}};
+      const std::span<const symbol> view    {symbols_.arguments(s)};
+      const std::vector<symbol>     args(view.begin(), view.end()); // the store may grow under `view`
+      return symbols_.function(flipped, args);
+    }
+
     // The single value of `root` (no interval in it), or no_symbol when undefined.
     constexpr symbol value(std::uint32_t root)
     {
-      std::vector<symbol>& values {scratch_};
-      if (!evaluate(root, values)) {
+      item v {};
+      if (!single(root, v)) {
         return no_symbol;
       }
-      return values.front();
+      return interned(v);
     }
 
     // Matches `root` against `s`, binding unbound variables (recorded on the trail).
     constexpr bool match(std::uint32_t root,
                          symbol        s)
     {
+      if (terms_[root].op == term_op::variable) {
+        symbol& b {binding_[terms_[root].variable]};
+        if (b == no_symbol) {
+          b = s;
+          trail_.push_back(terms_[root].variable);
+          return true;
+        }
+        return b == s;
+      }
       std::vector<std::pair<std::uint32_t, symbol>>& stack    {match_stack_};
       std::vector<std::pair<std::uint32_t, symbol>>& deferred {deferred_};
-      stack.assign(1, {root, s});
+      stack.clear();
+      stack.emplace_back(root, s);
       deferred.clear();
       while (!stack.empty()) {
         const auto [n, v] {stack.back()};
@@ -1828,30 +1919,42 @@ namespace logical::asp {
                                        comparison op,
                                        symbol     b) const
     {
+      if (op == comparison::equal || op == comparison::not_equal) {
+        return (a == b) == (op == comparison::equal); // interned: equal terms, equal symbols
+      }
+      return holds(symbols_.compare(a, b), op);
+    }
+
+    [[nodiscard]] static constexpr bool holds(std::strong_ordering order,
+                                              comparison           op) noexcept
+    {
       switch (op) {
         case comparison::equal:
-          return a == b;
+          return order == 0;
         case comparison::not_equal:
-          return a != b;
+          return order != 0;
         case comparison::less:
-          return symbols_.compare(a, b) < 0;
+          return order < 0;
         case comparison::less_equal:
-          return symbols_.compare(a, b) <= 0;
+          return order <= 0;
         case comparison::greater:
-          return symbols_.compare(a, b) > 0;
+          return order > 0;
         default:
-          return symbols_.compare(a, b) >= 0;
+          return order >= 0;
       }
     }
 
     constexpr bool compare(const literal_syntax& l)
     {
-      const symbol a {value(l.left)};
-      const symbol b {value(l.right)};
-      if (a == no_symbol || b == no_symbol) {
+      item a {};
+      item b {};
+      if (!single(l.left, a) || !single(l.right, b)) {
         return false;
       }
-      return holds(a, l.op, b);
+      if (a.s == no_symbol && b.s == no_symbol) {
+        return holds(a.v <=> b.v, l.op);
+      }
+      return holds(interned(a), l.op, interned(b));
     }
 
     // `not a` or `not not a` with `a` ground: false, true (dropped), or kept in the body.
@@ -2792,6 +2895,8 @@ namespace logical::asp {
     std::vector<std::uint32_t>                    trail_;
     std::vector<std::vector<symbol>>              value_stack_;
     std::vector<symbol>                           scratch_;
+    std::vector<item>                             items_;
+    std::vector<symbol>                           item_args_;
     std::vector<std::pair<std::uint32_t, symbol>> match_stack_;
     std::vector<std::pair<std::uint32_t, symbol>> deferred_;
     std::vector<bool>                             shown_predicates_;

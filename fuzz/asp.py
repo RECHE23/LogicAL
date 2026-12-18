@@ -107,6 +107,11 @@ def generate(rng):
         lines.extend(("edge(1,2).", "edge(2,3)."))
     if rng.random() < 0.28:
         lines.append(rng.choice(("p(1..3).", "r(1..2,3).", "head(1,3;2,3).")))
+    if rng.random() < 0.2:  # operators over intervals: an undefined combination drops out alone
+        op = rng.choice(("+", "-", "*", "/", "\\", "**"))
+        lines.append(f"p(({rng.randint(-2, 1)}..{rng.randint(0, 2)}) {op} ({rng.randint(-1, 0)}..{rng.randint(0, 2)})).")
+    if rng.random() < 0.1:
+        lines.append(rng.choice(("q(-(1..2)).", "q(|(-2..1)|).", "q(-(f(1..2))).", "q((1..2) + a).")))
     if rng.random() < 0.35:
         lines.append("#const k = 2.")
     if rng.random() < 0.45:

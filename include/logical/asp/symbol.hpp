@@ -224,6 +224,15 @@ namespace logical::asp {
       return entries_.at(s).value;
     }
 
+    //! \brief Whether `s` is an integer, its value then in `v` (one lookup instead of `kind` and `value`).
+    [[nodiscard]] constexpr bool integer(symbol        s,
+                                         std::int64_t& v) const
+    {
+      const entry& e {entries_.at(s)};
+      v = e.value;
+      return e.kind == symbol_kind::number;
+    }
+
     //! \brief The name of the constant or function `s`, or the text of the string `s` (empty for other kinds).
     [[nodiscard]] constexpr std::string_view name(symbol s) const
     {

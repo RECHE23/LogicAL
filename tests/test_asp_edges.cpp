@@ -325,3 +325,18 @@ TEST(asp_late_decisions)
   EXPECT(fails_with("p :- q(X) : r. r.", "unsafe variable X"));
   EXPECT(fails_with("p :- #count{X : r}. r.", "unsafe variable X"));
 }
+
+TEST(asp_intervals_under_operators)
+{
+  // Over intervals, an undefined combination drops out alone (0/0 here), as in clingo.
+  EXPECT_EQ(answers(R"(p((0..2)/(0..1)). r(|(-2..1)|). s((1..3)\(0..2)).)"), "p(0) p(1) p(2) r(0) r(1) r(2) s(0) s(1)");
+  EXPECT_EQ(answers("p(-(1..2)). q(|(-2..-1)|). r((1..2)+1). s((1..2)+a). n(1). w(X..2) :- n(X). t(-(a..b))."),
+            "n(1) p(-1) p(-2) q(1) q(2) r(2) r(3) w(1) w(2)");
+  EXPECT_EQ(answers("p((1..2)*9223372036854775807). q(-((-9223372036854775807-1)..(-9223372036854775807)))."),
+            "p(9223372036854775807) q(9223372036854775807)");
+  // A repeated variable inside a function term.
+  EXPECT_EQ(answers("q(f(1,2)). q(f(3,3)). p(X) :- q(f(X,X))."), "p(3) q(f(1,2)) q(f(3,3))");
+  // Objective tuples interleaved with other terms, so that the table of tuples probes past others.
+  EXPECT_EQ(answers("n(1..200). {p(X) : n(X)}. :- p(X). #minimize{X,f(X),g(X) : p(X)}. #show."), "");
+  EXPECT_EQ(answers("p(-(f(1..2)))."), "p(-f(1)) p(-f(2))");
+}

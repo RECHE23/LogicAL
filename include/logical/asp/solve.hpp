@@ -97,7 +97,8 @@ namespace logical::asp {
           return status::unsatisfiable;
         }
       }
-      const status s {search({}, stop)};
+      std::uint64_t budget {sat::unlimited};
+      const status  s      {search({}, stop, budget)};
       exhausted_ = s == status::unsatisfiable;
       found_     = s == status::satisfiable;
       return s;
@@ -110,28 +111,29 @@ namespace logical::asp {
      *        Without an objective it finds one answer set. Each improving answer set replaces `answer()`. Use it
      *        once, instead of `next`.
      * \param stop A pointer to an atomic<bool> stop flag, or nullptr if no flag.
+     * \param max_conflicts The conflict budget of the whole optimisation, or `sat::unlimited`.
      * \return `satisfiable` with an optimal `answer()` and `costs()`; `unsatisfiable` when there is no answer set;
-     *         `unknown` when stopped (`answer()` and `costs()` then hold the best answer set found, if any).
+     *         `unknown` when stopped or out of budget (`answer()` and `costs()` then hold the best answer set found,
+     *         if any).
      */
-    constexpr status minimise(stop_flag stop = nullptr)
+    constexpr status minimise(stop_flag     stop          = nullptr,
+                              std::uint64_t max_conflicts = sat::unlimited)
     {
+      std::uint64_t budget {max_conflicts};
       if (exhausted_) {
         return status::unsatisfiable;
       }
-      const status first {search({}, stop)};
+      const status first {search({}, stop, budget)};
       if (first != status::satisfiable) {
         exhausted_ = first == status::unsatisfiable;
         return first;
       }
       for (std::size_t level {0}; level < levels_.size(); ++level) {
         for (;;) {
-          if (costs_[level] == std::numeric_limits<std::int64_t>::min()) {
-            break;
-          }
           const sat::literal                    a           {fresh()};
           const std::vector<sat::literal>       assumptions {a};
           bound(level, costs_[level] - 1, &a);
-          const status s                                    {search(assumptions, stop)};
+          const status s                                    {search(assumptions, stop, budget)};
           sat_.add_clause({~a}); // retire the trial bound
           if (s == status::unknown) {
             return s;
@@ -229,12 +231,21 @@ namespace logical::asp {
       return sat::literal::positive(sat_.new_var());
     }
 
-    // Models of the completion under `assumptions` until one is an answer set (loop nogoods added on the way).
+    // Models of the completion under `assumptions` until one is an answer set (loop nogoods added on the way), or
+    // `unknown` once the conflicts of the calls have used up `budget` (decreased by them unless `sat::unlimited`).
     constexpr status search(const std::vector<sat::literal>& assumptions,
-                            stop_flag                        stop)
+                            stop_flag                        stop,
+                            std::uint64_t&                   budget)
     {
       for (;;) {
-        const status s {sat_.solve(std::span<const sat::literal> {assumptions}, sat::unlimited, stop)};
+        if (budget == 0) {
+          return status::unknown;
+        }
+        const std::uint64_t used {sat_.stats().conflicts};
+        const status        s    {sat_.solve(std::span<const sat::literal> {assumptions}, budget, stop)};
+        if (budget != sat::unlimited) {
+          budget -= sat_.stats().conflicts - used;
+        }
         if (s != status::satisfiable) {
           return s;
         }
@@ -419,22 +430,18 @@ namespace logical::asp {
       std::vector<sat::literal> guards;
       for (const ground_guard& guard : g.guards) {
         switch (guard.op) {
-          case comparison::greater_equal: {
-              guards.push_back(ge(guard.bound));
-              break;
-            }
-          case comparison::less_equal: {
-              guards.push_back(le(guard.bound));
-              break;
-            }
-          case comparison::equal: {
-              guards.push_back(all_of({ge(guard.bound), le(guard.bound)}));
-              break;
-            }
-          default: {
-              guards.push_back(~all_of({ge(guard.bound), le(guard.bound)}));
-              break;
-            }
+          case comparison::greater_equal:
+            guards.push_back(ge(guard.bound));
+            break;
+          case comparison::less_equal:
+            guards.push_back(le(guard.bound));
+            break;
+          case comparison::equal:
+            guards.push_back(all_of({ge(guard.bound), le(guard.bound)}));
+            break;
+          default:
+            guards.push_back(~all_of({ge(guard.bound), le(guard.bound)}));
+            break;
         }
       }
       const sat::literal l {all_of(guards)};
@@ -450,11 +457,11 @@ namespace logical::asp {
       std::vector<std::pair<std::int64_t, sat::literal>> terms;
       for (const auto& [l, weight, literal] : objective_) {
         if (l == level) {
-          terms.emplace_back(weight == std::numeric_limits<std::int64_t>::min() ? std::numeric_limits<std::int64_t>::max() : -weight, literal);
+          terms.emplace_back(-weight, literal);
         }
       }
       // cost <= limit, that is -cost >= -limit.
-      const sat::literal holds {limit == std::numeric_limits<std::int64_t>::min() ? constant(false) : at_least(terms, -limit)};
+      const sat::literal holds {at_least(terms, -limit)};
       if (a == nullptr) {
         sat_.add_clause({holds});
       }
@@ -566,7 +573,7 @@ namespace logical::asp {
                                      .aggregates         = r.aggregates,
                                      .negated_aggregates = r.negated_aggregates};
         const std::vector<sat::literal> literals {literals_of(b)};
-        if (r.head.empty() && !r.choice) {
+        if (r.head.empty()) { // a constraint (the grounder leaves out choice rules without atoms)
           sat_.add_clause(negated(body_literal(literals)));
           continue;
         }
@@ -618,6 +625,8 @@ namespace logical::asp {
       }
       std::ranges::sort(levels_, std::ranges::greater {});
       levels_.erase(std::ranges::unique(levels_).begin(), levels_.end());
+      // Every cost stays within 2^62 in magnitude, so `cost - 1` and `-weight` never overflow.
+      std::vector<std::uint64_t> spread(levels_.size(), 0);
       for (const ground_minimize& m : program_.objective()) {
         std::vector<sat::literal> conditions;
         conditions.reserve(m.conditions.size());
@@ -626,6 +635,7 @@ namespace logical::asp {
         }
         const auto         level {static_cast<std::size_t>(std::ranges::find(levels_, m.priority) - levels_.begin())};
         const sat::literal l     {any_of(conditions)};
+        spread[level] = add_checked(spread[level], magnitude(m.weight));
         sat_.freeze(l.var()); // the cost bounds name it
         objective_.emplace_back(level, m.weight, l);
       }

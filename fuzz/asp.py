@@ -23,7 +23,7 @@ CONSTANTS = ("a", "b", "c")
 STRINGS = ('"a"', '"b"')
 PREDICATES = {"p": 1, "q": 1, "r": 2, "t": 0}
 VARIABLES = ("X", "Y", "Z")
-TERMS = CONSTANTS + STRINGS + ("-2", "-1", "0", "1", "2", "3", "f(a)", "(1,2)", "(3,)")
+TERMS = CONSTANTS + STRINGS + ("-2", "-1", "0", "1", "2", "3", "f(a)", "(1,2)", "(3,)", "-a", "-f(a)")
 
 
 def ground_term(rng):

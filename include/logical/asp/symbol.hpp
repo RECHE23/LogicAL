@@ -61,7 +61,8 @@ namespace logical::asp {
     /*!
      * \brief An open-addressing set of ids keyed by 64-bit hashes; the caller confirms a candidate's content.
      *
-     *        `find` walks the probe sequence of a hash and hands each id filed under that hash to `same`.
+     *        `find` walks the probe sequence of a hash and hands each id met to `same`, which compares contents (so
+     *        a full 64-bit hash collision costs nothing but a comparison).
      */
     class id_table
     {
@@ -72,12 +73,9 @@ namespace logical::asp {
       [[nodiscard]] constexpr std::uint32_t find(std::uint64_t hash,
                                                  Same          same) const
       {
-        if (ids_.empty()) {
-          return no_symbol;
-        }
         const std::size_t mask {ids_.size() - 1};
         for (std::size_t s {static_cast<std::size_t>(hash) & mask}; ids_[s] != no_symbol; s = (s + 1) & mask) {
-          if (hashes_[s] == hash && same(ids_[s])) {
+          if (same(ids_[s])) {
             return ids_[s];
           }
         }
@@ -113,7 +111,7 @@ namespace logical::asp {
       {
         std::vector<std::uint32_t>       old_ids    {std::move(ids_)};
         const std::vector<std::uint64_t> old_hashes {std::move(hashes_)};
-        ids_.assign(old_ids.empty() ? 16 : 2 * old_ids.size(), no_symbol);
+        ids_.assign(2 * old_ids.size(), no_symbol);
         hashes_.assign(ids_.size(), 0);
         for (std::size_t k {0}; k < old_ids.size(); ++k) {
           if (old_ids[k] != no_symbol) {
@@ -122,9 +120,9 @@ namespace logical::asp {
         }
       }
 
-      std::vector<std::uint32_t> ids_;
-      std::vector<std::uint64_t> hashes_;
-      std::size_t                used_ {0};
+      std::vector<std::uint32_t> ids_    {std::vector<std::uint32_t>(16, no_symbol)};
+      std::vector<std::uint64_t> hashes_ {std::vector<std::uint64_t>(16, 0)};
+      std::size_t                used_   {0};
     };
   } // namespace detail
 
@@ -249,7 +247,8 @@ namespace logical::asp {
 
     /*!
      * \brief The order of clingo: integers by value, then constants by name, then strings, then function terms by
-     *        arity, name, and arguments from the first.
+     *        arity, name, and arguments from the first; a symbolic negation (`-a`, `-f(1)`) after every positive
+     *        constant or function term.
      */
     [[nodiscard]] constexpr std::strong_ordering compare(symbol a,
                                                          symbol b) const
@@ -268,6 +267,14 @@ namespace logical::asp {
         }
         if (ex.kind == symbol_kind::number) {
           return ex.value <=> ey.value;
+        }
+        if (ex.kind != symbol_kind::string) {
+          // A symbolic negation (`-a`, `-f(1)`) follows every positive term of its kind, whatever the arity.
+          const bool nx {names_[ex.name].starts_with('-')};
+          const bool ny {names_[ey.name].starts_with('-')};
+          if (nx != ny) {
+            return nx ? std::strong_ordering::greater : std::strong_ordering::less;
+          }
         }
         if (ex.size != ey.size) {
           return ex.size <=> ey.size;

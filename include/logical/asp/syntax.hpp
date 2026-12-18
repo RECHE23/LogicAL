@@ -671,21 +671,16 @@ namespace logical::asp {
     [[nodiscard]] static constexpr comparison flipped(comparison op) noexcept
     {
       switch (op) {
-        case comparison::less: {
-            return comparison::greater;
-          }
-        case comparison::less_equal: {
-            return comparison::greater_equal;
-          }
-        case comparison::greater: {
-            return comparison::less;
-          }
-        case comparison::greater_equal: {
-            return comparison::less_equal;
-          }
-        default: {
-            return op;
-          }
+        case comparison::less:
+          return comparison::greater;
+        case comparison::less_equal:
+          return comparison::greater_equal;
+        case comparison::greater:
+          return comparison::less;
+        case comparison::greater_equal:
+          return comparison::less_equal;
+        default:
+          return op;
       }
     }
 
@@ -922,7 +917,7 @@ namespace logical::asp {
       if (comparison_operator(op)) {
         guards.push_back({.op = op, .term = term()});
       }
-      else if (!is(",") && !is(";") && !is(".") && !is(":") && !is("|") && !is(":-")) {
+      else if (!is(",") && !is(";") && !is(".")) {
         guards.push_back({.op = comparison::less_equal, .term = term()}); // `#agg{...} u`
       }
       a.guards = std::move(guards);
@@ -1240,17 +1235,14 @@ namespace logical::asp {
 
   private:
 
-    // The value of a ground term without intervals, evaluated now.
+    // The value of a term that is a constant, an integer (a leading minus folded in) or a string.
     constexpr symbol ground_value(std::uint32_t root)
     {
       const term_node& t {program_.terms_[root]};
-      if (!t.ground || t.multiple || pool_root_ != no_symbol) {
-        fail("expected a ground term");
+      if (t.op != term_op::value) {
+        fail("expected a constant, integer, or string");
       }
-      if (t.op == term_op::value) {
-        return t.value;
-      }
-      fail("expected a constant, integer, or string");
+      return t.value;
     }
 
     // -- Terms ---------------------------------------------------------------------------------------------------
@@ -1365,11 +1357,9 @@ namespace logical::asp {
         std::vector<term_node>& terms {program_.terms_};
         // A minus before an integer is part of it.
         if (terms[root].op == term_op::value && program_.symbols_.kind(terms[root].value) == symbol_kind::number) {
-          const std::int64_t v {program_.symbols_.value(terms[root].value)};
-          if (v != std::numeric_limits<std::int64_t>::min()) {
-            terms[root].value = program_.symbols_.number(-v);
-            continue;
-          }
+          // A literal is at most 2^63 - 1, so its negation never overflows.
+          terms[root].value = program_.symbols_.number(-program_.symbols_.value(terms[root].value));
+          continue;
         }
         root = push_operator(term_op::negate, 1);
       }
@@ -1403,47 +1393,40 @@ namespace logical::asp {
     {
       const detail::token t {current_};
       switch (t.kind) {
-        case kind::number: {
-            return push_value(program_.symbols_.number(number()));
-          }
-        case kind::string: {
-            advance();
-            return push_value(program_.symbols_.string(unescape(t)));
-          }
+        case kind::number:
+          return push_value(program_.symbols_.number(number()));
+        case kind::string:
+          advance();
+          return push_value(program_.symbols_.string(unescape(t)));
         case kind::variable:
-        case kind::anonymous: {
+        case kind::anonymous:
+          advance();
+          return variable(t.text);
+        case kind::identifier:
+          advance();
+          if (!is("(")) {
+            return push_value(program_.symbols_.constant(t.text));
+          }
+          return arguments(program_.symbols_.constant(t.text));
+        case kind::directive:
+          if (t.text == "#inf" || t.text == "#sup") {
             advance();
-            return variable(t.text);
+            return push_value(program_.symbols_.extreme(t.text == "#sup"));
           }
-        case kind::identifier: {
+          break;
+        case kind::punctuation:
+          if (t.text == "(") {
+            return arguments(program_.symbols_.constant(""));
+          }
+          if (t.text == "|") {
             advance();
-            if (!is("(")) {
-              return push_value(program_.symbols_.constant(t.text));
-            }
-            return arguments(program_.symbols_.constant(t.text));
+            term();
+            expect("|");
+            return push_operator(term_op::absolute, 1);
           }
-        case kind::directive: {
-            if (t.text == "#inf" || t.text == "#sup") {
-              advance();
-              return push_value(program_.symbols_.extreme(t.text == "#sup"));
-            }
-            break;
-          }
-        case kind::punctuation: {
-            if (t.text == "(") {
-              return arguments(program_.symbols_.constant(""));
-            }
-            if (t.text == "|") {
-              advance();
-              term();
-              expect("|");
-              return push_operator(term_op::absolute, 1);
-            }
-            break;
-          }
-        default: {
-            break;
-          }
+          break;
+        default:
+          break;
       }
       fail("expected a term");
     }

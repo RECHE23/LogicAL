@@ -508,34 +508,31 @@ namespace logical::asp {
         const literal_syntax& x {*stack.back()};
         stack.pop_back();
         switch (x.kind) {
-          case literal_kind::comparison: {
-              add(x.left);
-              add(x.right);
-              break;
+          case literal_kind::comparison:
+            add(x.left);
+            add(x.right);
+            break;
+          case literal_kind::aggregate:
+            for (const guard_syntax& g : x.aggregate.guards) {
+              add(g.term);
             }
-          case literal_kind::aggregate: {
-              for (const guard_syntax& g : x.aggregate.guards) {
-                add(g.term);
+            for (const aggregate_element_syntax& e : x.aggregate.elements) {
+              for (const std::uint32_t t : e.terms) {
+                add(t);
               }
-              for (const aggregate_element_syntax& e : x.aggregate.elements) {
-                for (const std::uint32_t t : e.terms) {
-                  add(t);
-                }
-                for (const literal_syntax& c : e.condition) {
-                  stack.push_back(&c);
-                }
-              }
-              break;
-            }
-          default: {
-              for (const std::uint32_t a : x.atom.arguments) {
-                add(a);
-              }
-              for (const literal_syntax& c : x.condition) {
+              for (const literal_syntax& c : e.condition) {
                 stack.push_back(&c);
               }
-              break;
             }
+            break;
+          default:
+            for (const std::uint32_t a : x.atom.arguments) {
+              add(a);
+            }
+            for (const literal_syntax& c : x.condition) {
+              stack.push_back(&c);
+            }
+            break;
         }
       }
     }
@@ -1076,9 +1073,11 @@ namespace logical::asp {
             std::vector<std::uint32_t> binding;
             std::vector<std::uint32_t> arithmetic;
             variables_of(pattern, binding, arithmetic);
-            const bool usable {all_bound(value) && !terms_[pattern].multiple && std::ranges::all_of(arithmetic, [&](std::uint32_t v) {
-                                                                                                      return bound[v];
-                                                                                                    })};
+            // An interval is never a pattern: the left side never is one, and the right side is tried only when the
+            // left side is not bound, so that its own value is not either.
+            const bool usable {all_bound(value) && std::ranges::all_of(arithmetic, [&](std::uint32_t v) {
+                                                                         return bound[v];
+                                                                       })};
             if (usable) {
               plan.steps.push_back({.kind = step_kind::assign, .literal = k, .index = no_symbol, .pattern_left = left, .assigned = no_symbol, .deferred = false});
               bind(pattern);
@@ -1215,20 +1214,18 @@ namespace logical::asp {
       constexpr std::int64_t high {std::numeric_limits<std::int64_t>::max()};
       constexpr std::int64_t low  {std::numeric_limits<std::int64_t>::min()};
       switch (op) {
-        case term_op::add: {
-            if ((b > 0 && a > high - b) || (b < 0 && a < low - b)) {
-              return false;
-            }
-            out = a + b;
-            return true;
+        case term_op::add:
+          if ((b > 0 && a > high - b) || (b < 0 && a < low - b)) {
+            return false;
           }
-        case term_op::subtract: {
-            if ((b < 0 && a > high + b) || (b > 0 && a < low + b)) {
-              return false;
-            }
-            out = a - b;
-            return true;
+          out = a + b;
+          return true;
+        case term_op::subtract:
+          if ((b < 0 && a > high + b) || (b > 0 && a < low + b)) {
+            return false;
           }
+          out = a - b;
+          return true;
         case term_op::multiply: {
             bool overflow {false};
             if (a > 0) {
@@ -1244,13 +1241,12 @@ namespace logical::asp {
             return true;
           }
         case term_op::divide:
-        case term_op::remainder: {
-            if (b == 0 || (a == low && b == -1)) {
-              return false;
-            }
-            out = op == term_op::divide ? a / b : a % b;
-            return true;
+        case term_op::remainder:
+          if (b == 0 || (a == low && b == -1)) {
+            return false;
           }
+          out = op == term_op::divide ? a / b : a % b;
+          return true;
         default: { // power
             if (b < 0) {
               // clingo truncates every negative power to 0, even `1 ** -2`.
@@ -1334,7 +1330,18 @@ namespace logical::asp {
         }
         else if (t.arity == 1) {
           for (const symbol s : stack[base]) {
-            if (symbols_.kind(s) != symbol_kind::number) {
+            const symbol_kind kind  {symbols_.kind(s)};
+            const bool        named {kind == symbol_kind::function || (kind == symbol_kind::constant && !symbols_.name(s).empty())};
+            if (t.op == term_op::negate && named) {
+              // `-a`, `-f(1)`, `-(1,2)`: the symbolic negation, undone by a second minus.
+              const std::string_view        name    {symbols_.name(s)};
+              const std::string             flipped {name.starts_with('-') ? std::string {name.substr(1)} : "-" + std::string {name}};
+              const std::span<const symbol> view    {symbols_.arguments(s)};
+              const std::vector<symbol>     args(view.begin(), view.end()); // the store may grow under `view`
+              result.push_back(symbols_.function(flipped, args));
+              continue;
+            }
+            if (kind != symbol_kind::number) {
               return false;
             }
             const std::int64_t v {symbols_.value(s)};
@@ -1487,7 +1494,7 @@ namespace logical::asp {
       for (const std::uint32_t p : positions) {
         h = detail::mix(h, args[p]);
       }
-      return h == 0 ? 1 : h;
+      return h | 1U; // never 0, the empty slot (a collision is rejected by matching)
     }
 
     // Makes atom `a` possible (and certain when `certain`).
@@ -1667,13 +1674,12 @@ namespace logical::asp {
       undo(f.trail);
       const literal_syntax& l {literals[s.literal]};
       switch (s.kind) {
-        case step_kind::test: {
-            if (f.cursor != no_symbol) {
-              return false;
-            }
-            f.cursor = 0;
-            return compare(l);
+        case step_kind::test:
+          if (f.cursor != no_symbol) {
+            return false;
           }
+          f.cursor = 0;
+          return compare(l);
         case step_kind::assign: {
             const std::uint32_t pattern {s.pattern_left ? l.left : l.right};
             if (f.cursor == no_symbol) {
@@ -1692,13 +1698,12 @@ namespace logical::asp {
             }
             return false;
           }
-        case step_kind::negative: {
-            if (f.cursor != no_symbol) {
-              return false;
-            }
-            f.cursor = 0;
-            return negative(l, f);
+        case step_kind::negative:
+          if (f.cursor != no_symbol) {
+            return false;
           }
+          f.cursor = 0;
+          return negative(l, f);
         case step_kind::aggregate:
         case step_kind::conditional: {
             if (f.cursor == no_symbol) {
@@ -1801,7 +1806,7 @@ namespace logical::asp {
         }
         h = detail::mix(h, v);
       }
-      return h == 0 ? 1 : h;
+      return h | 1U; // never 0, the empty slot (a collision is rejected by matching)
     }
 
     // The ground atom of `atom` under the binding, or no_symbol when an argument is undefined.
@@ -1824,24 +1829,18 @@ namespace logical::asp {
                                        symbol     b) const
     {
       switch (op) {
-        case comparison::equal: {
-            return a == b;
-          }
-        case comparison::not_equal: {
-            return a != b;
-          }
-        case comparison::less: {
-            return symbols_.compare(a, b) < 0;
-          }
-        case comparison::less_equal: {
-            return symbols_.compare(a, b) <= 0;
-          }
-        case comparison::greater: {
-            return symbols_.compare(a, b) > 0;
-          }
-        default: {
-            return symbols_.compare(a, b) >= 0;
-          }
+        case comparison::equal:
+          return a == b;
+        case comparison::not_equal:
+          return a != b;
+        case comparison::less:
+          return symbols_.compare(a, b) < 0;
+        case comparison::less_equal:
+          return symbols_.compare(a, b) <= 0;
+        case comparison::greater:
+          return symbols_.compare(a, b) > 0;
+        default:
+          return symbols_.compare(a, b) >= 0;
       }
     }
 
@@ -1892,11 +1891,12 @@ namespace logical::asp {
         if (!f.keep) {
           continue;
         }
-        if (s.kind == step_kind::match || s.kind == step_kind::lookup || s.kind == step_kind::negative) {
-          b.literals.emplace_back(f.atom, literals[s.literal].sign);
-        }
-        else if (s.kind == step_kind::aggregate || s.kind == step_kind::conditional) {
+        // Only atoms and aggregates are kept (assignments and tests never are).
+        if (s.kind == step_kind::aggregate || s.kind == step_kind::conditional) {
           b.aggregates.emplace_back(f.aggregate, s.kind == step_kind::aggregate && literals[s.literal].sign == literal_sign::negative);
+        }
+        else {
+          b.literals.emplace_back(f.atom, literals[s.literal].sign);
         }
       }
       return b;
@@ -2017,42 +2017,38 @@ namespace logical::asp {
         truth              t {truth::unknown};
         const std::int64_t v {guard.bound};
         switch (guard.op) {
-          case comparison::greater_equal: {
-              if (low >= v) {
-                t = truth::yes;
-              }
-              else if (high < v) {
-                t = truth::no;
-              }
-              break;
+          case comparison::greater_equal:
+            if (low >= v) {
+              t = truth::yes;
             }
-          case comparison::less_equal: {
-              if (high <= v) {
-                t = truth::yes;
-              }
-              else if (low > v) {
-                t = truth::no;
-              }
-              break;
+            else if (high < v) {
+              t = truth::no;
             }
-          case comparison::equal: {
-              if (low == v && high == v) {
-                t = truth::yes;
-              }
-              else if (v < low || v > high) {
-                t = truth::no;
-              }
-              break;
+            break;
+          case comparison::less_equal:
+            if (high <= v) {
+              t = truth::yes;
             }
-          default: { // not_equal
-              if (low == v && high == v) {
-                t = truth::no;
-              }
-              else if (v < low || v > high) {
-                t = truth::yes;
-              }
-              break;
+            else if (low > v) {
+              t = truth::no;
             }
+            break;
+          case comparison::equal:
+            if (low == v && high == v) {
+              t = truth::yes;
+            }
+            else if (v < low || v > high) {
+              t = truth::no;
+            }
+            break;
+          default: // not_equal
+            if (low == v && high == v) {
+              t = truth::no;
+            }
+            else if (v < low || v > high) {
+              t = truth::yes;
+            }
+            break;
         }
         if (t == truth::no) {
           return truth::no;
@@ -2083,42 +2079,35 @@ namespace logical::asp {
         // A constant, string or function: above every number and #inf, below #sup (the value of an empty #min).
         switch (op) {
           case comparison::less:
-          case comparison::less_equal: {
-              out.push_back({.op = comparison::less_equal, .bound = top - 1});
-              return true;
-            }
+          case comparison::less_equal:
+            out.push_back({.op = comparison::less_equal, .bound = top - 1});
+            return true;
           case comparison::greater:
-          case comparison::greater_equal: {
-              out.push_back({.op = comparison::greater_equal, .bound = top});
-              return true;
-            }
-          case comparison::equal: {
-              return false;
-            }
-          default: {
-              return true;
-            }
+          case comparison::greater_equal:
+            out.push_back({.op = comparison::greater_equal, .bound = top});
+            return true;
+          case comparison::equal:
+            return false;
+          default:
+            return true;
         }
       }
       switch (op) {
-        case comparison::less: {
-            if (v == bottom) {
-              return false;
-            }
-            out.push_back({.op = comparison::less_equal, .bound = v - 1});
-            return true;
+        case comparison::less:
+          if (v == bottom) {
+            return false;
           }
-        case comparison::greater: {
-            if (v == top) {
-              return false;
-            }
-            out.push_back({.op = comparison::greater_equal, .bound = v + 1});
-            return true;
+          out.push_back({.op = comparison::less_equal, .bound = v - 1});
+          return true;
+        case comparison::greater:
+          if (v == top) {
+            return false;
           }
-        default: {
-            out.push_back({.op = op, .bound = v});
-            return true;
-          }
+          out.push_back({.op = comparison::greater_equal, .bound = v + 1});
+          return true;
+        default:
+          out.push_back({.op = op, .bound = v});
+          return true;
       }
     }
 
@@ -2138,11 +2127,11 @@ namespace logical::asp {
         const auto               found = [&](const std::vector<frame>& frames) {
                                            raw_body     condition {body_of(l.condition, plans.nested.front(), frames)};
                                            const symbol term      {ground_atom(l.atom)};
-                                           if (term == no_symbol) {
-                                             return;
+                                           // An undefined L never holds (`not L` neither, as in clingo).
+                                           if (term != no_symbol) {
+                                             const std::uint32_t a {atom_id(l.atom.predicate, term)};
+                                             condition.literals.emplace_back(a, l.sign == literal_sign::positive ? literal_sign::negative : literal_sign::positive);
                                            }
-                                           const std::uint32_t a {atom_id(l.atom.predicate, term)};
-                                           condition.literals.emplace_back(a, l.sign == literal_sign::positive ? literal_sign::negative : literal_sign::positive);
                                            add(symbols_.number(instance), 1, std::move(condition));
                                            ++instance;
                                          };
@@ -2158,10 +2147,8 @@ namespace logical::asp {
                                                     symbol              tuple {no_symbol};
                                                     std::vector<symbol> terms;
                                                     if (e.literal_tuple) {
+                                                      // Defined: the literal is the first conjunct, just matched.
                                                       tuple = ground_atom(e.condition.front().atom);
-                                                      if (tuple == no_symbol) {
-                                                        return;
-                                                      }
                                                       if (e.condition.front().sign != literal_sign::positive) {
                                                         terms.push_back(symbols_.constant(e.condition.front().sign == literal_sign::negative ? "not" : "not not"));
                                                         terms.push_back(tuple);
@@ -2223,19 +2210,28 @@ namespace logical::asp {
      * `assigned`. False when it never holds: a guard bound out of reach (`g.elements` set), or undefined
      * (`g.elements` no_symbol: the rule instance vanishes, even under `not`).
      */
-    constexpr bool build_aggregate(const literal_syntax& l,
-                                   const query&          plans,
-                                   std::uint32_t         assigned,
-                                   raw_aggregate&        g)
+    constexpr bool build_aggregate(const literal_syntax&     l,
+                                   const query&              plans,
+                                   std::uint32_t             assigned,
+                                   raw_aggregate&            g,
+                                   std::vector<std::size_t>* late = nullptr)
     {
       g = {.function = l.kind == literal_kind::conditional ? aggregate_function::count : l.aggregate.function, .elements = no_symbol, .guards = {}};
+      // The elements first: they refuse what is not supported (#min/#max over non-integers) whatever the guards.
+      const std::uint32_t set {ground_elements(l, plans)};
       if (l.kind == literal_kind::conditional) {
         g.guards.push_back({.op = comparison::less_equal, .bound = 0});
       }
       else {
-        for (const guard_syntax& guard : l.aggregate.guards) {
-          const term_node& t {terms_[guard.term]};
-          if (assigned != no_symbol && t.op == term_op::variable && t.variable == assigned && guard.op == comparison::equal) {
+        for (std::size_t k {0}; k < l.aggregate.guards.size(); ++k) {
+          const guard_syntax&              guard     {l.aggregate.guards[k]};
+          const std::vector<std::uint32_t> variables {all_variables(guard.term)};
+          if (late != nullptr && std::ranges::find(variables, assigned) != variables.end()) {
+            // `X = #agg{...}` itself, or another guard over X: settled for each value X takes.
+            const term_node& t {terms_[guard.term]};
+            if (t.op != term_op::variable || guard.op != comparison::equal) {
+              late->push_back(k);
+            }
             continue;
           }
           const symbol bound {value(guard.term)};
@@ -2248,7 +2244,7 @@ namespace logical::asp {
           }
         }
       }
-      g.elements = ground_elements(l, plans);
+      g.elements = set;
       return true;
     }
 
@@ -2259,8 +2255,9 @@ namespace logical::asp {
                           frame&                f)
     {
       f.outcomes.clear();
-      raw_aggregate g {};
-      if (!build_aggregate(l, plans, s.assigned, g)) {
+      raw_aggregate            g {};
+      std::vector<std::size_t> late;
+      if (!build_aggregate(l, plans, s.assigned, g, s.assigned == no_symbol ? nullptr : &late)) {
         if (l.sign == literal_sign::negative && g.elements != no_symbol) {
           f.outcomes.emplace_back(no_symbol, no_symbol); // `not` of an aggregate that never holds
         }
@@ -2312,7 +2309,19 @@ namespace logical::asp {
             || (g.function == aggregate_function::max && v == std::numeric_limits<std::int64_t>::min())) {
           bound_value = symbols_.extreme(g.function == aggregate_function::min);
         }
-        settle(bound_value, std::move(candidate));
+        binding_[s.assigned] = bound_value;
+        bool defined {true};
+        for (const std::size_t k : late) {
+          const guard_syntax& guard {l.aggregate.guards[k]};
+          const symbol        bound {value(guard.term)};
+          if (bound == no_symbol || !normalise_guard(guard.op, bound, candidate.guards)) {
+            defined = false;
+          }
+        }
+        binding_[s.assigned] = no_symbol;
+        if (defined) {
+          settle(bound_value, std::move(candidate));
+        }
       }
     }
 
@@ -2398,6 +2407,18 @@ namespace logical::asp {
     constexpr void emit_choice(const prepared_rule& r,
                                raw_body             body)
     {
+      // The bounds first: an undefined one drops the rule instance, one that never holds leaves a constraint.
+      raw_aggregate g {.function = aggregate_function::count, .elements = 0, .guards = {}};
+      for (const guard_syntax& guard : r.guards) {
+        const symbol bound {value(guard.term)};
+        if (bound == no_symbol) {
+          return;
+        }
+        if (!normalise_guard(guard.op, bound, g.guards)) {
+          raw_.push_back({.choice = false, .head = {}, .body = std::move(body)});
+          return;
+        }
+      }
       std::vector<raw_element> counted;
       detail::id_table         by_tuple;
       for (std::size_t k {0}; k < r.choices.size(); ++k) {
@@ -2424,14 +2445,6 @@ namespace logical::asp {
       }
       if (r.guards.empty()) {
         return;
-      }
-      raw_aggregate g {.function = aggregate_function::count, .elements = 0, .guards = {}};
-      for (const guard_syntax& guard : r.guards) {
-        const symbol bound {value(guard.term)};
-        if (bound == no_symbol || !normalise_guard(guard.op, bound, g.guards)) {
-          raw_.push_back({.choice = false, .head = {}, .body = std::move(body)}); // a bound that never holds
-          return;
-        }
       }
       element_sets_.push_back(std::move(counted));
       g.elements = static_cast<std::uint32_t>(element_sets_.size() - 1);
@@ -2687,7 +2700,7 @@ namespace logical::asp {
         if (!convert(g.body, body)) {
           continue;
         }
-        if (rule.head.empty() && !rule.choice && body.positive.empty() && body.negative.empty() && body.double_negative.empty()
+        if (rule.head.empty() && body.positive.empty() && body.negative.empty() && body.double_negative.empty()
             && body.aggregates.empty() && body.negated_aggregates.empty()) {
           inconsistent = true;
           break;
@@ -2727,9 +2740,7 @@ namespace logical::asp {
               element.conditions.push_back(std::move(body));
             }
           }
-          if (!element.conditions.empty()) {
-            a.elements.push_back(std::move(element));
-          }
+          a.elements.push_back(std::move(element)); // with no condition left, it never holds
         }
         out.aggregates_.push_back(std::move(a));
       }

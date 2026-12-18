@@ -112,6 +112,13 @@ TEST(asp_symbols_order_intern_and_print)
     EXPECT_EQ(store.function(name, args), made);
     (void)store.string(name + "-s");
   }
+  // Same name and arity, other arguments: the content comparison of the table rejects them one by one.
+  for (std::int64_t k {0}; k < 40; ++k) {
+    const std::vector<symbol> args {store.number(k)};
+    EXPECT_EQ(store.function("g", args), store.function("g", args));
+  }
+  EXPECT_EQ(store.name(strings[0]), "a");
+  EXPECT_EQ(store.name(functions[2]), "g");
   EXPECT(store.size() > 64U);
   EXPECT_THROWS((void)store.kind(no_symbol), std::out_of_range);
   EXPECT_THROWS((void)store.value(no_symbol), std::out_of_range);
@@ -198,7 +205,7 @@ TEST(asp_directive_term_and_pool_fail_messages)
   expect_parse_error("p :- q(X) (X).", "expected '.'");
   expect_parse_error("p(q(1;2)).", "a pool is allowed only in the arguments of an atom");
   expect_parse_error("#const c = 1 + 2.", "expected a constant, integer, or string");
-  expect_parse_error("#const c = X.", "expected a ground term");
+  expect_parse_error("#const c = X.", "expected a constant, integer, or string");
   expect_parse_error("#const c = (1;2).", "a pool is allowed only in the arguments of an atom");
   program p;
   bool    caught {false};

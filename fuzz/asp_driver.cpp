@@ -1,0 +1,53 @@
+// The ASP fuzz driver: reads one program on standard input and prints its sorted answer sets, or with --optimise one
+// optimal answer set and its costs.
+#include <algorithm>
+#include <cstdint>
+#include <exception>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <logical/asp/asp.hpp>
+
+int main(int    argc,
+         char** argv)
+{
+  std::ios::sync_with_stdio(false);
+  const bool        optimise {argc > 1 && std::string_view {argv[1]} == "--optimise"};
+  const std::string text     {std::istreambuf_iterator<char> {std::cin}, std::istreambuf_iterator<char> {}};
+  try {
+    logical::asp::answer_set_solver solver {logical::asp::ground(logical::asp::program {text})};
+    if (optimise) {
+      if (solver.minimise() != logical::sat::status::satisfiable) {
+        std::cout << "UNSATISFIABLE 0\n";
+        return 0;
+      }
+      std::cout << "Optimization:";
+      for (const std::int64_t cost : solver.costs()) {
+        std::cout << ' ' << cost;
+      }
+      std::cout << "\nOPTIMUM FOUND\n";
+      return 0;
+    }
+    std::vector<std::string> answers;
+    while (solver.next() == logical::sat::status::satisfiable) {
+      std::string answer {"Answer:"};
+      for (const std::string& atom : solver.answer()) {
+        answer += ' ';
+        answer += atom;
+      }
+      answers.push_back(std::move(answer));
+    }
+    std::ranges::sort(answers);
+    for (const std::string& answer : answers) {
+      std::cout << answer << '\n';
+    }
+    std::cout << (answers.empty() ? "UNSATISFIABLE 0" : "SATISFIABLE " + std::to_string(answers.size())) << '\n';
+  } catch (const std::invalid_argument& error) {
+    std::cout << "ERROR " << error.what() << '\n';
+  }
+  return 0;
+}

@@ -229,7 +229,7 @@ namespace logical::asp {
     //! \brief The name of the constant or function `s`, or the text of the string `s` (empty for other kinds).
     [[nodiscard]] constexpr std::string_view name(symbol s) const
     {
-      const entry& e {entries_.at(s)};
+      const entry& e     {entries_.at(s)};
       const bool   named {e.kind == symbol_kind::constant || e.kind == symbol_kind::string || e.kind == symbol_kind::function};
       return named ? std::string_view {names_[e.name]} : std::string_view {};
     }

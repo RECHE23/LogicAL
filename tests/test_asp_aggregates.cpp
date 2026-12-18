@@ -48,7 +48,7 @@ namespace {
   constexpr std::string decimal(std::int64_t v)
   {
     const bool    negative {v < 0};
-    std::uint64_t m {negative ? 0U - static_cast<std::uint64_t>(v) : static_cast<std::uint64_t>(v)};
+    std::uint64_t m        {negative ? 0U - static_cast<std::uint64_t>(v) : static_cast<std::uint64_t>(v)};
     std::string   out;
     for (;;) {
       out.insert(out.begin(), static_cast<char>('0' + (m % 10U)));

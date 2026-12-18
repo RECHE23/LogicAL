@@ -150,7 +150,6 @@ namespace logical::asp {
     comparison    op   {comparison::equal}; //!< The comparison, with the aggregate on its left.
     std::uint32_t term {0};                 //!< The bound.
   };
-
   struct literal_syntax;
 
   /*!
@@ -207,14 +206,14 @@ namespace logical::asp {
    */
   struct rule_syntax
   {
-    std::vector<atom_syntax>           head;           //!< The head atoms, read as a disjunction.
-    std::vector<literal_syntax>        body;           //!< The body literals, read as a conjunction.
-    std::uint32_t                      variables {0};  //!< Its variables, numbered from 0.
-    std::vector<std::string>           names;          //!< Per variable, its name (`_` for an anonymous one).
-    std::size_t                        line      {0};  //!< Where it starts.
-    bool                               choice {false}; //!< A choice rule.
-    std::vector<choice_element_syntax> choices;        //!< The elements of a choice rule.
-    std::vector<guard_syntax>          guards;         //!< The bounds of a choice rule, on the count of chosen atoms.
+    std::vector<atom_syntax>           head;              //!< The head atoms, read as a disjunction.
+    std::vector<literal_syntax>        body;              //!< The body literals, read as a conjunction.
+    std::uint32_t                      variables {0};     //!< Its variables, numbered from 0.
+    std::vector<std::string>           names;             //!< Per variable, its name (`_` for an anonymous one).
+    std::size_t                        line      {0};     //!< Where it starts.
+    bool                               choice    {false}; //!< A choice rule.
+    std::vector<choice_element_syntax> choices;           //!< The elements of a choice rule.
+    std::vector<guard_syntax>          guards;            //!< The bounds of a choice rule, on the count of chosen atoms.
   };
 
   /*!
@@ -224,14 +223,14 @@ namespace logical::asp {
    */
   struct minimize_syntax
   {
-    std::uint32_t               weight {0};           //!< The weight term.
+    std::uint32_t               weight   {0};         //!< The weight term.
     std::uint32_t               priority {no_symbol}; //!< The priority term (no_symbol: 0).
     std::vector<std::uint32_t>  terms;                //!< The rest of the tuple.
     std::vector<literal_syntax> condition;            //!< The condition.
-    bool                        maximize {false};     //!< From `#maximize`: the weight counts negated.
+    bool                        maximize  {false};    //!< From `#maximize`: the weight counts negated.
     std::uint32_t               variables {0};        //!< Its variables, numbered from 0.
     std::vector<std::string>    names;                //!< Per variable, its name.
-    std::size_t                 line {0};             //!< Where it starts.
+    std::size_t                 line      {0};        //!< Where it starts.
   };
 
   /*!
@@ -673,20 +672,20 @@ namespace logical::asp {
     {
       switch (op) {
         case comparison::less: {
-          return comparison::greater;
-        }
+            return comparison::greater;
+          }
         case comparison::less_equal: {
-          return comparison::greater_equal;
-        }
+            return comparison::greater_equal;
+          }
         case comparison::greater: {
-          return comparison::less;
-        }
+            return comparison::less;
+          }
         case comparison::greater_equal: {
-          return comparison::less_equal;
-        }
+            return comparison::less_equal;
+          }
         default: {
-          return op;
-        }
+            return op;
+          }
       }
     }
 
@@ -860,7 +859,7 @@ namespace logical::asp {
                              std::vector<guard_syntax> guards)
     {
       l.kind = literal_kind::aggregate;
-      aggregate_syntax& a {l.aggregate};
+      aggregate_syntax& a   {l.aggregate};
       const bool        set {is("{")};
       if (!set) {
         const std::string_view f {current_.text};
@@ -1424,12 +1423,12 @@ namespace logical::asp {
             return arguments(program_.symbols_.constant(t.text));
           }
         case kind::directive: {
-          if (t.text == "#inf" || t.text == "#sup") {
-            advance();
-            return push_value(program_.symbols_.extreme(t.text == "#sup"));
+            if (t.text == "#inf" || t.text == "#sup") {
+              advance();
+              return push_value(program_.symbols_.extreme(t.text == "#sup"));
+            }
+            break;
           }
-          break;
-        }
         case kind::punctuation: {
             if (t.text == "(") {
               return arguments(program_.symbols_.constant(""));

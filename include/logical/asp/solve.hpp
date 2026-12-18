@@ -128,10 +128,10 @@ namespace logical::asp {
           if (costs_[level] == std::numeric_limits<std::int64_t>::min()) {
             break;
           }
-          const sat::literal                    a {fresh()};
-          const std::vector<sat::literal> assumptions {a};
+          const sat::literal                    a           {fresh()};
+          const std::vector<sat::literal>       assumptions {a};
           bound(level, costs_[level] - 1, &a);
-          const status s {search(assumptions, stop)};
+          const status s                                    {search(assumptions, stop)};
           sat_.add_clause({~a}); // retire the trial bound
           if (s == status::unknown) {
             return s;
@@ -314,7 +314,7 @@ namespace logical::asp {
 
     // The literal that holds exactly when `sum w_i * l_i >= k`, by two native constraints.
     constexpr sat::literal at_least(const std::vector<std::pair<std::int64_t, sat::literal>>& terms,
-                                    std::int64_t                                             k)
+                                    std::int64_t                                              k)
     {
       // A negative weight: w * l = |w| * ~l - |w|, so the degree grows by |w|.
       std::vector<std::pair<std::uint64_t, sat::literal>> positive;
@@ -343,7 +343,7 @@ namespace logical::asp {
       if (degree > total) {
         return constant(false);
       }
-      const sat::literal                                  r {fresh()};
+      const sat::literal                                  r       {fresh()};
       std::vector<std::pair<std::uint64_t, sat::literal>> forward {positive};
       forward.emplace_back(degree, ~r);
       sat_.add_pb(forward, degree);
@@ -420,21 +420,21 @@ namespace logical::asp {
       for (const ground_guard& guard : g.guards) {
         switch (guard.op) {
           case comparison::greater_equal: {
-            guards.push_back(ge(guard.bound));
-            break;
-          }
+              guards.push_back(ge(guard.bound));
+              break;
+            }
           case comparison::less_equal: {
-            guards.push_back(le(guard.bound));
-            break;
-          }
+              guards.push_back(le(guard.bound));
+              break;
+            }
           case comparison::equal: {
-            guards.push_back(all_of({ge(guard.bound), le(guard.bound)}));
-            break;
-          }
+              guards.push_back(all_of({ge(guard.bound), le(guard.bound)}));
+              break;
+            }
           default: {
-            guards.push_back(~all_of({ge(guard.bound), le(guard.bound)}));
-            break;
-          }
+              guards.push_back(~all_of({ge(guard.bound), le(guard.bound)}));
+              break;
+            }
         }
       }
       const sat::literal l {all_of(guards)};
@@ -624,8 +624,8 @@ namespace logical::asp {
         for (const ground_body& c : m.conditions) {
           conditions.push_back(all_of(literals_of(c)));
         }
-        const auto level {static_cast<std::size_t>(std::ranges::find(levels_, m.priority) - levels_.begin())};
-        const sat::literal l {any_of(conditions)};
+        const auto         level {static_cast<std::size_t>(std::ranges::find(levels_, m.priority) - levels_.begin())};
+        const sat::literal l     {any_of(conditions)};
         sat_.freeze(l.var()); // the cost bounds name it
         objective_.emplace_back(level, m.weight, l);
       }
@@ -769,29 +769,28 @@ namespace logical::asp {
       }
     }
 
-    ground_program                          program_;
-    sat::solver                             sat_;
-    std::vector<rule>                       rules_;
-    std::vector<std::vector<sat::literal>>  bodies_;
-    std::vector<sat::literal>               body_vars_;
-    detail::id_table                        body_table_;
-    sat::literal                            true_         {};
-    bool                                    has_true_     {false};
-    std::vector<std::uint32_t>              component_;
-    std::uint32_t                           cyclic_count_ {0};
-    std::vector<entry>                      entries_;
-    std::vector<std::vector<std::uint32_t>> watches_;
-    std::vector<std::vector<std::uint32_t>> by_head_;
-    answer_set_statistics                   stats_;
-    std::vector<std::pair<bool, sat::literal>> aggregate_literals_;
-    std::vector<std::int64_t>               levels_;
+    ground_program                                                   program_;
+    sat::solver                                                      sat_;
+    std::vector<rule>                                                rules_;
+    std::vector<std::vector<sat::literal>>                           bodies_;
+    std::vector<sat::literal>                                        body_vars_;
+    detail::id_table                                                 body_table_;
+    sat::literal                                                     true_         {};
+    bool                                                             has_true_     {false};
+    std::vector<std::uint32_t>                                       component_;
+    std::uint32_t                                                    cyclic_count_ {0};
+    std::vector<entry>                                               entries_;
+    std::vector<std::vector<std::uint32_t>>                          watches_;
+    std::vector<std::vector<std::uint32_t>>                          by_head_;
+    answer_set_statistics                                            stats_;
+    std::vector<std::pair<bool, sat::literal>>                       aggregate_literals_;
+    std::vector<std::int64_t>                                        levels_;
     std::vector<std::tuple<std::size_t, std::int64_t, sat::literal>> objective_;
-    std::vector<std::int64_t>               costs_;
-    std::vector<bool>                       model_;
-    bool                                    has_answer_ {false};
-    bool                                    optimal_ {false};
-    bool                                    found_     {false};
-    bool                                    exhausted_ {false};
+    std::vector<std::int64_t>                                        costs_;
+    std::vector<bool>                                                model_;
+    bool                                                             optimal_   {false};
+    bool                                                             found_     {false};
+    bool                                                             exhausted_ {false};
   };
 } // namespace logical::asp
 

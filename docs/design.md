@@ -28,11 +28,19 @@ seams; LogicAL knows nothing of expressions or of any surface language.
 | `graph` | `logical::graph` | Boost.Graph, networkx | networkx |
 | `sat` | `logical::sat` | MiniSat, CaDiCaL, RC2 | PySAT (MiniSat, CaDiCaL, RC2), brute force for ≤ 20 variables |
 | `logic` | `logical::logic` | Prolog, Datalog | SWI-Prolog, a naive Datalog fixpoint (arithmetic, aggregates), truth tables |
+| `asp` | `logical::asp` | gringo/clasp | clingo 5.8 |
 | `csp` | `logical::csp` | MiniZinc, Gecode | OR-Tools CP-SAT, python-constraint, MiniZinc |
 
 A layer includes only layers below it (`csp` may use `graph` for matchings and `sat` for clause learning later; `logic`
 uses `sat` for propositional reasoning). Each layer has one umbrella header, `include/logical/<layer>/<layer>.hpp`;
 `<logical/logical.hpp>` includes them all.
+
+The ASP layer grounds a finite ASP-Core-2 subset semi-naively, component by component, and solves the ground
+program by Clark completion on the SAT solver plus loop nogoods. It covers terms and arithmetic, intervals and pools,
+normal and head-cycle-free disjunctive rules, default and classical negation, comparisons, choice rules, aggregates
+(reified as native pseudo-Boolean constraints), conditional literals, optimisation (lexicographic, by tightening bounds
+under activation literals), `#const` and `#show`; clingo is the comparative oracle. Aggregates in positive cycles and
+non-head-cycle-free disjunctions remain for later steps.
 
 The SAT layer also exposes weighted partial MaxSAT. `wcnf` stores hard and weighted soft clauses and reads or writes
 current and legacy MaxSAT Evaluation syntax. `maxsat_solver` runs core-guided OLL with RC2-style weight stratification,

@@ -14,8 +14,10 @@ of any surface language; the tools built on top of it own those.
 
 ## Status
 
-LogicAL is young: its core and its five layers are written, tested and fuzzed in C++, the five layers are bound to
-Python, and no release has been cut yet. The table below says what each holds; the [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md) says what each release adds. Nothing has been published to PyPI yet.
+LogicAL is young: its core and five established layers are written, tested and fuzzed in C++, with ASP (`asp`, on top of
+`sat`) under development as the sixth layer. The five bound layers are also bound to Python, and no release has been cut yet. The
+table below says what each holds; the [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md) says what
+each release adds. Nothing has been published to PyPI yet.
 
 ## Layers
 
@@ -36,6 +38,7 @@ Python, and no release has been cut yet. The table below says what each holds; t
 | `graph` | `logical::graph` | `logical.graph` | traversal, shortest paths, spanning trees, flows, matchings, colouring, cliques | networkx | available in C++ and Python |
 | `sat` | `logical::sat` | `logical.sat` | CNF, DIMACS, CDCL satisfiability, proofs | PySAT, brute force | available in C++ and Python |
 | `logic` | `logical::logic` | `logical.logic` | terms, unification, propositional logic to CNF, Datalog, SLD resolution | SWI-Prolog, truth tables, a naive fixpoint | available in C++ and Python |
+| `asp` | `logical::asp` | — | ASP-Core-2 grounding, stable models, choice rules, aggregates, optimisation | clingo 5.8 | in progress in C++ |
 | `csp` | `logical::csp` | `logical.csp` | finite-domain variables, propagators, search, optimisation | OR-Tools CP-SAT, python-constraint | available in C++ and Python |
 
 "Available" means held at 100 % coverage and against its oracles by the fuzz campaigns; the API may still change

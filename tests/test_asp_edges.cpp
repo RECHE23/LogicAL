@@ -339,4 +339,11 @@ TEST(asp_intervals_under_operators)
   // Objective tuples interleaved with other terms, so that the table of tuples probes past others.
   EXPECT_EQ(answers("n(1..200). {p(X) : n(X)}. :- p(X). #minimize{X,f(X),g(X) : p(X)}. #show."), "");
   EXPECT_EQ(answers("p(-(f(1..2)))."), "p(-f(1)) p(-f(2))");
+  // Two loops, one resting on the other: the upper loop's support crosses into the lower one's component.
+  EXPECT_EQ(answers("{c}. p :- c. p :- q. q :- p. {d}. a :- d. a :- b, p. b :- a. :- not a. :- c. :- d."), "unsatisfiable");
+  // Subtours of a Hamiltonian cycle, refuted one by one.
+  EXPECT_EQ(answers("v(0..5). e(0,1). e(1,2). e(2,0). e(3,4). e(4,5). e(5,3). e(2,3). e(5,0)."
+                    "{ in(X,Y) } :- e(X,Y). :- v(X), #count{Y : in(X,Y)} != 1. :- v(Y), #count{X : in(X,Y)} != 1."
+                    "reach(0). reach(Y) :- reach(X), in(X,Y). :- v(X), not reach(X). #show in/2."),
+            "in(0,1) in(1,2) in(2,3) in(3,4) in(4,5) in(5,0)");
 }

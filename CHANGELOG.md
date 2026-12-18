@@ -19,7 +19,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   positive cycles, recursive assignment aggregates and choice conditions, and non-head-cycle-free disjunctions.
   Unlike clingo, whose integers are 32 bits and wrap, arithmetic is 64 bits and an overflow is undefined.
   Over intervals, an undefined combination (`(0..2)/(0..1)` at 0/0) drops out alone, as in clingo. Integer
-  arithmetic and comparisons are evaluated without interning intermediate values.
+  arithmetic and comparisons are evaluated without interning intermediate values. A model's unfounded atoms are split
+  into the loops of their support, each refuted by its own loop nogoods (a Hamiltonian cycle's subtours one by one).
+  `benchmarks/bench_asp_compare.py` times the solver against clingo on queens, colouring, Hamiltonian cycles,
+  closure, pigeonhole, knapsack and set cover.
 - **Objective coefficients beyond 64 bits** (`pb_int128`, `pb_formula::objective_exact`): `parse_opb` reads
   objective coefficients below 2^100 (PB25 OPT-NLC has 35 such instances, up to 79-bit coefficients) and keeps them
   exactly, while `objective` holds them scaled by `2^-objective_shift` so the search stays in 64 bits;

@@ -723,24 +723,36 @@ namespace logical::asp {
           }
         }
       }
-      // The unfounded atoms, by component.
-      std::vector<std::vector<std::uint32_t>> parts;
-      std::vector<std::uint32_t>              part_of(n, no_symbol);
-      std::vector<std::uint32_t>              part_index;
+      // The unfounded atoms, split into the strongly connected pieces of their support among themselves: each
+      // piece is a loop, and one that no other piece supports (one at least) is an unfounded set on its own, whose
+      // nogood is far stronger than the whole component's (a Hamiltonian cycle's subtours, one by one).
+      std::vector<std::uint32_t> local(n, no_symbol);
+      std::vector<std::uint32_t> unfounded;
       for (std::uint32_t a {0}; a < n; ++a) {
-        if (component_[a] == no_symbol || !model[a] || found[a]) {
+        if (component_[a] != no_symbol && model[a] && !found[a]) {
+          local[a] = static_cast<std::uint32_t>(unfounded.size());
+          unfounded.push_back(a);
+        }
+      }
+      std::vector<graph::edge> arcs;
+      for (std::uint32_t e {0}; e < entries_.size(); ++e) {
+        const entry& x {entries_[e]};
+        if (!active[e] || local[x.head] == no_symbol) {
           continue;
         }
-        std::uint32_t k {0};
-        while (k < part_index.size() && part_index[k] != component_[a]) {
-          ++k;
+        for (const std::uint32_t p : rules_[x.rule].positive) {
+          if (local[p] != no_symbol && component_[p] == component_[x.head]) {
+            arcs.emplace_back(local[p], local[x.head]);
+          }
         }
-        if (k == part_index.size()) {
-          part_index.push_back(component_[a]);
-          parts.emplace_back();
-        }
-        parts[k].push_back(a);
-        part_of[a] = k;
+      }
+      const graph::digraph                    support {unfounded.size(), arcs};
+      const graph::components                 pieces  {graph::strongly_connected_components(support)};
+      std::vector<std::vector<std::uint32_t>> parts(pieces.count);
+      std::vector<std::uint32_t>              part_of(n, no_symbol);
+      for (std::uint32_t k {0}; k < unfounded.size(); ++k) {
+        parts[pieces.label[k]].push_back(unfounded[k]);
+        part_of[unfounded[k]] = pieces.label[k];
       }
       for (std::uint32_t k {0}; k < parts.size(); ++k) {
         const std::vector<std::uint32_t>& u {parts[k]};

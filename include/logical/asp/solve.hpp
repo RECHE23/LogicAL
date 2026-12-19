@@ -46,15 +46,16 @@ namespace logical::asp {
   };
 
   /*!
-   * \brief The default options of the SAT solver under `answer_set_solver`: Luby restarts with unit 60, as clasp's
-   *        ASP configurations use (alternating focused and stable modes with Glucose restarts takes up to a thousand
-   *        times more conflicts on structured answer set programs such as the n-queens).
+   * \brief The default options of the SAT solver under `answer_set_solver`: the SAT defaults (focused and stable
+   *        modes, Glucose restarts) without the ProbSAT walk at stable-mode rephasing. On `benchmarks/
+   *        bench_asp_compare.py`'s problems this takes a quarter of the time of Luby restarts (unit 60, as clasp's
+   *        ASP configurations use), thirty times less on the pigeonhole; the walk, over the completion's body
+   *        variables, costs the n-queens up to twenty times more conflicts.
    */
   [[nodiscard]] constexpr sat::solver_options answer_set_options() noexcept
   {
     sat::solver_options o {};
-    o.restarts  = sat::restart_policy::luby;
-    o.luby_unit = 60;
+    o.walk = false;
     return o;
   }
 
@@ -323,6 +324,40 @@ namespace logical::asp {
       return w < 0 ? 0U - static_cast<std::uint64_t>(w) : static_cast<std::uint64_t>(w);
     }
 
+    // `sum c_i * l_i >= degree`, natively, or for at most one of few literals false (coefficient 1, the others at
+    // the degree), as the clauses `B or a or b` for each pair of them: cheaper on a pigeonhole's holes or a choice of
+    // exactly one.
+    constexpr void add_row(std::span<const std::pair<std::uint64_t, sat::literal>> terms,
+                           std::uint64_t                                           degree)
+    {
+      std::vector<sat::literal> big;
+      std::vector<sat::literal> rest;
+      for (const auto& [c, l] : terms) {
+        if (c >= degree) {
+          big.push_back(l);
+        }
+        else if (c == 1U) {
+          rest.push_back(l);
+        }
+      }
+      if (big.size() + rest.size() != terms.size() || rest.size() != degree + 1 || rest.size() > pairwise_limit) {
+        sat_.add_pb(terms, degree);
+        return;
+      }
+      std::vector<sat::literal> clause;
+      for (std::size_t i {0}; i < rest.size(); ++i) {
+        for (std::size_t j {i + 1}; j < rest.size(); ++j) {
+          clause.assign(big.begin(), big.end());
+          clause.push_back(rest[i]);
+          clause.push_back(rest[j]);
+          sat_.add_clause(clause);
+        }
+      }
+    }
+
+    // The most literals an at-most-one row is written as pairwise clauses for (120 clauses at most).
+    static constexpr std::size_t pairwise_limit {16};
+
     // The literal that holds exactly when `sum w_i * l_i >= k`, by two native constraints.
     constexpr sat::literal at_least(const std::vector<std::pair<std::int64_t, sat::literal>>& terms,
                                     std::int64_t                                              k)
@@ -357,7 +392,7 @@ namespace logical::asp {
       const sat::literal                                  r       {fresh()};
       std::vector<std::pair<std::uint64_t, sat::literal>> forward {positive};
       forward.emplace_back(degree, ~r);
-      sat_.add_pb(forward, degree);
+      add_row(forward, degree);
       // not r -> sum <= degree - 1, that is: the complements sum to at least total - degree + 1.
       const std::uint64_t                                 back {total - degree + 1};
       std::vector<std::pair<std::uint64_t, sat::literal>> backward;
@@ -366,7 +401,7 @@ namespace logical::asp {
         backward.emplace_back(c, ~l);
       }
       backward.emplace_back(back, r);
-      sat_.add_pb(backward, back);
+      add_row(backward, back);
       return r;
     }
 

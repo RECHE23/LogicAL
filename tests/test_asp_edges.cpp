@@ -346,4 +346,8 @@ TEST(asp_intervals_under_operators)
                     "{ in(X,Y) } :- e(X,Y). :- v(X), #count{Y : in(X,Y)} != 1. :- v(Y), #count{X : in(X,Y)} != 1."
                     "reach(0). reach(Y) :- reach(X), in(X,Y). :- v(X), not reach(X). #show in/2."),
             "in(0,1) in(1,2) in(2,3) in(3,4) in(4,5) in(5,0)");
+  // At most one of few literals is written as pairwise clauses, of more natively: both sides of the limit (16).
+  EXPECT_EQ(answers("n(1..16). {p(X) : n(X)}. :- #count{X : p(X)} > 1. :- not p(16)."), "n(1) n(10) n(11) n(12) n(13) n(14) n(15) n(16) n(2) n(3) n(4) n(5) n(6) n(7) n(8) n(9) p(16)");
+  EXPECT_EQ(answers("n(1..17). {p(X) : n(X)}. :- #count{X : p(X)} > 1. :- not p(17). #show p/1."), "p(17)");
+  EXPECT_EQ(answers("p(1..3). h(1..2). 1 { in(P,H) : h(H) } 1 :- p(P). :- h(H), #count{P : in(P,H)} > 1."), "unsatisfiable");
 }

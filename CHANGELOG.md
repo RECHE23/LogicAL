@@ -19,15 +19,24 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   positive cycles, recursive assignment aggregates and choice conditions, and non-head-cycle-free disjunctions.
   Unlike clingo, whose integers are 32 bits and wrap, arithmetic is 64 bits and an overflow is undefined.
   Over intervals, an undefined combination (`(0..2)/(0..1)` at 0/0) drops out alone, as in clingo. Integer
-  arithmetic and comparisons are evaluated without interning intermediate values. A model's unfounded atoms are split
-  into the loops of their support, each refuted by its own loop nogoods (a Hamiltonian cycle's subtours one by one).
+  arithmetic and comparisons are evaluated without interning intermediate values. Unfounded sets are found during the
+  search, as in clasp: a propagator keeps an acyclic source rule for each atom of a positive cycle, and the atoms left
+  without one, split into the loops of their support, get their loop nogoods as soon as every external body is false
+  (Labyrinth and MarkovNL instances of the ASP competitions from over 90 s to a few seconds).
   `benchmarks/bench_asp_compare.py` times the solver against clingo on queens, colouring, Hamiltonian cycles,
   closure, pigeonhole, knapsack and set cover. The SAT solver under it now runs with the SAT defaults (Glucose restarts, focused and stable
   modes) without the ProbSAT walk, a quarter of the time of Luby restarts on those problems, and at most one of up
-  to 16 literals is written as pairwise clauses (pigeonhole with 10 holes: 67 s to 1.3 s). A loop's nogoods go through
-  one auxiliary literal for its external bodies instead of repeating them for each atom. As in clingo, a term linear
+  to 16 literals is written as pairwise clauses (pigeonhole with 10 holes: 67 s to 1.3 s). As in clingo, a term linear
   in one variable (unary minus, `+` and `-` with a ground operand, `*` by a ground factor) binds it by solving for it:
   `c(L,T) :- c(L,T-1), step(T)` is safe, and no longer crashes the grounder when its recursive literal comes first.
+- **External propagators** (`sat::propagator`, `solver::solve(assumptions, max_conflicts, stop, propagator*)`):
+  after each unit propagation without conflict and before a model is accepted, a propagator reads the trail
+  (`solver::trail`, `solver::value`, `solver::complete`) and returns lemmas, which the solver adds as learnt clauses:
+  a lemma false at the current level is a conflict, one left with a single unassigned literal propagates it (at the
+  current level, or one level below its only literal at the highest level), and a unit lemma becomes a root fact.
+  It is told when the trail shrinks. `solver::observe` keeps a variable on the trail for it, frozen and never
+  replaced by an equivalent literal (an observed literal is preferred as a class's representative). Proofs are
+  refused with a propagator; `solver_statistics::external_lemmas` counts the lemmas.
 - **Objective coefficients beyond 64 bits** (`pb_int128`, `pb_formula::objective_exact`): `parse_opb` reads
   objective coefficients below 2^100 (PB25 OPT-NLC has 35 such instances, up to 79-bit coefficients) and keeps them
   exactly, while `objective` holds them scaled by `2^-objective_shift` so the search stays in 64 bits;

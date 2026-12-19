@@ -137,6 +137,7 @@ namespace logical::sat {
     std::uint64_t reductions           {0}; //!< Reductions of the learnt-clause database.
     std::uint64_t learnt_literals      {0}; //!< Literals in learnt clauses, after minimisation.
     std::uint64_t minimised_literals   {0}; //!< Literals removed from learnt clauses by minimisation.
+    std::uint64_t external_lemmas      {0}; //!< Lemmas added from an external `propagator` during the search.
     std::uint64_t substituted_vars     {0}; //!< Variables substituted by binary implication SCCs.
     std::uint64_t congruent_vars       {0}; //!< Variables merged by congruence closure.
     std::uint64_t congruence_gates     {0}; //!< Gates extracted for congruence closure.
@@ -297,6 +298,44 @@ namespace logical::sat {
     }
   } // namespace detail
 
+  class solver;
+
+  /*!
+   * \brief A propagator outside the clauses, consulted during `solve`: after each unit propagation that ends without
+   *        a conflict (before each decision, and before a model is accepted), it may return lemmas, clauses that hold
+   *        in every model it accepts; the solver adds them as learnt clauses, backtracking as they require (a lemma
+   *        false at the current level is a conflict, one with a single literal left unassigned propagates it at the
+   *        level of its other literals at most). It is told when the trail shrinks, so that it can track what it has
+   *        seen.
+   *
+   *        The variables it reads and those of its lemmas must be observed (`solver::observe`): no simplification
+   *        removes them from the trail.
+   *        A lemma already satisfied, or one repeated without effect, must not be returned again and again: the
+   *        solver propagates after each round of lemmas and asks again until none come.
+   */
+  class propagator
+  {
+  public:
+
+    constexpr propagator()                             = default;
+    constexpr propagator(const propagator&)            = default;
+    constexpr propagator(propagator&&)                 = default;
+    constexpr propagator& operator=(const propagator&) = default;
+    constexpr propagator& operator=(propagator&&)      = default;
+    constexpr virtual ~propagator()                    = default;
+
+    /*!
+     * \brief Called at each propagation fixpoint without conflict.
+     * \param s      The solver: its `value` of each literal and its `trail` as they stand.
+     * \param lemmas Receives the lemmas (non-empty clauses), empty on entry.
+     */
+    constexpr virtual void propagate(const solver&                      s,
+                                     std::vector<std::vector<literal>>& lemmas) = 0;
+
+    //! \brief Called when the trail shrinks to its first `size` literals (backtracking).
+    constexpr virtual void backtrack(std::size_t size) = 0;
+  };
+
   /*!
    * \brief A CDCL SAT solver.
    *
@@ -409,6 +448,23 @@ namespace logical::sat {
       if (ok_ && eliminated_[active] != 0) {
         restore_variables(std::span<const std::uint32_t> {&active, 1});
       }
+    }
+
+    /*!
+     * \brief Keeps `variable` on the trail for a `propagator`: frozen for good, and never replaced by an equivalent
+     *        literal (it is the one kept, or with another observed variable, both stay).
+     * \param variable The variable; created if needed.
+     * \throws std::length_error If `variable >= max_variables`.
+     * \throws std::logic_error If `variable` was already replaced by an equivalent literal.
+     */
+    constexpr void observe(std::uint32_t variable)
+    {
+      reserve_var(variable);
+      if (substitution_[variable].var() != variable) {
+        throw std::logic_error("logical::sat::solver::observe: the variable was replaced by an equivalent literal");
+      }
+      freeze(variable);
+      frozen_[variable] |= observed_bit;
     }
 
     /*!
@@ -879,6 +935,30 @@ namespace logical::sat {
                            std::uint64_t            max_conflicts = unlimited,
                            stop_flag                stop          = nullptr)
     {
+      return solve(assumptions, max_conflicts, stop, nullptr);
+    }
+
+    /*!
+     * \brief Decides the clauses added so far under `assumptions`, consulting `external` during the search (see
+     *        `propagator`), with a conflict budget and an optional stop flag; as the other `solve` otherwise.
+     * \param assumptions   Literals forced true for this call only; their variables are created if needed.
+     * \param max_conflicts The conflict budget of this call, or `unlimited`.
+     * \param stop          A pointer to an atomic<bool> stop flag, or nullptr if no flag.
+     * \param external      The propagator, or nullptr; it is not kept past the call.
+     * \return The answer.
+     * \throws std::logic_error If a propagator is given while the solver records a DRAT proof (its lemmas need not be
+     *         implied by the clauses), or returns an empty lemma.
+     * \throws std::length_error If a lemma's or an assumption's variable is not below `num_vars()` (`max_variables`).
+     */
+    constexpr status solve(std::span<const literal> assumptions,
+                           std::uint64_t            max_conflicts,
+                           stop_flag                stop,
+                           propagator*              external)
+    {
+      if (external != nullptr && options_.record_proof) {
+        throw std::logic_error("logical::sat::solver::solve: a DRAT proof cannot follow an external propagator");
+      }
+      external_ = external;
       ++stats_.solves;
       model_.clear();
       core_.clear();
@@ -953,7 +1033,26 @@ namespace logical::sat {
         reconstruct_model();
       }
       cancel_until(0);
+      external_ = nullptr;
       return answer;
+    }
+
+    //! \brief The value of `l` on the current trail: 1 if true, -1 if false, 0 if unassigned (for a `propagator`).
+    [[nodiscard]] constexpr int value(literal l) const
+    {
+      return values_.at(l.code);
+    }
+
+    //! \brief Whether every variable is assigned, the trail about to become a model (for a `propagator`).
+    [[nodiscard]] constexpr bool complete() const noexcept
+    {
+      return complete_;
+    }
+
+    //! \brief The current trail, the assigned literals in order (for a `propagator`).
+    [[nodiscard]] constexpr std::span<const literal> trail() const noexcept
+    {
+      return trail_;
     }
 
     /*!
@@ -1052,8 +1151,10 @@ namespace logical::sat {
     static constexpr std::uint32_t vivified_flag    {32U};
     static constexpr std::uint32_t header_flag_mask {63U};
     static constexpr std::uint32_t lbd_shift        {6U};
+    static constexpr std::size_t   lemma_lbd_cap    {1000U}; //!< The LBD given a lemma, at most.
     static constexpr std::uint8_t  user_frozen_bit  {1U};
     static constexpr std::uint8_t  auto_frozen_bit  {2U};
+    static constexpr std::uint8_t  observed_bit     {4U};
 
     // Mode alternation (Kissat/CaDiCaL-style focused and stable modes): balanced focused/stable segments doubling
     // after each pair so both modes get equal conflict budgets (capped at 2^20 conflicts), reluctant-doubling (Luby)
@@ -1429,6 +1530,9 @@ namespace logical::sat {
       trail_.resize(start);
       trail_limits_.resize(level);
       propagated_         = start;
+      if (external_ != nullptr) {
+        external_->backtrack(start);
+      }
       target_dirty_trail_ = std::min(target_dirty_trail_, std::size_t {start});
       best_dirty_trail_   = std::min(best_dirty_trail_, std::size_t {start});
     }
@@ -2394,10 +2498,18 @@ namespace logical::sat {
       for (const std::uint32_t c : component) {
         component_count = std::max(component_count, c + 1U);
       }
+      // The representative of a class: its smallest observed literal, else its smallest literal (a choice that
+      // commutes with negation, the classes of `l` and `~l` mirroring each other).
+      const auto observed = [this](std::uint32_t code) {
+                              return (frozen_[code >> 1U] & observed_bit) != 0;
+                            };
       std::vector<std::uint32_t> representative(component_count, ~std::uint32_t {0});
       for (std::uint32_t code {0}; code < literal_count; ++code) {
-        const std::uint32_t c {component[code]};
-        representative[c] = std::min(representative[c], code);
+        const std::uint32_t c       {component[code]};
+        const std::uint32_t current {representative[c]};
+        if (current == ~std::uint32_t {0} || (observed(code) && !observed(current))) {
+          representative[c] = code;
+        }
         if (component[code] == component[code ^ 1U]) {
           ok_ = false;
           log_addition(clause {literal::positive(code >> 1U)});
@@ -2412,8 +2524,8 @@ namespace logical::sat {
         }
         const literal positive {literal::positive(v)};
         const literal target   {literal {representative[component[positive.code]]}};
-        if (target == positive) {
-          continue;
+        if (target == positive || observed(positive.code)) {
+          continue; // an observed variable stays, bound to the representative by its binary clauses
         }
         changed = true;
         extend_stack_.push_back(
@@ -5306,12 +5418,118 @@ namespace logical::sat {
     }
 
     //! \brief Searches until an answer or the end of the conflict budget (`unknown`).
+    // The external propagator's lemmas, added in turn: a conflict among them is returned (the trail then at its
+    // level), else no_clause, with `added` set when any came.
+    constexpr std::uint32_t propagate_external(bool& added)
+    {
+      lemmas_.clear();
+      external_->propagate(*this, lemmas_);
+      for (std::vector<literal>& lemma : lemmas_) {
+        added = true;
+        ++stats_.external_lemmas;
+        const std::uint32_t conflict {add_lemma(lemma)};
+        if (conflict != no_clause) {
+          return conflict;
+        }
+      }
+      return no_clause;
+    }
+
+    // Adds a lemma during the search: watched on its two best literals (true, then unassigned, then false at the
+    // highest levels), propagating its last free literal at the level of the others, or a conflict at the level of
+    // its two highest false literals.
+    constexpr std::uint32_t add_lemma(std::vector<literal>& lemma)
+    {
+      if (lemma.empty()) {
+        throw std::logic_error("logical::sat::solver: a propagator returned an empty lemma");
+      }
+      for (const literal l : lemma) {
+        if (l.var() >= num_vars()) {
+          throw std::length_error("logical::sat::solver: a lemma's variable is not below num_vars()");
+        }
+      }
+      const auto rank = [&](literal l) {
+                          const std::int8_t v {values_[l.code]};
+                          if (v != 0) {
+                            return v > 0 ? std::uint64_t {unlimited} : std::uint64_t {level_[l.var()]};
+                          }
+                          return std::uint64_t {unlimited} - 1U;
+                        };
+      for (std::size_t k {0}; k < 2 && k < lemma.size(); ++k) {
+        const auto best {std::ranges::max_element(lemma.begin() + static_cast<std::ptrdiff_t>(k), lemma.end(), {}, rank)};
+        std::iter_swap(lemma.begin() + static_cast<std::ptrdiff_t>(k), best);
+      }
+      const literal first {lemma.front()};
+      if (lemma.size() == 1) {
+        // A unit: a fact, at the root.
+        if (values_[first.code] <= 0) {
+          cancel_until(0);
+        }
+        if (values_[first.code] < 0) {
+          return conflict_at_root(lemma);
+        }
+        if (values_[first.code] == 0) {
+          assign(first, no_clause);
+        }
+        return no_clause;
+      }
+      const literal second {lemma[1]};
+      if (values_[second.code] >= 0 || values_[first.code] > 0) {
+        attach_lemma(lemma); // not unit, or satisfied
+        return no_clause;
+      }
+      const std::uint32_t low {level_[second.var()]};
+      if (values_[first.code] == 0) {
+        // Implied at the current level rather than at `low`, as a chronological backtracking solver does: the work
+        // above `low` is kept, and a propagator finds the implication again if a backtrack loses it.
+        assign(first, attach_lemma(lemma));
+        return no_clause;
+      }
+      if (level_[first.var()] > low) {
+        // Only `first` at its level: undone by backtracking one level (not down to `low`), then implied there.
+        cancel_until(level_[first.var()] - 1U);
+        assign(first, attach_lemma(lemma));
+        return no_clause;
+      }
+      cancel_until(low);
+      if (low == 0) {
+        return conflict_at_root(lemma);
+      }
+      return attach_lemma(lemma);
+    }
+
+    constexpr std::uint32_t attach_lemma(const std::vector<literal>& lemma)
+    {
+      // Its size as its LBD: the levels of its unassigned literals mean nothing yet.
+      const std::uint32_t c {allocate(lemma, true, static_cast<std::uint32_t>(std::min<std::size_t>(lemma.size(), lemma_lbd_cap)))};
+      learnts_.push_back(c);
+      attach(c);
+      set_activity(c, static_cast<float>(clause_increment_));
+      return c;
+    }
+
+    // A lemma false at the root, as the conflict the search then reports unsatisfiable (never analysed or watched).
+    constexpr std::uint32_t conflict_at_root(const std::vector<literal>& lemma)
+    {
+      return allocate(lemma, true, 1U);
+    }
+
     constexpr status search(stop_flag stop)
     {
       // Poll the stop flag at every conflict and every decision (one relaxed atomic load): a conflict or a decision
       // over large pseudo-Boolean constraints can take milliseconds, so coarser polling overshoots the deadline.
       for (;;) {
-        const std::uint32_t conflict {propagate()};
+        std::uint32_t conflict {std::exchange(pending_conflict_, no_clause)};
+        if (conflict == no_clause) {
+          conflict = propagate();
+        }
+        if (conflict == no_clause && external_ != nullptr) {
+          bool added {false};
+          conflict = propagate_external(added);
+          if (conflict == no_clause && added) {
+            continue; // propagate what the lemmas imply, then ask again
+          }
+        }
         if (conflict != no_clause) {
           ++stats_.conflicts;
           if (stop_requested(stop)) {
@@ -5432,7 +5650,18 @@ namespace logical::sat {
           }
         }
         if (!have_next && !pick_branch(next)) {
-          return status::satisfiable;
+          if (external_ == nullptr) {
+            return status::satisfiable;
+          }
+          // A full assignment: the propagator's last word before it becomes the model.
+          bool added {false};
+          complete_          = true;
+          pending_conflict_  = propagate_external(added);
+          complete_          = false;
+          if (!added) {
+            return status::satisfiable;
+          }
+          continue;
         }
         if (stop_requested(stop)) {
           return status::unknown;
@@ -5533,6 +5762,10 @@ namespace logical::sat {
     std::uint64_t                         solve_conflicts_         {0};
     std::uint64_t                         conflicts_since_restart_ {0};
     std::uint64_t                         luby_index_              {0};
+    propagator*                           external_                {nullptr};
+    std::uint32_t                         pending_conflict_        {no_clause};
+    bool                                  complete_                {false};
+    std::vector<std::vector<literal>>     lemmas_;
     bool                                  stable_mode_             {false};
     std::uint64_t                         mode_conflicts_start_    {0};
     std::uint64_t                         mode_interval_           {1024};

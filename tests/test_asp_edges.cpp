@@ -154,6 +154,12 @@ TEST(asp_solver_edges)
   // Two unfounded loops in one model of the completion: both get their loop nogoods.
   EXPECT_EQ(answers("a :- b. b :- a. c :- d. d :- c. :- not a. :- not c."), "unsatisfiable");
   EXPECT_EQ(answers("{x}. a :- b. b :- a. c :- d. d :- c. a :- x. c :- x. :- not a. :- not c."), "a b c d x");
+  // Unfounded sets during the search: a loop rule with a body atom outside the loop, a loop resting on another
+  // one, and sources lost and found again over the backtracks of an enumeration.
+  EXPECT_EQ(answers("{f; r}. p :- f, q. q :- p. q :- r. :- not p."), "f p q r");
+  EXPECT_EQ(answers("{x}. a :- b. b :- a. a :- x. c :- d. d :- c. c :- a. :- not c."), "a b c d x");
+  EXPECT_EQ(answers("{x; y}. a :- b. b :- a. a :- x. b :- y. c :- a, d. d :- c. d :- y."),
+            " | a b c d x y | a b c d y | a b x");
   // A weight of 0 in a sum adds nothing.
   EXPECT_EQ(answers("{a; b}. p :- #sum{0,1 : a; 1,2 : b} >= 1."), " | a | a b p | b p");
 

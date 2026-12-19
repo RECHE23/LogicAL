@@ -1,14 +1,16 @@
 /*!
  * \file solve.hpp
- * \brief Answer sets of a ground program, by CDCL on its completion with loop nogoods added lazily.
+ * \brief Answer sets of a ground program, by CDCL on its completion with unfounded set propagation.
  *
  *        The completion (Clark's) gives each atom one variable and each distinct rule body one variable defined as
  *        the conjunction of its literals; a rule makes its body imply its head, and an atom implies the disjunction
  *        of the bodies of its rules. Head-cycle-free disjunctive rules are shifted into normal rules first. When
  *        the positive dependency graph of the atoms has cycles, a model of the completion may rest on atoms that
- *        support each other only: each model found is checked for such an *unfounded set* (the true atoms of a
- *        cycle that no rule derives from outside it), and when there is one, its loop nogoods (an atom of the set
- *        needs a rule body external to the set) are added and the search goes on, keeping what it has learnt.
+ *        support each other only, an *unfounded set* (atoms of a cycle that no rule derives from outside it). A
+ *        propagator inside the search keeps a source rule for each such atom, one whose body is not false and that
+ *        rests on atoms with a source, acyclically (as clasp does); the atoms left without one are an unfounded
+ *        set, and each gets its loop nogood (it needs a rule body external to the set), unit by then. Every full
+ *        assignment is checked, so the models found are the answer sets.
  *        Answer sets are enumerated by blocking each one found.
  */
 #ifndef LOGICAL_ASP_SOLVE_HPP
@@ -41,8 +43,9 @@ namespace logical::asp {
   struct answer_set_statistics
   {
     std::uint64_t answers      {0}; //!< Answer sets found.
-    std::uint64_t models       {0}; //!< Models of the completion found (answer sets and rejected ones).
-    std::uint64_t loop_nogoods {0}; //!< Loop nogood clauses added.
+    std::uint64_t models       {0}; //!< Models of the completion found: the answer sets, as the search refutes
+                                    //!< unfounded sets before an assignment is complete.
+    std::uint64_t loop_nogoods {0}; //!< Loop nogoods the unfounded set propagator added.
   };
 
   /*!
@@ -78,6 +81,9 @@ namespace logical::asp {
       : program_ {std::move(program)}, sat_ {options}
     {
       build();
+      if (cyclic_count_ != 0) {
+        static_cast<void>(resource(unsourced_, nullptr));
+      }
     }
 
     /*!
@@ -219,12 +225,14 @@ namespace logical::asp {
       bool                       choice {false};
     };
 
-    // A (rule, head atom) pair of a cyclic atom, waiting for the rule's positive atoms of the atom's component.
+    // A (rule, head atom) pair of a cyclic atom: a possible source of the atom.
     struct entry
     {
-      std::uint32_t rule     {0};
-      std::uint32_t head     {0};
-      std::uint32_t internal {0}; // positive body atoms in the head's component
+      std::uint32_t rule  {0};
+      std::uint32_t head  {0};
+      sat::literal  body  {};
+      std::uint32_t begin {0}; // the rule's positive atoms of the head's component: internal_[begin, end)
+      std::uint32_t end   {0};
     };
 
     constexpr sat::literal fresh()
@@ -242,27 +250,30 @@ namespace logical::asp {
         if (budget == 0) {
           return status::unknown;
         }
-        const std::uint64_t used {sat_.stats().conflicts};
-        const status        s    {sat_.solve(std::span<const sat::literal> {assumptions}, budget, stop)};
+        const std::uint64_t  used  {sat_.stats().conflicts};
+        // The SAT solver backtracks between calls without a propagator to tell: the trail is read again.
+        seen_   = 0;
+        rescan_ = true;
+        unfounded_propagator check {this};
+        const status         s     {sat_.solve(std::span<const sat::literal> {assumptions}, budget, stop, cyclic_count_ == 0 ? nullptr : &check)};
         if (budget != sat::unlimited) {
           budget -= sat_.stats().conflicts - used;
         }
         if (s != status::satisfiable) {
           return s;
         }
+        // The propagator saw the full assignment: a model of the completion without an unfounded set.
         ++stats_.models;
-        if (founded()) {
-          ++stats_.answers;
-          const std::vector<bool>& m {sat_.model()};
-          model_.assign(m.begin(), m.begin() + static_cast<std::ptrdiff_t>(program_.atom_count()));
-          costs_.assign(levels_.size(), 0);
-          for (const auto& [level, weight, l] : objective_) {
-            if (m[l.var()] != l.sign()) {
-              costs_[level] += weight;
-            }
+        ++stats_.answers;
+        const std::vector<bool>& m {sat_.model()};
+        model_.assign(m.begin(), m.begin() + static_cast<std::ptrdiff_t>(program_.atom_count()));
+        costs_.assign(levels_.size(), 0);
+        for (const auto& [level, weight, l] : objective_) {
+          if (m[l.var()] != l.sign()) {
+            costs_[level] += weight;
           }
-          return status::satisfiable;
         }
+        return status::satisfiable;
       }
     }
 
@@ -682,25 +693,259 @@ namespace logical::asp {
           if (component_[h] == no_symbol) {
             continue;
           }
-          sat_.freeze(r.body.var());
-          entry e {.rule = k, .head = h, .internal = 0};
-          for (const std::uint32_t p : r.positive) {
-            if (component_[p] == component_[h]) {
-              ++e.internal;
-            }
-          }
-          const auto id {static_cast<std::uint32_t>(entries_.size())};
-          entries_.push_back(e);
+          sat_.observe(r.body.var());
+          const auto          id    {static_cast<std::uint32_t>(entries_.size())};
+          const auto          begin {static_cast<std::uint32_t>(internal_.size())};
           for (const std::uint32_t p : r.positive) {
             if (component_[p] == component_[h]) {
               watches_[p].push_back(id);
+              internal_.push_back(p);
             }
           }
+          entries_.push_back({.rule  = k,
+                              .head  = h,
+                              .body  = r.body,
+                              .begin = begin,
+                              .end   = static_cast<std::uint32_t>(internal_.size())});
           by_head_.resize(n);
           by_head_[h].push_back(k);
         }
       }
       by_head_.resize(n);
+      // Source pointers: each cyclic atom's rule (entry) that supports it without a cycle, as far as the bodies not
+      // false allow; the propagator keeps them up to date during the search.
+      if (cyclic_count_ != 0) {
+        of_head_.assign(n, {});
+        by_body_.assign(std::size_t {2} *sat_.num_vars(), {});
+        for (std::uint32_t e {0}; e < entries_.size(); ++e) {
+          of_head_[entries_[e].head].push_back(e);
+          by_body_[entries_[e].body.code].push_back(e);
+        }
+        source_.assign(n, no_symbol);
+        listed_.assign(n, false);
+        count_.assign(entries_.size(), 0);
+        counted_.assign(entries_.size(), false);
+        for (std::uint32_t a {0}; a < n; ++a) {
+          if (component_[a] != no_symbol) {
+            sat_.observe(a);
+            unsourced_.push_back(a);
+            listed_[a] = true;
+          }
+        }
+        rescan_ = true;
+      }
+    }
+
+    // The unfounded set propagator over the SAT search: a thin view on the solver, made for each call.
+    class unfounded_propagator final : public sat::propagator
+    {
+    public:
+
+      constexpr explicit unfounded_propagator(answer_set_solver* owner) noexcept : owner_ {owner}
+      {}
+
+      constexpr void propagate(const sat::solver&                      s,
+                               std::vector<std::vector<sat::literal>>& lemmas) override
+      {
+        owner_->propagate_unfounded(s, lemmas);
+      }
+
+      constexpr void backtrack(std::size_t size) override
+      {
+        owner_->seen_   = std::min(owner_->seen_, size);
+        owner_->rescan_ = true;
+      }
+
+    private:
+
+      answer_set_solver* owner_;
+    };
+
+    // Takes the source away from `a`, and from every atom whose source rests on it.
+    constexpr void lose_source(std::uint32_t a)
+    {
+      std::vector<std::uint32_t>& stack {stack_};
+      stack.assign(1, a);
+      source_[a] = no_symbol;
+      while (!stack.empty()) {
+        const std::uint32_t p {stack.back()};
+        stack.pop_back();
+        if (!listed_[p]) {
+          listed_[p] = true;
+          unsourced_.push_back(p);
+        }
+        fresh_.push_back(p);
+        for (const std::uint32_t e : watches_[p]) {
+          const std::uint32_t h {entries_[e].head};
+          if (source_[h] == e) {
+            source_[h] = no_symbol;
+            stack.push_back(h);
+          }
+        }
+      }
+    }
+
+    // Gives a source to the atoms of `candidates` that a rule whose body is not false supports from atoms with a
+    // source (step by step, so that no source rests on a cycle); returns those left without one. Without a search
+    // (`s` null), no body is false.
+    constexpr std::vector<std::uint32_t> resource(const std::vector<std::uint32_t>& candidates,
+                                                  const sat::solver               * s)
+    {
+      const auto is_false = [s](sat::literal l) {
+                              return s != nullptr && s->value(l) < 0;
+                            };
+      std::vector<std::uint32_t>& ready   {ready_};
+      std::vector<std::uint32_t>& touched {touched_};
+      for (const std::uint32_t a : candidates) {
+        for (const std::uint32_t e : of_head_[a]) {
+          const entry& x {entries_[e]};
+          if (is_false(x.body)) {
+            continue;
+          }
+          std::uint32_t missing {0};
+          for (std::uint32_t k {x.begin}; k < x.end; ++k) {
+            missing += source_[internal_[k]] == no_symbol ? 1U : 0U;
+          }
+          count_[e]   = missing;
+          counted_[e] = true;
+          touched.push_back(e);
+          if (missing == 0) {
+            ready.push_back(e);
+          }
+        }
+      }
+      while (!ready.empty()) {
+        const std::uint32_t e {ready.back()};
+        ready.pop_back();
+        const std::uint32_t h {entries_[e].head};
+        if (source_[h] != no_symbol) {
+          continue;
+        }
+        source_[h] = e;
+        for (const std::uint32_t w : watches_[h]) {
+          if (counted_[w] && --count_[w] == 0) {
+            ready.push_back(w);
+          }
+        }
+      }
+      for (const std::uint32_t e : touched) {
+        counted_[e] = false;
+      }
+      touched.clear();
+      std::vector<std::uint32_t> left;
+      for (const std::uint32_t a : candidates) {
+        if (source_[a] == no_symbol) {
+          left.push_back(a);
+        }
+      }
+      return left;
+    }
+
+    // Keeps the sources up to date with the trail; the atoms left without one, unless false, are an unfounded set:
+    // each gets its loop nogood (with every external body false, it is unit).
+    constexpr void propagate_unfounded(const sat::solver&                      s,
+                                       std::vector<std::vector<sat::literal>>& lemmas)
+    {
+      const std::span<const sat::literal> trail {s.trail()};
+      for (std::size_t k {seen_}; k < trail.size(); ++k) {
+        const std::size_t falsified {(~trail[k]).code};
+        if (falsified >= by_body_.size()) {
+          continue; // a variable made after the build: no rule body
+        }
+        for (const std::uint32_t e : by_body_[falsified]) {
+          if (source_[entries_[e].head] == e) {
+            lose_source(entries_[e].head);
+          }
+        }
+      }
+      seen_ = trail.size();
+      // Checks that find nothing space the next ones out (twice as far each time, up to `check_interval_max`
+      // fixpoints; losses are still recorded meanwhile), and a full trail is always checked.
+      if (!s.complete() && waited_ < interval_) {
+        ++waited_;
+        return;
+      }
+      waited_ = 0;
+      const auto is_false = [&](sat::literal l) {
+                              return s.value(l) < 0;
+                            };
+      // Each atom is at most once in the pool: in `unsourced_` through `listed_`, in `fresh_` because an atom
+      // loses its source once before the next call gives it one again.
+      std::vector<std::uint32_t>        candidates;
+      const std::vector<std::uint32_t>& pool {rescan_ ? unsourced_ : fresh_};
+      for (const std::uint32_t a : pool) {
+        if (source_[a] == no_symbol && !is_false(sat::literal::positive(a))) {
+          candidates.push_back(a);
+        }
+      }
+      rescan_ = false;
+      fresh_.clear();
+      std::erase_if(unsourced_, [&](std::uint32_t a) {
+                      listed_[a] = source_[a] == no_symbol;
+                      return !listed_[a];
+                    });
+      const std::vector<std::uint32_t> unfounded {resource(candidates, &s)};
+      interval_ = unfounded.empty() ? std::min<std::uint32_t>((interval_ * 2U) + 1U, check_interval_max) : 0U;
+      if (unfounded.empty()) {
+        return;
+      }
+      // The loops of the unfounded atoms' support among themselves (rules whose body is not false): a loop that no
+      // other supports has every external body false, so its nogoods are short and unit.
+      std::vector<std::uint32_t>& local {local_};
+      local.assign(program_.atom_count(), no_symbol);
+      for (std::uint32_t k {0}; k < unfounded.size(); ++k) {
+        local[unfounded[k]] = k;
+      }
+      std::vector<graph::edge> arcs;
+      for (const std::uint32_t a : unfounded) {
+        for (const std::uint32_t e : of_head_[a]) {
+          if (is_false(entries_[e].body)) {
+            continue;
+          }
+          for (const std::uint32_t p : rules_[entries_[e].rule].positive) {
+            if (local[p] != no_symbol) {
+              arcs.emplace_back(local[p], local[a]);
+            }
+          }
+        }
+      }
+      const graph::digraph    support {unfounded.size(), arcs};
+      const graph::components pieces  {graph::strongly_connected_components(support)};
+      std::vector<bool>       supported(pieces.count, false);
+      for (const graph::edge& arc : arcs) {
+        if (pieces.label[arc.source] != pieces.label[arc.target]) {
+          supported[pieces.label[arc.target]] = true;
+        }
+      }
+      std::vector<std::vector<std::uint32_t>> members(pieces.count);
+      for (std::uint32_t k {0}; k < unfounded.size(); ++k) {
+        members[pieces.label[k]].push_back(unfounded[k]);
+        local[unfounded[k]] = pieces.label[k]; // from now on, each unfounded atom's piece
+      }
+      std::vector<sat::literal> external;
+      for (std::uint32_t piece {0}; piece < pieces.count; ++piece) {
+        if (supported[piece]) {
+          // Refuted once the loops it rests on are false: checked again at the next call.
+          fresh_.insert(fresh_.end(), members[piece].begin(), members[piece].end());
+          continue;
+        }
+        external.clear();
+        for (const std::uint32_t a : members[piece]) {
+          for (const std::uint32_t r : by_head_[a]) {
+            if (std::ranges::none_of(rules_[r].positive, [&](std::uint32_t p) { return local[p] == piece; })) {
+              external.push_back(rules_[r].body);
+            }
+          }
+        }
+        std::ranges::sort(external);
+        external.erase(std::ranges::unique(external).begin(), external.end());
+        for (const std::uint32_t a : members[piece]) {
+          std::vector<sat::literal> lemma {sat::literal::negative(a)};
+          lemma.insert(lemma.end(), external.begin(), external.end());
+          lemmas.push_back(std::move(lemma));
+          ++stats_.loop_nogoods;
+        }
+      }
     }
 
     static constexpr std::vector<sat::literal> negated(sat::literal l)
@@ -719,113 +964,6 @@ namespace logical::asp {
         sat_.add_clause({~b, sat::literal::positive(head.front())});
       }
       rules_.push_back({.head = head, .body = b, .positive = positive, .choice = choice});
-    }
-
-    // Whether the model is an answer set; when not, adds loop nogoods for its unfounded sets.
-    constexpr bool founded()
-    {
-      if (cyclic_count_ == 0) {
-        return true;
-      }
-      const std::vector<bool>& model {sat_.model()};
-      const auto               value = [&](sat::literal l) {
-                                         return model[l.var()] != l.sign();
-                                       };
-      const std::size_t          n {program_.atom_count()};
-      std::vector<std::uint32_t> count(entries_.size(), 0);
-      std::vector<bool>          active(entries_.size(), false);
-      std::vector<bool>          found(n, false);
-      std::vector<std::uint32_t> queue;
-      for (std::uint32_t e {0}; e < entries_.size(); ++e) {
-        const entry& x {entries_[e]};
-        if (!model[x.head] || !value(rules_[x.rule].body)) {
-          continue;
-        }
-        active[e] = true;
-        count[e]  = x.internal;
-        if (x.internal == 0 && !found[x.head]) {
-          found[x.head] = true;
-          queue.push_back(x.head);
-        }
-      }
-      while (!queue.empty()) {
-        const std::uint32_t p {queue.back()};
-        queue.pop_back();
-        for (const std::uint32_t e : watches_[p]) {
-          if (active[e] && --count[e] == 0 && !found[entries_[e].head]) {
-            found[entries_[e].head] = true;
-            queue.push_back(entries_[e].head);
-          }
-        }
-      }
-      // The unfounded atoms, split into the strongly connected pieces of their support among themselves: each
-      // piece is a loop, and one that no other piece supports (one at least) is an unfounded set on its own, whose
-      // nogood is far stronger than the whole component's (a Hamiltonian cycle's subtours, one by one).
-      std::vector<std::uint32_t> local(n, no_symbol);
-      std::vector<std::uint32_t> unfounded;
-      for (std::uint32_t a {0}; a < n; ++a) {
-        if (component_[a] != no_symbol && model[a] && !found[a]) {
-          local[a] = static_cast<std::uint32_t>(unfounded.size());
-          unfounded.push_back(a);
-        }
-      }
-      std::vector<graph::edge> arcs;
-      for (std::uint32_t e {0}; e < entries_.size(); ++e) {
-        const entry& x {entries_[e]};
-        if (!active[e] || local[x.head] == no_symbol) {
-          continue;
-        }
-        for (const std::uint32_t p : rules_[x.rule].positive) {
-          if (local[p] != no_symbol && component_[p] == component_[x.head]) {
-            arcs.emplace_back(local[p], local[x.head]);
-          }
-        }
-      }
-      const graph::digraph                    support {unfounded.size(), arcs};
-      const graph::components                 pieces  {graph::strongly_connected_components(support)};
-      std::vector<std::vector<std::uint32_t>> parts(pieces.count);
-      std::vector<std::uint32_t>              part_of(n, no_symbol);
-      for (std::uint32_t k {0}; k < unfounded.size(); ++k) {
-        parts[pieces.label[k]].push_back(unfounded[k]);
-        part_of[unfounded[k]] = pieces.label[k];
-      }
-      for (std::uint32_t k {0}; k < parts.size(); ++k) {
-        const std::vector<std::uint32_t>& u {parts[k]};
-        std::vector<sat::literal>         external;
-        for (const std::uint32_t a : u) {
-          for (const std::uint32_t r : by_head_[a]) {
-            const bool inside {std::ranges::any_of(rules_[r].positive, [&](std::uint32_t p) {
-                                                     return part_of[p] == k;
-                                                   })};
-            if (!inside) {
-              external.push_back(rules_[r].body);
-            }
-          }
-        }
-        std::ranges::sort(external);
-        external.erase(std::ranges::unique(external).begin(), external.end());
-        // Each atom of the loop needs an external body: through `e -> external` once and `a -> e` per atom, rather
-        // than the external bodies repeated for each atom (the same propagation, a size linear in the loop).
-        std::vector<sat::literal> clause;
-        sat::literal              needs {};
-        if (u.size() == 1 || external.size() <= 1) {
-          clause = external;
-        }
-        else {
-          needs  = fresh();
-          clause = {~needs};
-          clause.insert(clause.end(), external.begin(), external.end());
-          sat_.add_clause(clause);
-          clause = {needs};
-        }
-        clause.insert(clause.begin(), sat::literal {});
-        for (const std::uint32_t a : u) {
-          clause.front() = sat::literal::negative(a);
-          sat_.add_clause(clause);
-          ++stats_.loop_nogoods;
-        }
-      }
-      return parts.empty();
     }
 
     // Excludes the answer set found last.
@@ -853,6 +991,24 @@ namespace logical::asp {
     std::vector<entry>                                               entries_;
     std::vector<std::vector<std::uint32_t>>                          watches_;
     std::vector<std::vector<std::uint32_t>>                          by_head_;
+    std::vector<std::vector<std::uint32_t>>                          of_head_;   // entries by head
+    std::vector<std::vector<std::uint32_t>>                          by_body_;   // entries by body literal
+    std::vector<std::uint32_t>                                       source_;    // entry, or no_symbol
+    std::vector<std::uint32_t>                                       unsourced_; // atoms that lost theirs
+    std::vector<bool>                                                listed_;    // in unsourced_
+    std::vector<std::uint32_t>                                       fresh_;     // lost since the last call
+    std::vector<std::uint32_t>                                       count_;
+    std::vector<bool>                                                counted_;
+    std::vector<std::uint32_t>                                       stack_;
+    std::vector<std::uint32_t>                                       local_;
+    std::vector<std::uint32_t>                                       internal_; // entries' internal atoms
+    std::vector<std::uint32_t>                                       ready_;
+    std::vector<std::uint32_t>                                       touched_;
+    std::size_t                                                      seen_              {0};
+    std::uint32_t                                                    interval_          {0}; // fixpoints between checks
+    std::uint32_t                                                    waited_            {0};
+    static constexpr std::uint32_t                                   check_interval_max {7};
+    bool                                                             rescan_            {false};
     answer_set_statistics                                            stats_;
     std::vector<std::pair<bool, sat::literal>>                       aggregate_literals_;
     std::vector<std::int64_t>                                        levels_;

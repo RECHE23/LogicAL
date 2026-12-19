@@ -5518,7 +5518,8 @@ namespace logical::sat {
     {
       // Poll the stop flag at every conflict and every decision (one relaxed atomic load): a conflict or a decision
       // over large pseudo-Boolean constraints can take milliseconds, so coarser polling overshoots the deadline.
-      for (;;) {
+      bool model {false};
+      while (!model) {
         std::uint32_t conflict {std::exchange(pending_conflict_, no_clause)};
         if (conflict == no_clause) {
           conflict = propagate();
@@ -5650,26 +5651,27 @@ namespace logical::sat {
           }
         }
         if (!have_next && !pick_branch(next)) {
-          if (external_ == nullptr) {
-            return status::satisfiable;
+          // A full assignment: with a propagator, its last word before it becomes the model (lemmas, propagated
+          // by the next round, keep the search going).
+          model = true;
+          if (external_ != nullptr) {
+            bool added {false};
+            complete_         = true;
+            pending_conflict_ = propagate_external(added);
+            complete_         = false;
+            model             = !added;
           }
-          // A full assignment: the propagator's last word before it becomes the model.
-          bool added {false};
-          complete_          = true;
-          pending_conflict_  = propagate_external(added);
-          complete_          = false;
-          if (!added) {
-            return status::satisfiable;
+        }
+        else {
+          if (stop_requested(stop)) {
+            return status::unknown;
           }
-          continue;
+          ++stats_.decisions;
+          trail_limits_.push_back(static_cast<std::uint32_t>(trail_.size()));
+          assign(next, no_clause);
         }
-        if (stop_requested(stop)) {
-          return status::unknown;
-        }
-        ++stats_.decisions;
-        trail_limits_.push_back(static_cast<std::uint32_t>(trail_.size()));
-        assign(next, no_clause);
       }
+      return status::satisfiable;
     }
 
     solver_options                        options_      {};

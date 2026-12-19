@@ -24,7 +24,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   `benchmarks/bench_asp_compare.py` times the solver against clingo on queens, colouring, Hamiltonian cycles,
   closure, pigeonhole, knapsack and set cover. The SAT solver under it now runs with the SAT defaults (Glucose restarts, focused and stable
   modes) without the ProbSAT walk, a quarter of the time of Luby restarts on those problems, and at most one of up
-  to 16 literals is written as pairwise clauses (pigeonhole with 10 holes: 67 s to 1.3 s).
+  to 16 literals is written as pairwise clauses (pigeonhole with 10 holes: 67 s to 1.3 s). A loop's nogoods go through
+  one auxiliary literal for its external bodies instead of repeating them for each atom.
 - **Objective coefficients beyond 64 bits** (`pb_int128`, `pb_formula::objective_exact`): `parse_opb` reads
   objective coefficients below 2^100 (PB25 OPT-NLC has 35 such instances, up to 79-bit coefficients) and keeps them
   exactly, while `objective` holds them scaled by `2^-objective_shift` so the search stays in 64 bits;

@@ -804,9 +804,23 @@ namespace logical::asp {
         }
         std::ranges::sort(external);
         external.erase(std::ranges::unique(external).begin(), external.end());
-        for (const std::uint32_t a : u) {
-          std::vector<sat::literal> clause {sat::literal::negative(a)};
+        // Each atom of the loop needs an external body: through `e -> external` once and `a -> e` per atom, rather
+        // than the external bodies repeated for each atom (the same propagation, a size linear in the loop).
+        std::vector<sat::literal> clause;
+        sat::literal              needs {};
+        if (u.size() == 1 || external.size() <= 1) {
+          clause = external;
+        }
+        else {
+          needs  = fresh();
+          clause = {~needs};
           clause.insert(clause.end(), external.begin(), external.end());
+          sat_.add_clause(clause);
+          clause = {needs};
+        }
+        clause.insert(clause.begin(), sat::literal {});
+        for (const std::uint32_t a : u) {
+          clause.front() = sat::literal::negative(a);
           sat_.add_clause(clause);
           ++stats_.loop_nogoods;
         }

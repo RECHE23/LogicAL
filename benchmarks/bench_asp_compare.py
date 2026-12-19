@@ -4,7 +4,8 @@ Classic ASP problems, generated from a seed:
 
 - N queens (n = 20 … 80), first answer set: grounding-heavy, 2n³ diagonal constraints.
 - Graph colouring of random graphs with three or four colours, first answer set (or none).
-- Hamiltonian cycles in random graphs with a reachability rule, first answer set: positive recursion, loop nogoods.
+- Hamiltonian cycles in random graphs around a hidden cycle, with a reachability rule, first answer set: positive
+  recursion, loop nogoods.
 - Transitive closure of random graphs, the single answer set: pure grounding (Datalog).
 - Pigeonhole (n + 1 pigeons, n holes), unsatisfiable: search with cardinality constraints.
 - Knapsack and weighted set cover: `#maximize`/`#minimize`, proven optimum.
@@ -46,7 +47,11 @@ def colouring(rng, n, m, k):
 
 def hamiltonian(rng, n, m):
     facts = " ".join(f"e({a},{b}). e({b},{a})." for a, b in edges(rng, n, m))
-    ring = " ".join(f"e({v},{(v + 1) % n}). e({(v + 1) % n},{v})." for v in range(0, n, 2))  # likelier a cycle
+    order = list(range(1, n))
+    rng.shuffle(order)
+    order = [0] + order
+    # A hidden cycle through a random order: there is always one to find among the random edges.
+    ring = " ".join(f"e({order[k]},{order[(k + 1) % n]}). e({order[(k + 1) % n]},{order[k]})." for k in range(n))
     return (f"v(0..{n - 1}). {facts} {ring}\n"
             "{ in(X,Y) } :- e(X,Y). :- v(X), #count{Y : in(X,Y)} != 1. :- v(Y), #count{X : in(X,Y)} != 1.\n"
             "reach(0). reach(Y) :- reach(X), in(X,Y). :- v(X), not reach(X).\n")
@@ -136,7 +141,7 @@ def main():
               for n, m, k in ((200, 400, 3), (300, 900, 4), (120, 600, 4))]
     cases += [(f"hamiltonian {n}/{m}", hamiltonian(rng, n, m), False, False) for n, m in ((60, 160), (300, 900), (600, 1800))]
     cases += [(f"closure {n}/{m}", closure(rng, n, m), False, True) for n, m in ((200, 400), (400, 800))]
-    cases += [(f"pigeonhole {n}", pigeons(n), False, False) for n in (7, 8, 9)]
+    cases += [(f"pigeonhole {n}", pigeons(n), False, False) for n in (8, 9, 10)]
     cases += [(f"knapsack {n}", knapsack(rng, n), True, False) for n in (20, 25, 30)]
     cases += [(f"set cover {e}/{s}", cover(rng, e, s), True, False) for e, s in ((30, 20), (50, 35), (80, 50))]
 

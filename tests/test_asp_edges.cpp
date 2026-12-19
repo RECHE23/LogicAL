@@ -353,3 +353,37 @@ TEST(asp_intervals_under_operators)
   // An unfounded atom resting on a loop, alone in its piece of the support: its nogood has no auxiliary literal.
   EXPECT_EQ(answers("{c}. {d}. p :- c. p :- q. q :- p. a :- p. p :- a, d. :- not a. :- c."), "unsatisfiable");
 }
+
+TEST(asp_linear_terms_bind_their_variable)
+{
+  // As in clingo, a term linear in one variable (unary minus, + and - with a ground operand, * by a nonzero
+  // integer) binds it by solving for it; integers only, and the solution must be an integer.
+  EXPECT_EQ(answers("q(2). p(X) :- q(X+1). r(X) :- q(X*2). s(X) :- q(-X). t(X) :- q(1-X). #show p/1. #show r/1. "
+                    "#show s/1. #show t/1."),
+            "p(1) r(1) s(-2) t(-1)");
+  EXPECT_EQ(answers("q(f(3)). q(3). q(a). p(X) :- q(f(X-1)). r(X) :- q((X+1)*2+1). s(X) :- q(2-(-X)). #show p/1. "
+                    "#show r/1. #show s/1."),
+            "p(4) r(0) s(1)");
+  EXPECT_EQ(answers("q(5). q(a). p(X) :- q(X*2). r(X) :- q(X*-1). s(X) :- q(X+a). #show p/1. #show r/1. #show s/1."),
+            "r(-5)");
+  EXPECT_EQ(answers("r(4). r(0). p(X) :- r(X*(1+1)). q(X) :- r(X*a). s(X) :- r(X*(1-1)). #show p/1. #show q/1. #show s/1."),
+            "p(0) p(2)");
+  EXPECT_EQ(answers("r(-9223372036854775807-1). r(-6). p(X) :- r(X*-1). q(X) :- r(X*4). #show p/1. #show q/1."), "p(6) q(-2305843009213693952)");
+  EXPECT_EQ(answers("p(X) :- X+1 = 3. q(X) :- 3 = 2*X. r(X) :- -9223372036854775807-1 = -X."), "p(2)");
+  EXPECT_EQ(answers("q(9223372036854775807). q(-9223372036854775807). p(X) :- q(X+(-1)). r(X) :- q(X-1). "
+                    "s(X) :- q(-2-X). #show p/1. #show r/1. #show s/1."),
+            "p(-9223372036854775806) r(-9223372036854775806) s(9223372036854775805)");
+  // A recursive literal whose delta cannot go first (T unbound under T-1 before step(T)), and one that can.
+  EXPECT_EQ(answers("step(1..3). c(a,0). c(L,T) :- c(L,T-1), not d(L,T), step(T). d(a,2). #show c/2."),
+            "c(a,0) c(a,1)");
+  EXPECT_EQ(answers("n(0). n(X) :- n(X-1), X < 3, m(X). m(0..5). #show n/1."), "n(0) n(1) n(2)");
+  EXPECT_EQ(answers("m(-1..3). n(1). n(X) :- n(X*X), m(X). #show n/1."), "n(-1) n(1)");
+  // A term that is not linear is evaluated once its variables are bound by the rest of the atom.
+  EXPECT_EQ(answers("q(2,4). q(3,5). p(X) :- q(X, X*X). #show p/1."), "p(2)");
+  // Not linear, or not solvable: X twice, a bound operand, a zero factor, a power.
+  for (const char* const text : {"q(2). p(X) :- q(X+X).", "r(3). q(1). p(X) :- q(Y), r(X+Y).", "r(3). p(X) :- r(X*0).",
+                                 "r(3). p(X) :- r(2**X).", "r(3). p(X) :- r(|X|).", "r(3). p(X) :- r(X/2).",
+                                 "r(3). p(X) :- r(X*-0)."}) {
+    EXPECT(fails_with(text, "unsafe variable X"));
+  }
+}

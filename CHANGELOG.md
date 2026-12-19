@@ -25,7 +25,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   closure, pigeonhole, knapsack and set cover. The SAT solver under it now runs with the SAT defaults (Glucose restarts, focused and stable
   modes) without the ProbSAT walk, a quarter of the time of Luby restarts on those problems, and at most one of up
   to 16 literals is written as pairwise clauses (pigeonhole with 10 holes: 67 s to 1.3 s). A loop's nogoods go through
-  one auxiliary literal for its external bodies instead of repeating them for each atom.
+  one auxiliary literal for its external bodies instead of repeating them for each atom. As in clingo, a term linear
+  in one variable (unary minus, `+` and `-` with a ground operand, `*` by a ground factor) binds it by solving for it:
+  `c(L,T) :- c(L,T-1), step(T)` is safe, and no longer crashes the grounder when its recursive literal comes first.
 - **Objective coefficients beyond 64 bits** (`pb_int128`, `pb_formula::objective_exact`): `parse_opb` reads
   objective coefficients below 2^100 (PB25 OPT-NLC has 35 such instances, up to 79-bit coefficients) and keeps them
   exactly, while `objective` holds them scaled by `2^-objective_shift` so the search stays in 64 bits;

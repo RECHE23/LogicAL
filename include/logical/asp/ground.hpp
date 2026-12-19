@@ -476,6 +476,13 @@ namespace logical::asp {
           continue;
         }
         const bool    arithmetic_op {t.op != term_op::function};
+        if (!under && arithmetic_op) {
+          const std::uint32_t x {invertible(n)};
+          if (x != no_symbol) {
+            binding.push_back(x); // a match solves for it
+            continue;
+          }
+        }
         std::uint32_t child         {n};
         for (std::uint32_t k {0}; k < t.arity; ++k) {
           child = child - 1;
@@ -1006,8 +1013,8 @@ namespace logical::asp {
                                                                return bound[v] || v == assigned || std::ranges::find(local, v) != local.end();
                                                              });
                                 };
-      if (first != no_symbol) {
-        add_match(first);
+      if (first != no_symbol && matchable(literals[first])) {
+        add_match(first); // else in its turn: the delta is its range, wherever it comes in the plan
       }
       bool assignments {false}; // aggregates may bind their `=` variable (only when nothing else can go first)
       for (;;) {
@@ -1530,12 +1537,101 @@ namespace logical::asp {
           deferred.emplace_back(n, v);
         }
       }
-      for (std::size_t k {0}; k < deferred.size(); ++k) {
-        const auto [n, v] {deferred[k]};
-        if (value(n) != v) {
+      // A linear term over an unbound variable binds it (`X+1` against 3 gives X = 2), as in clingo; the others
+      // are evaluated once every variable is bound.
+      for (const auto& [n, v] : deferred) {
+        const std::uint32_t x {invertible(n)};
+        if (x != no_symbol && binding_[x] == no_symbol && !invert(n, v)) {
           return false;
         }
       }
+      return std::ranges::all_of(deferred, [&](const std::pair<std::uint32_t, symbol>& d) {
+                                   return value(d.first) == d.second;
+                                 });
+    }
+
+    // The variable of `root` when it is linear in it and may be solved for (clingo's: unary minus, `+` and `-` with
+    // a ground operand, `*` by a ground factor but a literal zero), or no_symbol.
+    [[nodiscard]] constexpr std::uint32_t invertible(std::uint32_t root) const
+    {
+      std::uint32_t n {root};
+      while (terms_[n].op != term_op::variable) {
+        const term_node& t      {terms_[n]};
+        const bool       linear {t.op == term_op::negate || t.op == term_op::add || t.op == term_op::subtract || t.op == term_op::multiply};
+        if (t.multiple || !linear) {
+          return no_symbol;
+        }
+        if (t.op == term_op::negate) {
+          n = n - 1;
+          continue;
+        }
+        const std::uint32_t right {n - 1};
+        const std::uint32_t left  {right - terms_[right].size};
+        if (terms_[left].ground == terms_[right].ground) {
+          return no_symbol;
+        }
+        const std::uint32_t constant {terms_[left].ground ? left : right};
+        if (t.op == term_op::multiply && zero_literal(constant)) {
+          return no_symbol;
+        }
+        n = constant == left ? right : left;
+      }
+      return terms_[n].variable; // `root` is an operator: a variable alone is matched, never deferred
+    }
+
+    // Whether the ground term `n` is written as the integer zero: clingo solves `X*c` for any other factor.
+    [[nodiscard]] constexpr bool zero_literal(std::uint32_t n) const
+    {
+      const term_node& v {terms_[n]}; // the parser folds `-0` into an integer
+      return v.op == term_op::value && symbols_.kind(v.value) == symbol_kind::number && symbols_.value(v.value) == 0;
+    }
+
+    // Solves the invertible term `root` = `s` for its variable and binds it: false when no integer solves it.
+    constexpr bool invert(std::uint32_t root,
+                          symbol        s)
+    {
+      std::int64_t target {0};
+      if (!symbols_.integer(s, target)) {
+        return false;
+      }
+      std::uint32_t n {root};
+      while (terms_[n].op != term_op::variable) {
+        const term_node& t {terms_[n]};
+        if (t.op == term_op::negate) {
+          if (target == std::numeric_limits<std::int64_t>::min()) {
+            return false;
+          }
+          target = -target;
+          n      = n - 1;
+          continue;
+        }
+        const std::uint32_t right    {n - 1};
+        const std::uint32_t left     {right - terms_[right].size};
+        const bool          on_left  {!terms_[left].ground};
+        std::int64_t        constant {0};
+        if (!symbols_.integer(value(on_left ? right : left), constant)) {
+          return false;
+        }
+        bool solved {false};
+        if (t.op == term_op::add) {
+          solved = checked(target, term_op::subtract, target, constant);           // x + c = t
+        }
+        else if (t.op == term_op::subtract) {
+          solved = on_left ? checked(target, term_op::add, target, constant)       // x - c = t
+                           : checked(target, term_op::subtract, constant, target); // c - x = t
+        }
+        else {
+          // x * c = t; -2^63 / -1 overflows
+          solved = constant != 0 && (constant != -1 || target != std::numeric_limits<std::int64_t>::min()) && target % constant == 0;
+          target = solved ? target / constant : target;
+        }
+        if (!solved) {
+          return false;
+        }
+        n = on_left ? left : right;
+      }
+      binding_[terms_[n].variable] = symbols_.number(target);
+      trail_.push_back(terms_[n].variable);
       return true;
     }
 

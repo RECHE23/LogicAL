@@ -105,6 +105,14 @@ def generate(rng):
                      "seed(1)."))
     if rng.random() < 0.25:
         lines.extend(("edge(1,2).", "edge(2,3)."))
+    if rng.random() < 0.3:
+        # Linear terms solved for their variable (`T-1`, `2*X`, `-X`, `1-X`), also in recursive literals whose delta
+        # cannot go first, and over non-integers that never match.
+        term = rng.choice(("T-1", "T+1", "1-T", "-T", "2*T", "T*-1", "(T+1)*2-1", "T+a"))
+        lines.append(rng.choice((f"step(T) :- step({term}), d(T).", f"step(T) :- d(T), step({term})."))
+                     if rng.random() < 0.5 else f"at({term},T) :- d(T), p(T).")
+        lines.extend(rng.sample(("step(0).", "step(a).", "step(f(1)).", "c(1,0).",
+                                 "c(L,T) :- c(L,T-1), not q(T), d(T).", "c(L,T) :- d(T), c(L,(T-1)*1)."), 2))
     if rng.random() < 0.28:
         lines.append(rng.choice(("p(1..3).", "r(1..2,3).", "head(1,3;2,3).")))
     if rng.random() < 0.2:  # operators over intervals: an undefined combination drops out alone

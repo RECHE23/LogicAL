@@ -1,6 +1,7 @@
 // Edge cases of the ASP layer: syntax errors of choice rules, aggregates and objectives, guards on both sides,
 // #inf and #sup, and pools where they are not allowed. Expected answer sets are clingo 5.8's.
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -171,6 +172,17 @@ TEST(asp_solver_edges)
   // Positive cycles through an aggregate: on itself, and through another atom.
   EXPECT(fails_with("p :- #count{1 : p} >= 1.", "positive cycle is not supported yet"));
   EXPECT(fails_with("p :- #count{1 : q} >= 1. q :- p.", "positive cycle is not supported yet"));
+  EXPECT(fails_with("p :- #count{1 : p, not q} >= 1. q :- not p.", "positive cycle is not supported yet"));
+  // An atom under `not` in an aggregate is no positive dependency: an even cycle, an odd one, one through two rules.
+  EXPECT_EQ(answers("a :- #count{1 : not b} >= 1. b :- #count{1 : not a} >= 1."), "a | b");
+  EXPECT_EQ(answers("a :- #count{1 : not a} >= 1."), "unsatisfiable");
+  EXPECT_EQ(answers("p :- #sum{1 : not q} >= 1. q :- p, r. {r}."), "p");
+  EXPECT_EQ(answers("a :- #count{1 : not not a} >= 1."), " | a");
+  // In `L : C`, counted where L is false, it is: L supports the rule.
+  EXPECT(fails_with("p :- p : r. {r}. r :- not p.", "positive cycle is not supported yet"));
+  EXPECT(fails_with("b :- b : not a. b :- not b. a :- b.", "positive cycle is not supported yet"));
+  EXPECT_EQ(answers("{d}. a :- not not d : not e."), " | a d");
+  EXPECT_EQ(answers("{d}. a :- not d : not e."), "a | d");
   EXPECT(fails_with("a ; b. a :- b. b :- a.", "not head-cycle-free"));
   EXPECT_EQ(answers("{t}. p :- q. q :- p. p :- #count{1 : r} >= 1. r :- s. s :- r. r :- t."), " | p q r s t");
   EXPECT_EQ(answers("{}."), "");
@@ -392,4 +404,37 @@ TEST(asp_linear_terms_bind_their_variable)
                                  "r(3). p(X) :- r(X*-0)."}) {
     EXPECT(fails_with(text, "unsafe variable X"));
   }
+}
+
+TEST(asp_assignment_ranges)
+{
+  constexpr std::string_view refusal {"an assignment aggregate with too many possible values"};
+  // The distance between the least and the greatest sum passes the signed range.
+  EXPECT(fails_with("{a; b}. y(N) :- N = #sum{9223372036854775807,p : a; -9223372036854775807,q : b}.", refusal));
+  EXPECT(fails_with("{a; b}. y(N) :- N = #sum{5000000000000000000,p : a; -5000000000000000000,q : b}.", refusal));
+  EXPECT(fails_with("{a}. y(N) :- N = #sum{1000001 : a}.", refusal));
+  // The greatest one ends it.
+  const logical::asp::ground_program last {ground(program {"c. {a}. y(N) :- N = #sum{9223372036854775806,p : c; 1,q : a}."})};
+  EXPECT_EQ(last.atom_count(), 3U);
+}
+
+TEST(asp_grounding_limits)
+{
+  using logical::asp::grounding_options;
+  constexpr std::string_view endless {"n(0). n(X+1) :- n(X)."};
+  EXPECT_THROWS((void)ground(program {endless}, {.max_size                   = 1000}), std::length_error);
+  EXPECT_THROWS((void)ground(program {"n(0). n(f(X)) :- n(X)."}, {.max_size  = 1000}), std::length_error);
+  EXPECT_THROWS((void)ground(program {"{n(0)}. n(X+1) :- n(X)."}, {.max_size = 1000}), std::length_error);
+  // An interval, a combination of intervals in a term, a sum of two, and one in several arguments of a head.
+  for (const std::string_view text : {"p :- X = 1..1000000000000, X < 0.", "p :- X = f(1..100, 1..100).", "p :- X = (1..100) * (1..100).",
+                                      "d(1..100, 1..100)."}) {
+    EXPECT_THROWS((void)ground(program {text}, {.max_size = 1000}), std::length_error);
+  }
+  // Ten atoms fit a limit of ten, not of nine.
+  EXPECT_EQ(ground(program {"d(1..10)."}, {.max_size           = 10}).facts().size(), 10U);
+  EXPECT_THROWS((void)ground(program {"d(1..10)."}, {.max_size = 9}), std::length_error);
+  const std::atomic<bool> raised  {true};
+  const std::atomic<bool> lowered {false};
+  EXPECT_THROWS((void)ground(program {endless}, {.stop     = &raised}), std::runtime_error);
+  EXPECT_EQ(ground(program {"d(1). e(X) :- d(X)."}, {.stop = &lowered}).facts().size(), 2U);
 }

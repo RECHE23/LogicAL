@@ -22,6 +22,7 @@
 #ifndef LOGICAL_ASP_GROUND_HPP
 #define LOGICAL_ASP_GROUND_HPP
 
+#include "../core/stop.hpp"
 #include "../graph/basic_graph.hpp"
 #include "../graph/traversal.hpp"
 #include "symbol.hpp"
@@ -84,6 +85,7 @@ namespace logical::asp {
     aggregate_function          function {aggregate_function::count}; //!< The function.
     std::vector<ground_element> elements;                             //!< The distinct tuples.
     std::vector<ground_guard>   guards;                               //!< The bounds.
+    bool                        conditional {false};                  //!< Whether it stands for `L : C`, as the count of C's instances with L false, at most 0.
   };
 
   //! \brief A term of the objective: `weight` added at `priority` when one of `conditions` holds.
@@ -185,6 +187,13 @@ namespace logical::asp {
     bool                          inconsistent_ {false};
   };
 
+  //! \brief The limits of a grounding: with function terms or arithmetic a program's may be infinite (`n(X+1) :- n(X).`).
+  struct grounding_options
+  {
+    std::uint64_t max_size {std::uint64_t {1} << 23U}; //!< The ground atoms, rules and aggregate conditions kept, at most, and the values of one term with intervals.
+    stop_flag     stop     {nullptr};                  //!< An atomic<bool> stop flag, or nullptr.
+  };
+
   /*!
    * \brief Grounds a program (see the file's description); one use.
    */
@@ -193,13 +202,14 @@ namespace logical::asp {
   public:
 
     /*!
-     * \brief A grounder of `p`.
+     * \brief A grounder of `p`, within the limits of `options`.
      * \throws std::invalid_argument On an unsafe rule (a variable that no positive literal, `X = t`, interval or
      *         assignment aggregate binds), an interval outside a head or an `X = a..b`, anonymous variables outside
      *         atoms, or a recursive aggregate or condition.
      */
-    constexpr explicit grounder(const program& p)
-      : symbols_ {p.symbols()}, terms_ {p.terms()}, predicates_ {p.predicates()}, constants_ {p.constants()},
+    constexpr explicit grounder(const program&           p,
+                                const grounding_options& options = {})
+      : options_ {options}, symbols_ {p.symbols()}, terms_ {p.terms()}, predicates_ {p.predicates()}, constants_ {p.constants()},
         show_selected_ {p.show_selected()}
     {
       for (term_node& t : terms_) {
@@ -225,7 +235,11 @@ namespace logical::asp {
       }
     }
 
-    //! \brief Grounds the program.
+    /*!
+     * \brief Grounds the program.
+     * \throws std::length_error When the grounding outgrows `max_size`.
+     * \throws std::runtime_error When stopped.
+     */
     constexpr ground_program run()
     {
       pred_data_.resize(predicates_.size());
@@ -418,9 +432,10 @@ namespace logical::asp {
     };
     struct raw_aggregate
     {
-      aggregate_function        function {aggregate_function::count};
-      std::uint32_t             elements {0}; // into element_sets_
+      aggregate_function        function    {aggregate_function::count};
+      std::uint32_t             elements    {0}; // into element_sets_
       std::vector<ground_guard> guards;
+      bool                      conditional {false};
     };
     struct raw_minimize
     {
@@ -1321,6 +1336,7 @@ namespace logical::asp {
             for (std::uint32_t k {0}; k < t.arity; ++k) {
               args[k] = stack[base + k][pick[k]];
             }
+            room(result.size());
             result.push_back(symbols_.function(symbols_.name(t.value), args));
             std::uint32_t k {t.arity};
             while (k > 0 && ++pick[k - 1] == stack[base + k - 1].size()) {
@@ -1354,11 +1370,13 @@ namespace logical::asp {
               }
               if (t.op != term_op::interval) {
                 if (checked(x.v, t.op, x.v, y.v)) {
+                  room(result.size());
                   result.push_back(symbols_.number(x.v));
                 }
                 continue;
               }
               for (std::int64_t v {x.v}; v <= y.v; ++v) {
+                room(result.size());
                 result.push_back(symbols_.number(v));
                 if (v == std::numeric_limits<std::int64_t>::max()) {
                   break;
@@ -1652,6 +1670,27 @@ namespace logical::asp {
       return symbols_.function(pred.negated ? "-" + pred.name : pred.name, args);
     }
 
+    // Refuses to make one more thing beside `size` others past the limit.
+    constexpr void room(std::uint64_t size) const
+    {
+      if (size >= options_.max_size) {
+        throw std::length_error("logical::asp: the grounding exceeds its size limit (is it finite?)");
+      }
+    }
+
+    // Counts one more thing kept. Every endless grounding makes atoms, so the limit ends it.
+    constexpr void grow()
+    {
+      room(size_);
+      ++size_;
+    }
+
+    constexpr void add_raw(raw_rule rule)
+    {
+      grow();
+      raw_.push_back(std::move(rule));
+    }
+
     // The atom `term` of predicate `p`, created (as impossible) if new.
     constexpr std::uint32_t atom_id(std::uint32_t p,
                                     symbol        term)
@@ -1660,6 +1699,7 @@ namespace logical::asp {
       if (found != no_symbol) {
         return found;
       }
+      grow();
       const auto a {static_cast<std::uint32_t>(atoms_.size())};
       atoms_.push_back({.term = term, .predicate = p, .position = 0, .state = status::none});
       atom_table_.insert(term, a);
@@ -1828,6 +1868,9 @@ namespace logical::asp {
         j.depth = steps - 1; // the last step's next way
       }
       for (;;) {
+        if (stop_requested(options_.stop)) {
+          throw std::runtime_error("logical::asp: grounding stopped");
+        }
         frame& f {j.frames[j.depth]};
         if (!f.started) {
           f.started = true;
@@ -2329,7 +2372,7 @@ namespace logical::asp {
                                            // An undefined L never holds (`not L` neither, as in clingo).
                                            if (term != no_symbol) {
                                              const std::uint32_t a {atom_id(l.atom.predicate, term)};
-                                             condition.literals.emplace_back(a, l.sign == literal_sign::positive ? literal_sign::negative : literal_sign::positive);
+                                             condition.literals.emplace_back(a, l.sign == literal_sign::negative ? literal_sign::positive : literal_sign::negative);
                                            }
                                            add(symbols_.number(instance), 1, std::move(condition));
                                            ++instance;
@@ -2387,12 +2430,13 @@ namespace logical::asp {
     }
 
     // Adds a condition to the element of `tuple` (created with `weight` if new).
-    static constexpr void add_element(std::vector<raw_element>& elements,
-                                      detail::id_table&         by_tuple,
-                                      symbol                    tuple,
-                                      std::int64_t              weight,
-                                      raw_body                  condition)
+    constexpr void add_element(std::vector<raw_element>& elements,
+                               detail::id_table&         by_tuple,
+                               symbol                    tuple,
+                               std::int64_t              weight,
+                               raw_body                  condition)
     {
+      grow();
       const std::uint32_t found {by_tuple.find(tuple, [&](std::uint32_t k) {
                                                  return elements[k].tuple == tuple;
                                                })};
@@ -2415,7 +2459,7 @@ namespace logical::asp {
                                    raw_aggregate&            g,
                                    std::vector<std::size_t>* late = nullptr)
     {
-      g = {.function = l.kind == literal_kind::conditional ? aggregate_function::count : l.aggregate.function, .elements = no_symbol, .guards = {}};
+      g = {.function = l.kind == literal_kind::conditional ? aggregate_function::count : l.aggregate.function, .elements = no_symbol, .guards = {}, .conditional = l.kind == literal_kind::conditional};
       // The elements first: they refuse what is not supported (#min/#max over non-integers) whatever the guards.
       const std::uint32_t set {ground_elements(l, plans)};
       if (l.kind == literal_kind::conditional) {
@@ -2493,11 +2537,13 @@ namespace logical::asp {
                       });
       }
       else {
-        if (high - low > 1000000) {
+        // The distance may exceed the signed range, and `high` be its end.
+        const std::uint64_t distance {static_cast<std::uint64_t>(high) - static_cast<std::uint64_t>(low)};
+        if (distance > 1000000U) {
           throw std::invalid_argument("logical::asp: an assignment aggregate with too many possible values");
         }
-        for (std::int64_t v {low}; v <= high; ++v) {
-          values.push_back(v);
+        for (std::uint64_t k {0}; k <= distance; ++k) {
+          values.push_back(low + static_cast<std::int64_t>(k));
         }
       }
       for (const std::int64_t v : values) {
@@ -2542,6 +2588,7 @@ namespace logical::asp {
         for (std::size_t a {0}; a < args.size(); ++a) {
           args[a] = values[a][pick[a]];
         }
+        room(out.size());
         out.push_back(atom_term(h.predicate, args));
         std::size_t a {args.size()};
         while (a > 0 && ++pick[a - 1] == values[a - 1].size()) {
@@ -2564,7 +2611,7 @@ namespace logical::asp {
         return;
       }
       if (r.head.empty()) {
-        raw_.push_back({.choice = false, .head = {}, .body = std::move(body)});
+        add_raw({.choice = false, .head = {}, .body = std::move(body)});
         return;
       }
       std::vector<std::pair<std::uint32_t, symbol>> heads;
@@ -2586,7 +2633,7 @@ namespace logical::asp {
           }
           derive(a, facts);
           if (!facts) {
-            raw_.push_back({.choice = false, .head = {a}, .body = body});
+            add_raw({.choice = false, .head = {a}, .body = body});
           }
         }
         return;
@@ -2598,7 +2645,7 @@ namespace logical::asp {
         g.head.push_back(a);
       }
       if (!facts || heads.size() != 1) {
-        raw_.push_back(std::move(g));
+        add_raw(std::move(g));
       }
     }
 
@@ -2614,7 +2661,7 @@ namespace logical::asp {
           return;
         }
         if (!normalise_guard(guard.op, bound, g.guards)) {
-          raw_.push_back({.choice = false, .head = {}, .body = std::move(body)});
+          add_raw({.choice = false, .head = {}, .body = std::move(body)});
           return;
         }
       }
@@ -2630,7 +2677,7 @@ namespace logical::asp {
                                                  derive(a, false);
                                                  raw_body full         {body};
                                                  full.literals.insert(full.literals.end(), condition.literals.begin(), condition.literals.end());
-                                                 raw_.push_back({.choice = true, .head = {a}, .body = full});
+                                                 add_raw({.choice = true, .head = {a}, .body = full});
                                                  if (!r.guards.empty()) {
                                                    raw_body chosen {condition};
                                                    chosen.literals.emplace_back(a, literal_sign::positive);
@@ -2655,7 +2702,7 @@ namespace logical::asp {
         aggregates_.push_back(std::move(g));
         body.aggregates.emplace_back(static_cast<std::uint32_t>(aggregates_.size() - 1), true);
       }
-      raw_.push_back({.choice = false, .head = {}, .body = std::move(body)});
+      add_raw({.choice = false, .head = {}, .body = std::move(body)});
     }
 
     // The objective: each statement's condition joined, its weight tuple evaluated.
@@ -2750,7 +2797,7 @@ namespace logical::asp {
         const symbol                  positive {symbols_.function(pred.name, std::vector<symbol> {args.begin(), args.end()})};
         const std::uint32_t           other    {find_atom(positive)};
         if (other != no_symbol && atoms_[other].state != status::none) {
-          raw_.push_back({.choice = false, .head = {}, .body = {.literals = {{a, literal_sign::positive}, {other, literal_sign::positive}}, .aggregates = {}}});
+          add_raw({.choice = false, .head = {}, .body = {.literals = {{a, literal_sign::positive}, {other, literal_sign::positive}}, .aggregates = {}}});
         }
       }
     }
@@ -2930,7 +2977,7 @@ namespace logical::asp {
       // The aggregates used, their elements' conditions over the output atoms.
       for (std::size_t k {0}; k < used.size(); ++k) {
         const raw_aggregate& g {aggregates_[used[k]]};
-        ground_aggregate     a {.function = g.function, .elements = {}, .guards = g.guards};
+        ground_aggregate     a {.function = g.function, .elements = {}, .guards = g.guards, .conditional = g.conditional};
         for (const raw_element& e : element_sets_[g.elements]) {
           ground_element element {.weight = e.weight, .conditions = {}};
           for (const raw_body& c : e.conditions) {
@@ -2971,6 +3018,8 @@ namespace logical::asp {
       return !show_selected_ || (p < shown_predicates_.size() && shown_predicates_[p]);
     }
 
+    grounding_options                             options_;
+    std::uint64_t                                 size_ {0}; // the atoms, rules and conditions kept
     symbol_store                                  symbols_;
     std::vector<term_node>                        terms_;
     std::vector<predicate>                        predicates_;
@@ -3000,12 +3049,14 @@ namespace logical::asp {
   };
 
   /*!
-   * \brief The ground program of `p`.
+   * \brief The ground program of `p`, within the limits of `options`.
    * \throws std::invalid_argument As `grounder::grounder`.
+   * \throws std::length_error, std::runtime_error As `grounder::run`.
    */
-  [[nodiscard]] constexpr ground_program ground(const program& p)
+  [[nodiscard]] constexpr ground_program ground(const program&           p,
+                                                const grounding_options& options = {})
   {
-    grounder g {p};
+    grounder g {p, options};
     return g.run();
   }
 } // namespace logical::asp

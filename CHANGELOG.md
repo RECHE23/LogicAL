@@ -17,7 +17,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   `#const`, `#show` and answer-set enumeration. The implementation uses SAT completion, loop nogoods and native
   pseudo-Boolean constraints for aggregates, and is fuzzed against clingo 5.8. Not supported yet: aggregates in
   positive cycles, recursive assignment aggregates and choice conditions, and non-head-cycle-free disjunctions.
+  Atoms under `not` in an aggregate make no positive cycle (`a :- #count{1 : not b} >= 1.`).
   Unlike clingo, whose integers are 32 bits and wrap, arithmetic is 64 bits and an overflow is undefined.
+  A grounding is limited in size (`grounding_options::max_size`, 2^23 atoms, rules and conditions by default) and may
+  be stopped: an infinite one (`n(X+1) :- n(X).`) throws `std::length_error` instead of filling the memory.
   Over intervals, an undefined combination (`(0..2)/(0..1)` at 0/0) drops out alone, as in clingo. Integer
   arithmetic and comparisons are evaluated without interning intermediate values. Unfounded sets are found during the
   search, as in clasp: a propagator keeps an acyclic source rule for each atom of a positive cycle, and the atoms left
@@ -38,8 +41,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   replaced by an equivalent literal (an observed literal is preferred as a class's representative). Proofs are
   refused with a propagator; `solver_statistics::external_lemmas` counts the lemmas.
 - **Objective coefficients beyond 64 bits** (`pb_int128`, `pb_formula::objective_exact`): `parse_opb` reads
-  objective coefficients below 2^100 (PB25 OPT-NLC has 35 such instances, up to 79-bit coefficients) and keeps them
-  exactly, while `objective` holds them scaled by `2^-objective_shift` so the search stays in 64 bits;
+  objective coefficients below 2^100 (PB25 OPT-NLC has 35 such instances, up to 79-bit coefficients), and 64-bit
+  ones whose magnitudes sum past 64 bits, and keeps them exactly, while `objective` holds them scaled by `2^-objective_shift` so the search stays in 64 bits;
   `pb_solver::exact_objective_value` gives a model's exact value, `optimal()` is never claimed for a scaled
   objective, and `to_opb` writes the exact coefficients. `pb_runner` and the fuzz driver report exact values.
 - **Pseudo-Boolean optimisation** (`pb_solver::minimise`), with three strategies (`pb_minimise_options`):
@@ -52,6 +55,7 @@ layer. A change that can break code is listed under **Breaking** and held for a 
     its models to the other (`maxsat_solver::offer_model`).
 
   `optimal()` tells a proven optimum; a callback reports each improving model, and a stop keeps the best one.
+  `minimise` and `solve` may be called again, in any order: the bounds a minimisation set are withdrawn.
   `pb_runner` minimises instances with an objective (`--decide` ignores it, `--strategy` picks one) and
   `fuzz/pb.py` checks optima against brute force. The linear search keeps searching near its best model
   (`solver::set_solution_phase`: rephasing to the best phase uses the model instead). On the 315 PB25 OPT-LIN

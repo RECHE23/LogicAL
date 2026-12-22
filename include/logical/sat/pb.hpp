@@ -681,7 +681,7 @@ namespace logical::sat {
           }
           formula_.minimise = false;
         }
-        if (!std::ranges::all_of(exact_, narrow)) {
+        if (!std::ranges::all_of(exact_, narrow) || !summable()) {
           scale_objective();
         }
       }
@@ -690,6 +690,21 @@ namespace logical::sat {
       [[nodiscard]] static constexpr bool narrow(pb_int128 value) noexcept
       {
         return value.fits_i64() && value != pb_int128::from(std::numeric_limits<std::int64_t>::min());
+      }
+
+      //! Whether the magnitudes of the objective's coefficients, 64-bit ones, sum below `INT64_MAX`: every cost, and
+      //! every bound the minimisation states on it, then fits 64 bits.
+      [[nodiscard]] constexpr bool summable() const noexcept
+      {
+        std::uint64_t room {static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) - 1U};
+        for (const pb_int128 exact : exact_) {
+          const std::uint64_t magnitude {(exact.negative() ? -exact : exact).low};
+          if (magnitude > room) {
+            return false;
+          }
+          room -= magnitude;
+        }
+        return true;
       }
 
       //! `value >> 1` for a non-negative value.
@@ -711,7 +726,7 @@ namespace logical::sat {
           // NOLINTNEXTLINE(readability-redundant-casting)
           width = std::max(width, m.high != 0U ? 64 + static_cast<int>(std::bit_width(m.high)) : static_cast<int>(std::bit_width(m.low)));
         }
-        // Some coefficient needs 64 bits or more, so the shift is at least 3.
+        // Some coefficient needs 64 bits, or the sum 63 at least: the shift is at least 1.
         // NOLINTNEXTLINE(readability-redundant-casting) Same LWG 3656 portability.
         const auto shift {static_cast<std::uint32_t>(width + static_cast<int>(std::bit_width(exact_.size())) - 62)};
         for (std::size_t k {0}; k < exact_.size(); ++k) {
@@ -1483,8 +1498,9 @@ namespace logical::sat {
   /*!
    * \brief A decision and optimisation solver for a pseudo-Boolean formula.
    *
-   *        `solve` ignores the objective; `minimise` minimises it.  Original constraints are checked against returned
-   *        models.
+   *        `solve` ignores the objective; `minimise` minimises it.  Each may be called again, after either: the bounds
+   *        a minimisation set on the objective are withdrawn, and the statistics then start again.  Original
+   *        constraints are checked against returned models.
    */
   class pb_solver
   {
@@ -1503,29 +1519,7 @@ namespace logical::sat {
       if (!formula.objective_exact.empty() && formula.objective_exact.size() != formula.objective.size()) {
         throw std::invalid_argument("logical::sat::pb_solver: objective_exact must match objective");
       }
-      for (std::uint32_t v {0}; v < formula.num_vars; ++v) {
-        (void)solver_.new_var();
-      }
-      for (const pb_product& product : formula.products) {
-        for (const literal lit : product.literals) {
-          std::vector<literal> gate_clause;
-          gate_clause.push_back(~product.output);
-          gate_clause.push_back(lit);
-          (void)solver_.add_clause(gate_clause);
-          ++stats_.clauses;
-        }
-        std::vector<literal> gate_clause;
-        gate_clause.push_back(product.output);
-        for (const literal lit : product.literals) {
-          gate_clause.push_back(~lit);
-        }
-        (void)solver_.add_clause(gate_clause);
-        ++stats_.clauses;
-      }
-      for (const pb_constraint& constraint : formula.constraints) {
-        add_constraint(constraint);
-      }
-      stats_.variables = solver_.num_vars();
+      build();
     }
 
     /*!
@@ -1535,6 +1529,7 @@ namespace logical::sat {
      */
     constexpr status solve(stop_flag stop = nullptr)
     {
+      drop_bound();
       optimal_ = false;
       answer_  = solve_once(stop);
       if (answer_ != status::satisfiable) {
@@ -1714,6 +1709,48 @@ namespace logical::sat {
 
   private:
 
+    //! \brief Gives `solver_` the formula: its variables, products and constraints.
+    constexpr void build()
+    {
+      for (std::uint32_t v {0}; v < formula_.num_vars; ++v) {
+        (void)solver_.new_var();
+      }
+      for (const pb_product& product : formula_.products) {
+        for (const literal lit : product.literals) {
+          std::vector<literal> gate_clause;
+          gate_clause.push_back(~product.output);
+          gate_clause.push_back(lit);
+          (void)solver_.add_clause(gate_clause);
+          ++stats_.clauses;
+        }
+        std::vector<literal> gate_clause;
+        gate_clause.push_back(product.output);
+        for (const literal lit : product.literals) {
+          gate_clause.push_back(~lit);
+        }
+        (void)solver_.add_clause(gate_clause);
+        ++stats_.clauses;
+      }
+      for (const pb_constraint& constraint : formula_.constraints) {
+        add_constraint(constraint);
+      }
+      stats_.variables = solver_.num_vars();
+    }
+
+    //! \brief Withdraws the bound a linear search left on the objective, which excludes models of the formula: the
+    //!        solver is made again from it, and the statistics with it.
+    constexpr void drop_bound()
+    {
+      if (!bounded_) {
+        return;
+      }
+      bounded_   = false;
+      has_bound_ = false;
+      stats_     = {};
+      solver_    = solver {};
+      build();
+    }
+
     //! \brief Adds a constraint natively or encoded, per the options.
     constexpr void add_constraint(const pb_constraint& constraint)
     {
@@ -1746,6 +1783,7 @@ namespace logical::sat {
     //! \brief Adds or tightens the bound `objective <= bound`.
     constexpr void tighten(std::int64_t bound)
     {
+      bounded_ = true;
       if (!options_.native) {
         add_constraint(pb_constraint {.terms = formula_.objective, .relation = pb_relation::at_most, .bound = bound});
         return;
@@ -1827,6 +1865,7 @@ namespace logical::sat {
     //!        search freezes the objective's variables.
     constexpr void start_minimise(const pb_minimise_options& options)
     {
+      drop_bound();
       optimal_  = false;
       answer_   = status::unknown;
       finished_ = false;
@@ -1956,6 +1995,7 @@ namespace logical::sat {
     std::int64_t            best_cost_  {0};
     std::vector<bool>       model_;
     std::vector<bool>       best_model_;
+    bool                    bounded_      {false}; //!< Whether a bound on the objective is in `solver_`.
     bool                    has_bound_    {false}; //!< Whether the native objective bound exists.
     std::uint32_t           bound_id_     {0};     //!< Its constraint in `solver_`.
     std::int64_t            bound_degree_ {0};     //!< Its degree before clamping at 0.

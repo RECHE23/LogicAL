@@ -47,7 +47,7 @@ int main(int    argc,
       std::cout << answer << '\n';
     }
     std::cout << (answers.empty() ? "UNSATISFIABLE 0" : "SATISFIABLE " + std::to_string(answers.size())) << '\n';
-  } catch (const std::invalid_argument& error) {
+  } catch (const std::exception& error) {
     std::cout << "ERROR " << error.what() << '\n';
   }
   return 0;

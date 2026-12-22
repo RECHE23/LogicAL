@@ -1,10 +1,10 @@
 """Comparative fuzzing of logical::asp against clingo 5.8.
 
-Half the generated programs stay in the normal subset: terms and arithmetic, facts and rules, negation and
-classical negation, comparisons, intervals, pools, recursion, disjunctions and #show. The other half add choice
+A third of the generated programs stay in the normal subset: terms and arithmetic, facts and rules, negation and
+classical negation, comparisons, intervals, pools, recursion, disjunctions and #show. Another third add choice
 rules, aggregates, conditional literals and #minimize/#maximize/weak constraints; for those with an objective, the
 optimum costs are compared too (levels whose cost is zero are ignored, since clingo omits the levels it simplifies
-away). Every variable bound by
+away). The last third are propositional, with cycles through aggregates and conditional literals. Every variable bound by
 arithmetic is also constrained by the finite d/1 domain, and every recursive head is fed from positive finite-domain
 literals. Clingo and the driver run as separate processes with timeouts.
 
@@ -300,6 +300,39 @@ def driver(program, executable, optimise=False):
     return canonical(answers), ""
 
 
+def generate_cycles(rng):
+    """A propositional program whose atoms depend on each other through aggregates and conditional literals, under
+    `not` and `not not` too: what counts as a positive cycle, and what each cycle's answer sets are."""
+    atoms = ("a", "b", "c", "d")[:rng.randint(2, 4)]
+
+    def literal():
+        return rng.choice(("", "", "not ", "not ", "not not ")) + rng.choice(atoms)
+
+    def aggregate():
+        elements = "; ".join(f"{rng.choice((-1, 1, 1, 2))},{k} : {', '.join(literal() for _ in range(rng.randint(1, 2)))}"
+                             for k in range(rng.randint(1, 3)))
+        return f"{rng.choice(('#count', '#sum', '#sum+', '#max'))}{{ {elements} }} {rng.choice(('>=', '<=', '=', '!='))} {rng.randint(-1, 2)}"
+
+    def body():
+        parts = []
+        for _ in range(rng.randint(1, 2)):
+            kind = rng.random()
+            if kind < 0.4:
+                parts.append(literal())
+            elif kind < 0.8:
+                parts.append(rng.choice(("", "", "", "not ")) + aggregate())
+            else:
+                parts.append(f"{literal()} : {', '.join(literal() for _ in range(rng.randint(1, 2)))}")
+        return "; ".join(parts)
+
+    lines = [f"{rng.choice(atoms)} :- {body()}." for _ in range(rng.randint(2, 5))]
+    if rng.random() < 0.6:
+        lines.append(f"{{ {'; '.join(rng.sample(atoms, rng.randint(1, len(atoms))))} }}.")
+    if rng.random() < 0.3:
+        lines.append(f":- {body()}.")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--driver", required=True)
@@ -318,7 +351,7 @@ def main():
     rng = random.Random(args.seed)
     agree = skipped = disagree = optimised = 0
     for case in range(args.iterations):
-        program = generate(rng) if case % 2 == 0 else generate_aggregates(rng)
+        program = (generate, generate_aggregates, generate_cycles)[case % 3](rng)
         expected = oracle(program, python)
         if expected is None:
             skipped += 1

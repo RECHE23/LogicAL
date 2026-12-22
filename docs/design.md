@@ -65,7 +65,8 @@ Every algorithm is meant to run **during compilation** as well as at run time, f
 - Errors are exceptions (`std::invalid_argument`, `std::out_of_range`, `std::length_error`) thrown from `constexpr`
   code: reached during compilation, they are a compile error carrying the message.
 - Limits are explicit: a search takes a budget (conflicts, nodes, depth, inferences) and reports `unknown` when it
-  runs out, never loops forever.
+  runs out, never loops forever; a grounding, whose partial result would be a wrong program, throws
+  `std::length_error` past its size limit.
 - Results that must survive into the program are frozen with `logical::freeze<[] { … }>()` into a `std::array`.
 - Each layer's tests hold `static_assert`s that solve a non-trivial instance at compile time (a pigeonhole formula,
   the strongly connected components of a graph, a small N-queens, an ancestor query), beside its run-time tests.

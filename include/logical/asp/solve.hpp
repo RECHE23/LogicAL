@@ -567,15 +567,19 @@ namespace logical::asp {
       }
       // Positive dependency graph: head atom -> positive body atom.
       std::vector<graph::edge> arcs;
-      // The atoms an aggregate of a rule's body reads count as positive dependencies (an over-approximation).
+      // The atoms an aggregate's conditions hold positively count as positive dependencies, whatever its bounds (an
+      // over-approximation); those under `not` do not, an answer set fixing them. `L : C` counts the instances of C
+      // where L is false: its L, negative there, supports the rule, and every atom of it counts.
       std::vector<std::vector<std::uint32_t>> through(program_.rules().size());
       for (std::uint32_t k {0}; k < program_.rules().size(); ++k) {
         const ground_rule& r {program_.rules()[k]};
         for (const std::uint32_t x : r.aggregates) {
           for (const ground_element& e : program_.aggregates()[x].elements) {
             for (const ground_body& c : e.conditions) {
-              for (const std::vector<std::uint32_t>* list : {&c.positive, &c.negative, &c.double_negative}) {
-                through[k].insert(through[k].end(), list->begin(), list->end());
+              through[k].insert(through[k].end(), c.positive.begin(), c.positive.end());
+              if (program_.aggregates()[x].conditional) {
+                through[k].insert(through[k].end(), c.negative.begin(), c.negative.end());
+                through[k].insert(through[k].end(), c.double_negative.begin(), c.double_negative.end());
               }
             }
           }

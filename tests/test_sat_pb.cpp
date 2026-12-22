@@ -1167,13 +1167,10 @@ TEST(pb_minimise_unsat_empty_objective_and_stop_paths)
   EXPECT(!late.optimal());
   EXPECT_EQ(late.best_cost(), first);
   EXPECT_EQ(late.objective_value(late.model()), first);
-  // solve() after minimise() keeps the tightened bound `objective < first`.
-  const bool better {late.solve() == sat::status::satisfiable};
-  EXPECT_EQ(better, first > 5);
+  // solve() after a stopped minimise() ignores the objective, whose bound is withdrawn.
+  EXPECT(late.solve() == sat::status::satisfiable);
   EXPECT(!late.optimal());
-  if (better) {
-    EXPECT(late.objective_value(late.model()) < first);
-  }
+  EXPECT(late.check(late.model()));
   EXPECT_THROWS((void)late.objective_value(std::vector<bool> {}), std::invalid_argument);
 }
 
@@ -1355,4 +1352,68 @@ TEST(pb_objective_coefficients_beyond_64_bits)
   sat::pb_formula mismatched {formula};
   mismatched.objective_exact.pop_back();
   EXPECT_THROWS((void)sat::pb_solver {mismatched}, std::invalid_argument);
+}
+
+// Coefficients of 64 bits whose sum, or a bound on it, is not: the objective is scaled, as past 64 bits.
+TEST(pb_objective_whose_sum_passes_64_bits)
+{
+  const sat::pb_formula formula {sat::parse_opb("min: 5000000000000000000 x1 5000000000000000000 x2 -1 x3 ;\n1 x1 1 x2 >= 2 ;\n")};
+  EXPECT(formula.objective_shift > 0U);
+  EXPECT_EQ(formula.objective_exact.size(), 3U);
+  for (const sat::pb_strategy strategy : {sat::pb_strategy::linear, sat::pb_strategy::core_guided, sat::pb_strategy::hybrid}) {
+    sat::pb_solver solver {formula};
+    EXPECT(solver.minimise(nullptr, {.strategy = strategy, .maxsat = {}}) == sat::status::satisfiable);
+    EXPECT(!solver.optimal());
+    EXPECT(solver.exact_objective_value({true, true, false}).to_string() == "10000000000000000000");
+  }
+  // The largest magnitudes' sum kept as it is, INT64_MAX - 1, and one more.
+  const sat::pb_formula most {sat::parse_opb("min: 9223372036854775805 x1 -1 x2 ;\n1 x1 >= 1 ;\n")};
+  EXPECT(most.objective_shift == 0U && most.objective_exact.empty());
+  for (const bool native : {true, false}) {
+    sat::pb_encoding_options options {};
+    options.native = native;
+    sat::pb_solver solver            {most, options};
+    EXPECT(solver.minimise() == sat::status::satisfiable);
+    EXPECT(solver.optimal() && solver.best_cost() == std::numeric_limits<std::int64_t>::max() - 3);
+  }
+  EXPECT(sat::parse_opb("min: 9223372036854775805 x1 -2 x2 ;\n1 x1 >= 1 ;\n").objective_shift > 0U);
+}
+
+// A minimisation's bounds do not outlive it: solving and minimising again, in any order and by any strategy, answer as
+// a new solver does.
+TEST(pb_solver_answers_again_after_a_minimisation)
+{
+  constexpr std::array<sat::pb_strategy, 3> strategies {sat::pb_strategy::linear, sat::pb_strategy::core_guided, sat::pb_strategy::hybrid};
+  logical::splitmix64                       random     {20261222};
+  std::size_t                               optima     {0};
+  for (int round {0}; round < 40; ++round) {
+    sat::pb_formula formula;
+    formula.num_vars = 4;
+    for (std::uint32_t v {0}; v < 4; ++v) {
+      formula.objective.push_back({.coefficient = static_cast<std::int64_t>(random.below(9)) - 4, .lit = sat::literal::positive(v)});
+    }
+    formula.add(random_constraint(random, 4));
+    for (const bool native : {true, false}) {
+      sat::pb_encoding_options options {};
+      options.native = native;
+      sat::pb_solver           solver  {formula, options};
+      for (const sat::pb_strategy first : strategies) {
+        for (const sat::pb_strategy second : strategies) {
+          sat::pb_solver    fresh    {formula, options};
+          const sat::status expected {fresh.minimise(nullptr, {.strategy = second, .maxsat = {}})};
+          EXPECT(solver.minimise(nullptr, {.strategy = first, .maxsat = {}}) == expected);
+          EXPECT(solver.minimise(nullptr, {.strategy = second, .maxsat = {}}) == expected);
+          EXPECT_EQ(solver.optimal(), fresh.optimal());
+          if (expected == sat::status::satisfiable) {
+            EXPECT_EQ(solver.best_cost(), fresh.best_cost());
+            EXPECT(solver.check(solver.model()));
+            ++optima;
+          }
+          EXPECT(solver.solve() == expected);
+          EXPECT_EQ(solver.stats().native_constraints, sat::pb_solver(formula, options).stats().native_constraints);
+        }
+      }
+    }
+  }
+  EXPECT(optima > 100U);
 }

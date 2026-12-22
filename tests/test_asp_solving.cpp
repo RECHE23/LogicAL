@@ -1,5 +1,6 @@
 // Answer-set enumeration, stopping, holds, completion and loop nogoods for logical::asp.
 #include <atomic>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +33,7 @@ TEST(asp_solver_models_answers_holds_and_stats)
   EXPECT(solver.tight());
   EXPECT_EQ(solver.next(), status::satisfiable);
   const bool has_a {solver.holds(0) || solver.holds(1)};
+  EXPECT_THROWS((void)solver.holds(2), std::out_of_range);
   EXPECT(has_a);
   EXPECT(solver.answer().size() <= 1U);
   EXPECT(solver.answer().empty() || solver.answer().front() == "a");

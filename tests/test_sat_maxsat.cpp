@@ -36,7 +36,7 @@ namespace {
     formula.add_soft({pos(1)}, 2);
     sat::maxsat_solver solver {formula};
     return solver.solve() == sat::maxsat_status::optimal && solver.cost() == 2 && solver.lower_bound() == 2
-           && solver.model().at(0) && !solver.model().at(1)
+           && solver.model()[0] && !solver.model()[1]
            && (solver.stats().cores > 0 || solver.stats().am1_constraints > 0);
   }
 

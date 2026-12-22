@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -46,6 +47,16 @@ namespace logical::asp {
       h  = (h ^ v) * 0x9E3779B97F4A7C15ULL;
       h ^= h >> 32U;
       return h;
+    }
+
+    //! \brief `bits.at(k)`, in a constant expression too: Apple's libc++ has no constexpr `std::vector<bool>::at`.
+    [[nodiscard]] constexpr bool bit_at(const std::vector<bool>& bits,
+                                        std::size_t              k)
+    {
+      if (k >= bits.size()) {
+        throw std::out_of_range("logical::asp: no such atom");
+      }
+      return bits[k];
     }
 
     //! \brief The hash of a string.

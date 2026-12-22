@@ -121,7 +121,7 @@ namespace logical::asp {
     //! \brief Whether answers show the undecided atom `a`.
     [[nodiscard]] constexpr bool shown(std::uint32_t a) const
     {
-      return shown_.at(a);
+      return detail::bit_at(shown_, a);
     }
 
     //! \brief The atoms true in every answer set (facts and their consequences).

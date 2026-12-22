@@ -177,7 +177,7 @@ namespace logical::asp {
     //! \brief Whether atom `a` (of the ground program) holds in the answer set found last.
     [[nodiscard]] constexpr bool holds(std::uint32_t a) const
     {
-      return model_.at(a);
+      return detail::bit_at(model_, a);
     }
 
     //! \brief The shown atoms of the answer set found last, as text, sorted.
@@ -188,7 +188,7 @@ namespace logical::asp {
         out.push_back(program_.to_string(s));
       }
       for (std::uint32_t a {0}; a < program_.atom_count(); ++a) {
-        if (program_.shown(a) && model_.at(a)) {
+        if (program_.shown(a) && model_[a]) {
           out.push_back(program_.to_string(program_.atom(a)));
         }
       }

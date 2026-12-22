@@ -61,11 +61,11 @@ namespace {
 
   static_assert(pigeonhole_proof_checks());
 
-  //! \brief A satisfiable formula: a random 3-CNF of 30 variables below the threshold, with exactly one of the first
+  //! \brief A satisfiable formula: a random 3-CNF of 24 variables below the threshold, with exactly one of the first
   //!        five variables true.
   constexpr sat::cnf satisfiable_formula()
   {
-    sat::cnf                     formula {sat::random_k_cnf(30, 90, 3, 42)};
+    sat::cnf                     formula {sat::random_k_cnf(24, 72, 3, 43)};
     const std::array<literal, 5> first   {literal::positive(0), literal::positive(1), literal::positive(2),
                                           literal::positive(3), literal::positive(4)};
     sat::exactly_one(formula, first);

@@ -83,6 +83,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   `pb_solver` decides a `pb_formula` and `check`s models against its constraints and products. Fuzzing
   (`fuzz/pb.py`, every encoding forced in turn, brute force and pysat oracles) and a competition runner
   (`benchmarks/compete/pb_runner.cpp`).
+- **A conflict budget for the pseudo-Boolean solver**: `pb_minimise_options::max_conflicts` bounds a whole minimisation, both searches
+  together, and `pb_solver::solve` takes one, as the SAT, MaxSAT and answer-set solvers do. `sat_conflicts` counts both searches'.
 
 ### Changed
 
@@ -98,6 +100,7 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Fixed
 
+- `maxsat_solver`: a call given `max_conflicts` could spend one more, trimming or minimising a core its last conflict had proved.
 - `solver`: creating a variable no longer reallocates and copies the whole trail (its capacity now grows
   geometrically). With many level-0 units, adding millions of encoding variables was quadratic: a PB25 instance
   whose constraints encode to 12 million variables went from over a minute to 7 s.

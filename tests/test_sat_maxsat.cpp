@@ -565,6 +565,22 @@ TEST(maxsat_am1_covers_conflict_budget_and_conflict_paths)
   EXPECT(conflict_solver.solve() == sat::maxsat_status::optimal);
 }
 
+// No call goes past the budget, a core proved by its last conflict neither trimmed nor minimised.
+TEST(maxsat_never_spends_more_than_its_budget)
+{
+  for (std::uint64_t budget {0}; budget < 60; ++budget) {
+    sat::maxsat_solver solver {sat::wcnf {17}}; // a weighted vertex cover of a circulant graph
+    for (std::uint32_t v {0}; v < 17; ++v) {
+      solver.add_soft({neg(v)}, 3 + ((v * 5) % 7));
+      for (const std::uint32_t step : {1U, 2U, 4U, 8U}) {
+        solver.add_hard({pos(v), pos((v + step) % 17)});
+      }
+    }
+    (void)solver.solve(budget);
+    EXPECT(solver.stats().sat_conflicts <= budget);
+  }
+}
+
 TEST(maxsat_budgeted_search_reaches_satisfiable_and_unknown_states)
 {
   bool saw_unknown     {false};

@@ -24,6 +24,8 @@
 #include <utility>
 #include <vector>
 
+#include "../core/budget.hpp"
+#include "../core/id_table.hpp"
 #include "encodings.hpp"
 #include "literal.hpp"
 #include "maxsat.hpp"
@@ -566,7 +568,7 @@ namespace logical::sat {
       std::uint32_t    used_       {0};
     };
 
-    //! Distinct products by their sorted literals, through an open-addressing table of indices into `products`.
+    //! Distinct products by their sorted literals: the indices into `products`, by an `id_table`.
     class pb_product_table
     {
     public:
@@ -575,46 +577,22 @@ namespace logical::sat {
       constexpr std::size_t find_or_add(std::vector<pb_product>& products,
                                         std::vector<literal>     lits)
       {
-        if (2U * (products.size() + 1U) > slots_.size()) {
-          grow(products);
+        std::uint64_t hash {1};
+        for (const literal l : lits) {
+          hash = logical::detail::mix(hash, l.code);
         }
-        std::size_t at {hash(lits) & (slots_.size() - 1U)};
-        while (slots_[at] != 0U) {
-          if (products[slots_[at] - 1U].literals == lits) {
-            return slots_[at] - 1U;
-          }
-          at = (at + 1U) & (slots_.size() - 1U);
+        const std::uint32_t known {ids_.find(hash, [&](std::uint32_t id) { return products[id].literals == lits; })};
+        if (known != logical::detail::no_id) {
+          return known;
         }
+        ids_.insert(hash, static_cast<std::uint32_t>(products.size()));
         products.push_back(pb_product {.literals = std::move(lits), .output = {}});
-        slots_[at]                               = products.size();
         return products.size() - 1U;
       }
 
     private:
 
-      [[nodiscard]] static constexpr std::size_t hash(const std::vector<literal>& lits) noexcept
-      {
-        std::uint64_t h {14695981039346656037ULL};
-        for (const literal l : lits) {
-          h = (h ^ l.code) * 1099511628211ULL;
-        }
-        return static_cast<std::size_t>(h ^ (h >> 32U));
-      }
-
-      constexpr void grow(const std::vector<pb_product>& products)
-      {
-        // A power of two, so `& (size - 1)` is the remainder and probing visits every slot.
-        slots_.assign(std::bit_ceil(std::max<std::size_t>(16U, 4U * (products.size() + 1U))), 0U);
-        for (std::size_t k {0}; k < products.size(); ++k) {
-          std::size_t at {hash(products[k].literals) & (slots_.size() - 1U)};
-          while (slots_[at] != 0U) {
-            at = (at + 1U) & (slots_.size() - 1U);
-          }
-          slots_[at] = k + 1U;
-        }
-      }
-
-      std::vector<std::size_t> slots_; // 0: empty, else the product index + 1
+      logical::detail::id_table ids_;
     };
   } // namespace detail
 
@@ -1490,9 +1468,10 @@ namespace logical::sat {
   //! \brief Options of `pb_solver::minimise`.
   struct pb_minimise_options
   {
-    pb_strategy    strategy {pb_strategy::hybrid}; //!< The search.
-    std::uint64_t  budget   {1000};                //!< Conflicts of the first turns of the hybrid, or of each turn of the core-guided search alone.
-    maxsat_options maxsat   {};                    //!< Options of the core-guided search.
+    pb_strategy    strategy      {pb_strategy::hybrid}; //!< The search.
+    std::uint64_t  budget        {1000};                //!< Conflicts of the first turns of the hybrid, or of each turn of the core-guided search alone.
+    maxsat_options maxsat        {};                    //!< Options of the core-guided search.
+    std::uint64_t  max_conflicts {unlimited};           //!< The conflicts of the whole minimisation, both searches together.
   };
 
   /*!
@@ -1524,14 +1503,17 @@ namespace logical::sat {
 
     /*!
      * \brief Solves the decision formula.
-     * \param stop Optional atomic stop flag.
+     * \param stop          Optional atomic stop flag.
+     * \param max_conflicts The conflict budget, or `unlimited`.
      * \return SAT, UNSAT or UNKNOWN.
      */
-    constexpr status solve(stop_flag stop = nullptr)
+    constexpr status solve(stop_flag     stop          = nullptr,
+                           std::uint64_t max_conflicts = unlimited)
     {
       drop_bound();
-      optimal_ = false;
-      answer_  = solve_once(stop);
+      optimal_        = false;
+      core_conflicts_ = 0;
+      answer_         = solve_once(stop, max_conflicts);
       if (answer_ != status::satisfiable) {
         model_.clear();
       }
@@ -1553,7 +1535,7 @@ namespace logical::sat {
      * \param on_model Called with the objective value of each improving model, once `model()` holds it.
      * \param options  The strategy and its budgets.
      * \return UNSAT when the formula has no model; SAT with the best model found otherwise (`optimal()` tells
-     *         whether it is proven optimal); UNKNOWN when stopped before any model.
+     *         whether it is proven optimal); UNKNOWN when stopped, or out of conflicts, before any model.
      * \throws std::overflow_error If objective arithmetic overflows.
      */
     template <typename OnModel>
@@ -1871,12 +1853,15 @@ namespace logical::sat {
       finished_ = false;
       model_.clear();
       best_model_.clear();
-      linear_       = options.strategy != pb_strategy::core_guided;
-      core_         = options.strategy != pb_strategy::linear;
-      budget_       = options.strategy == pb_strategy::linear ? unlimited : options.budget;
-      in_core_turn_ = true;
-      oll_          = maxsat_solver {wcnf {formula_.num_vars}, options.maxsat};
-      offset_       = core_ ? feed(oll_) : 0;
+      linear_         = options.strategy != pb_strategy::core_guided;
+      core_           = options.strategy != pb_strategy::linear;
+      budget_         = options.strategy == pb_strategy::linear ? unlimited : options.budget;
+      allowed_        = options.max_conflicts;
+      linear_spent_   = solver_.stats().conflicts;
+      core_conflicts_ = 0;
+      in_core_turn_   = true;
+      oll_            = maxsat_solver {wcnf {formula_.num_vars}, options.maxsat};
+      offset_         = core_ ? feed(oll_) : 0;
       if (linear_) {
         for (const pb_term& term : formula_.objective) {
           solver_.freeze(term.lit.var());
@@ -1891,7 +1876,7 @@ namespace logical::sat {
      */
     constexpr bool minimise_step(stop_flag stop)
     {
-      while (!finished_ && !stopped(stop)) {
+      while (!finished_ && !stopped(stop) && remaining() != 0) {
         if (in_core_turn_) {
           in_core_turn_ = !linear_; // core-guided alone: only core-guided turns
           linear_start_ = solver_.stats().conflicts;
@@ -1899,8 +1884,9 @@ namespace logical::sat {
           if (!core_ || (linear_ && answer_ != status::satisfiable)) {
             continue;
           }
-          const maxsat_status found {oll_.solve(budget_, stop)};
-          stats_.sat_conflicts = oll_.stats().sat_conflicts;
+          const maxsat_status found {oll_.solve(std::min(budget_, remaining()), stop)};
+          core_conflicts_      = oll_.stats().sat_conflicts;
+          stats_.sat_conflicts = solver_.stats().conflicts + core_conflicts_;
           if (found == maxsat_status::unsatisfiable) {
             answer_   = status::unsatisfiable;
             finished_ = true;
@@ -1918,7 +1904,7 @@ namespace logical::sat {
         }
         // A linear turn: models within the bound are better, until the turn's conflicts run out.
         const std::uint64_t used  {solver_.stats().conflicts - linear_start_};
-        const status        found {solve_once(stop, budget_ == unlimited ? unlimited : budget_ - std::min(used, budget_))};
+        const status        found {solve_once(stop, std::min(remaining(), budget_ == unlimited ? unlimited : budget_ - std::min(used, budget_)))};
         if (found == status::satisfiable) {
           (void)improve(solver_.model());
           return true;
@@ -1932,6 +1918,13 @@ namespace logical::sat {
         next_round();
       }
       return false;
+    }
+
+    //! \brief The conflicts the minimisation may still spend.
+    [[nodiscard]] constexpr std::uint64_t remaining() const noexcept
+    {
+      const std::uint64_t spent {(solver_.stats().conflicts - linear_spent_) + core_conflicts_};
+      return allowed_ == unlimited ? unlimited : allowed_ - std::min(spent, allowed_);
     }
 
     //! \brief Ends a pair of turns: the next is core-guided, with a doubled budget.
@@ -1978,7 +1971,7 @@ namespace logical::sat {
         model_.assign(solver_.model().begin(),
                       solver_.model().begin() + static_cast<std::ptrdiff_t>(formula_.num_vars));
       }
-      stats_.sat_conflicts    = solver_.stats().conflicts;
+      stats_.sat_conflicts    = solver_.stats().conflicts + core_conflicts_;
       stats_.sat_decisions    = solver_.stats().decisions;
       stats_.sat_propagations = solver_.stats().propagations;
       stats_.pb_propagations  = solver_.stats().pb_propagations;
@@ -1995,19 +1988,22 @@ namespace logical::sat {
     std::int64_t            best_cost_  {0};
     std::vector<bool>       model_;
     std::vector<bool>       best_model_;
-    bool                    bounded_      {false}; //!< Whether a bound on the objective is in `solver_`.
-    bool                    has_bound_    {false}; //!< Whether the native objective bound exists.
-    std::uint32_t           bound_id_     {0};     //!< Its constraint in `solver_`.
-    std::int64_t            bound_degree_ {0};     //!< Its degree before clamping at 0.
-    std::int64_t            last_bound_   {0};     //!< The bound it states.
-    maxsat_solver           oll_;                  //!< The core-guided search of `minimise`.
-    std::int64_t            offset_       {0};     //!< The objective's least value, where `oll_` costs start.
-    std::uint64_t           budget_       {0};     //!< The conflicts of each turn of the current round.
-    std::uint64_t           linear_start_ {0};     //!< The SAT solver's conflicts when the linear turn began.
-    bool                    linear_       {false}; //!< Whether `minimise` runs linear turns.
-    bool                    core_         {false}; //!< Whether it runs core-guided turns.
-    bool                    in_core_turn_ {true};  //!< Whether the next turn is core-guided.
-    bool                    finished_     {false}; //!< Whether `minimise` is over.
+    bool                    bounded_        {false};     //!< Whether a bound on the objective is in `solver_`.
+    bool                    has_bound_      {false};     //!< Whether the native objective bound exists.
+    std::uint32_t           bound_id_       {0};         //!< Its constraint in `solver_`.
+    std::int64_t            bound_degree_   {0};         //!< Its degree before clamping at 0.
+    std::int64_t            last_bound_     {0};         //!< The bound it states.
+    maxsat_solver           oll_;                        //!< The core-guided search of `minimise`.
+    std::int64_t            offset_         {0};         //!< The objective's least value, where `oll_` costs start.
+    std::uint64_t           budget_         {0};         //!< The conflicts of each turn of the current round.
+    std::uint64_t           allowed_        {unlimited}; //!< The conflicts of the whole minimisation.
+    std::uint64_t           linear_spent_   {0};         //!< The SAT solver's conflicts when it began.
+    std::uint64_t           core_conflicts_ {0};         //!< The core-guided search's conflicts since.
+    std::uint64_t           linear_start_   {0};         //!< The SAT solver's conflicts when the linear turn began.
+    bool                    linear_         {false};     //!< Whether `minimise` runs linear turns.
+    bool                    core_           {false};     //!< Whether it runs core-guided turns.
+    bool                    in_core_turn_   {true};      //!< Whether the next turn is core-guided.
+    bool                    finished_       {false};     //!< Whether `minimise` is over.
   };
 } // namespace logical::sat
 

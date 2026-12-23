@@ -30,7 +30,7 @@ int main(int    argc,
       for (const std::int64_t cost : solver.costs()) {
         std::cout << ' ' << cost;
       }
-      std::cout << "\nOPTIMUM FOUND\n";
+      std::cout << (solver.optimal() ? "\nOPTIMUM FOUND\n" : "\nSATISFIABLE\n");
       return 0;
     }
     std::vector<std::string> answers;

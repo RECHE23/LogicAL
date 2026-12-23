@@ -208,25 +208,8 @@ namespace {
            && s.model_value(pos(2)) && s.model_value(pos(3));
   }
 
-  constexpr bool constexpr_tarjan_components_are_correct()
-  {
-    const std::vector<std::vector<std::uint32_t>> graph {
-      {1},
-      {2},
-      {0},
-      {2, 4},
-      {},
-      {6},
-      {5},
-    };
-    const auto c {sat::detail::strongly_connected_components(graph)};
-    return c.size() == 7 && c[0] == c[1] && c[1] == c[2] && c[0] != c[3] && c[3] != c[4]
-           && c[4] == c[3] - 1U && c[5] == c[6] && c[5] != c[4];
-  }
-
   static_assert(constexpr_inprocessing_roundtrip());
   static_assert(default_simplification_has_substitution_and_probing());
-  static_assert(constexpr_tarjan_components_are_correct());
   static_assert(constexpr_congruence_miter_unsat());
 } // namespace
 

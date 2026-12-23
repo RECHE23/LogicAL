@@ -14,9 +14,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
+#include "../core/components.hpp"
 #include "basic_graph.hpp"
 #include "union_find.hpp"
 
@@ -199,59 +201,13 @@ namespace logical::graph {
    */
   [[nodiscard]] constexpr components strongly_connected_components(const digraph& g)
   {
-    const std::size_t                                  n {g.vertex_count()};
-    std::vector<std::uint32_t>                         index(n, no_vertex);
-    std::vector<std::uint32_t>                         low(n, 0);
-    std::vector<bool>                                  on_stack(n, false);
-    std::vector<std::uint32_t>                         stack;
-    std::vector<std::pair<std::uint32_t, std::size_t>> frames;
-    components                                         result {.count = 0, .label = std::vector<std::uint32_t>(n, 0)};
-    std::uint32_t                                      counter {0};
-    const auto                                         open = [&](std::uint32_t v) {
-                                                                index[v] = counter;
-                                                                low[v]   = counter;
-                                                                ++counter;
-                                                                stack.push_back(v);
-                                                                on_stack[v] = true;
-                                                                frames.emplace_back(v, 0);
-                                                              };
-    for (std::size_t root {0}; root < n; ++root) {
-      if (index[root] != no_vertex) {
-        continue;
-      }
-      open(detail::index(root));
-      while (!frames.empty()) {
-        const std::uint32_t v        {frames.back().first};
-        const auto          next     {g.neighbors(v)};
-        const std::size_t   position {frames.back().second};
-        if (position < next.size()) {
-          ++frames.back().second;
-          const std::uint32_t w {next[position]};
-          if (index[w] == no_vertex) {
-            open(w);
-          }
-          else if (on_stack[w]) {
-            low[v] = std::min(low[v], index[w]);
-          }
-          continue;
-        }
-        frames.pop_back();
-        if (low[v] == index[v]) {
-          // Pops the component down to v, which opened it.
-          for (std::uint32_t w {no_vertex}; w != v;) {
-            w = stack.back();
-            stack.pop_back();
-            on_stack[w]     = false;
-            result.label[w] = detail::index(result.count);
-          }
-          ++result.count;
-        }
-        if (!frames.empty()) {
-          const std::uint32_t parent {frames.back().first};
-          low[parent] = std::min(low[parent], low[v]);
-        }
-      }
-    }
+    components result {.count = 0, .label = std::vector<std::uint32_t>(g.vertex_count(), 0)};
+    logical::detail::strong_components(g.vertex_count(), [&g](std::uint32_t v) { return g.neighbors(v); }, [&result](std::span<const std::uint32_t> members) {
+                                         for (const std::uint32_t v : members) {
+                                           result.label[v] = detail::index(result.count);
+                                         }
+                                         ++result.count;
+                                       });
     return result;
   }
 

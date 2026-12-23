@@ -119,9 +119,9 @@ namespace logical::asp {
      *        once, instead of `next`.
      * \param stop A pointer to an atomic<bool> stop flag, or nullptr if no flag.
      * \param max_conflicts The conflict budget of the whole optimisation, or `sat::unlimited`.
-     * \return `satisfiable` with an optimal `answer()` and `costs()`; `unsatisfiable` when there is no answer set;
-     *         `unknown` when stopped or out of budget (`answer()` and `costs()` then hold the best answer set found,
-     *         if any).
+     * \return `satisfiable` with the best `answer()` and `costs()` found, which `optimal()` tells proven or not (stopped, or
+     *         out of budget); `unsatisfiable` when there is no answer set; `unknown` when ended before any, as the SAT and
+     *         CSP layers' optimisers answer.
      */
     constexpr status minimise(stop_flag     stop          = nullptr,
                               std::uint64_t max_conflicts = sat::unlimited)
@@ -143,7 +143,7 @@ namespace logical::asp {
           const status s                                    {search(assumptions, stop, budget)};
           sat_.add_clause({~a}); // retire the trial bound
           if (s == status::unknown) {
-            return s;
+            return status::satisfiable; // the best so far, not proven
           }
           if (s == status::unsatisfiable) {
             break;

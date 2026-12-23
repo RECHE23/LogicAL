@@ -25,6 +25,8 @@
 #include <utility>
 #include <vector>
 
+#include "../core/id_table.hpp"
+
 namespace logical::logic {
 
   //! \brief The id of a term in a `term_store`: the index of its cell.
@@ -151,7 +153,7 @@ namespace logical::logic {
   /*!
    * \brief Interns names: each distinct name gets one `symbol_id`, the ids dense from 0 in order of first interning.
    *
-   *        Lookup is open addressing over a vector of ids (FNV-1a hash, linear probing, load at most one half).
+   *        Lookup is by a `detail::id_table`.
    */
   class symbol_table
   {
@@ -166,16 +168,13 @@ namespace logical::logic {
      */
     constexpr symbol_id intern(std::string_view name)
     {
-      if (2 * (names_.size() + 1) > slots_.size()) {
-        grow();
-      }
-      const std::size_t slot {probe(name)};
-      if (slots_[slot] != no_id) {
-        return slots_[slot];
+      const std::uint64_t hash {logical::detail::hash_text(name)};
+      if (const symbol_id known {filed(hash, name)}; known != no_id) {
+        return known;
       }
       const auto id {static_cast<symbol_id>(names_.size())};
       names_.emplace_back(name);
-      slots_[slot] = id;
+      ids_.insert(hash, id);
       return id;
     }
 
@@ -186,14 +185,8 @@ namespace logical::logic {
      */
     [[nodiscard]] constexpr std::optional<symbol_id> find(std::string_view name) const
     {
-      if (slots_.empty()) {
-        return std::nullopt;
-      }
-      const std::size_t slot {probe(name)};
-      if (slots_[slot] == no_id) {
-        return std::nullopt;
-      }
-      return slots_[slot];
+      const symbol_id known {filed(logical::detail::hash_text(name), name)};
+      return known == no_id ? std::nullopt : std::optional<symbol_id> {known};
     }
 
     /*!
@@ -218,43 +211,15 @@ namespace logical::logic {
 
   private:
 
-    [[nodiscard]] static constexpr std::uint64_t hash(std::string_view name) noexcept
+    //! \brief The id of `name`, whose hash is `hash`, or `no_id`.
+    [[nodiscard]] constexpr symbol_id filed(std::uint64_t    hash,
+                                            std::string_view name) const
     {
-      std::uint64_t h {0xCBF29CE484222325ULL};
-      for (const char c : name) {
-        h ^= static_cast<std::uint64_t>(static_cast<unsigned char>(c));
-        h *= 0x100000001B3ULL;
-      }
-      return h;
+      return ids_.find(hash, [&](std::uint32_t id) { return names_[id] == name; });
     }
 
-    //! \brief The slot holding `name`, or the empty slot where it would go; the table is never full.
-    [[nodiscard]] constexpr std::size_t probe(std::string_view name) const
-    {
-      const std::size_t mask {slots_.size() - 1};
-      std::size_t       slot {static_cast<std::size_t>(hash(name)) & mask};
-      while (slots_[slot] != no_id && names_[slots_[slot]] != name) {
-        slot = (slot + 1) & mask;
-      }
-      return slot;
-    }
-
-    constexpr void grow()
-    {
-      const std::size_t capacity {slots_.empty() ? std::size_t {16} : slots_.size() * 2};
-      slots_.assign(capacity, no_id);
-      const std::size_t mask     {capacity - 1};
-      for (std::size_t id {0}; id < names_.size(); ++id) {
-        std::size_t slot {static_cast<std::size_t>(hash(names_[id])) & mask};
-        while (slots_[slot] != no_id) {
-          slot = (slot + 1) & mask;
-        }
-        slots_[slot] = static_cast<symbol_id>(id);
-      }
-    }
-
-    std::vector<std::string>   names_;
-    std::vector<std::uint32_t> slots_;
+    std::vector<std::string>  names_;
+    logical::detail::id_table ids_;
   };
 
   class bindings;

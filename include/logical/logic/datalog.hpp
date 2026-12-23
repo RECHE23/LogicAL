@@ -52,6 +52,8 @@
 #include <utility>
 #include <vector>
 
+#include "../core/components.hpp"
+#include "../core/id_table.hpp"
 #include "../core/stop.hpp"
 
 namespace logical::logic {
@@ -333,15 +335,6 @@ namespace logical::logic {
       std::string  name;
     };
 
-    //! \brief Mixes a sequence of 32-bit values into a 64-bit hash (never 0, which marks an empty slot).
-    [[nodiscard]] static constexpr std::uint64_t mix(std::uint64_t h,
-                                                     std::uint32_t v) noexcept
-    {
-      h  = (h ^ v) * 0x9E3779B97F4A7C15ULL;
-      h ^= h >> 32U;
-      return h;
-    }
-
     //! \brief The tuples of a relation that agree on some columns, newest first, found by hashing those columns.
     struct column_index
     {
@@ -436,7 +429,7 @@ namespace logical::logic {
         }
         std::uint64_t h {0xCBF29CE484222325ULL};
         for (const std::uint32_t v : values) {
-          h = mix(h, v);
+          h = logical::detail::mix(h, v);
         }
         return h;
       }
@@ -459,7 +452,7 @@ namespace logical::logic {
       [[nodiscard]] constexpr std::size_t find_packed(std::uint64_t k) const
       {
         const std::size_t mask {packed.size() - 1};
-        std::size_t       s    {static_cast<std::size_t>(mix(k, 0x5BD1E995U)) & mask};
+        std::size_t       s    {static_cast<std::size_t>(logical::detail::mix(k, 0x5BD1E995U)) & mask};
         while (packed[s] != empty_key && packed[s] != k) {
           s = (s + 1) & mask;
         }
@@ -471,7 +464,7 @@ namespace logical::logic {
                                                 std::uint64_t                  k) const
       {
         const std::size_t mask {slots.size() - 1};
-        std::size_t       s    {static_cast<std::size_t>(mix(k, 0x5BD1E995U)) & mask};
+        std::size_t       s    {static_cast<std::size_t>(logical::detail::mix(k, 0x5BD1E995U)) & mask};
         while (slots[s].tuple != 0 && !same(slots[s].tuple - 1, values)) {
           s = (s + 1) & mask;
         }
@@ -496,7 +489,7 @@ namespace logical::logic {
       {
         std::uint64_t h {0x84222325CBF29CE4ULL};
         for (const std::uint32_t c : ix.columns) {
-          h = mix(h, value(c));
+          h = logical::detail::mix(h, value(c));
         }
         return h | 1U;
       }
@@ -550,7 +543,7 @@ namespace logical::logic {
             const std::size_t mask      {slots.size() - 1};
             for (const slot& o : old) {
               if (o.tuple != 0) {
-                std::size_t s {static_cast<std::size_t>(mix(o.key, 0x5BD1E995U)) & mask};
+                std::size_t s {static_cast<std::size_t>(logical::detail::mix(o.key, 0x5BD1E995U)) & mask};
                 while (slots[s].tuple != 0) {
                   s = (s + 1) & mask;
                 }
@@ -1122,56 +1115,12 @@ namespace logical::logic {
           }
         }
       }
-      // Tarjan's algorithm, iteratively; components come out heads first, and are reversed at the end.
-      std::vector<std::uint32_t>                         index(n, no_id);
-      std::vector<std::uint32_t>                         low(n, 0);
-      std::vector<bool>                                  on_stack(n, false);
-      std::vector<std::uint32_t>                         stack;
-      std::vector<std::pair<std::uint32_t, std::size_t>> calls;
-      std::vector<std::vector<std::uint32_t>>            components;
-      std::uint32_t                                      counter {0};
-      auto                                               open = [&](std::uint32_t v) {
-                                                                  index[v] = low[v] = counter++;
-                                                                  stack.push_back(v);
-                                                                  on_stack[v] = true;
-                                                                  calls.emplace_back(v, 0);
-                                                                };
-      for (std::uint32_t root {0}; root < n; ++root) {
-        if (index[root] != no_id) {
-          continue;
-        }
-        open(root);
-        while (!calls.empty()) {
-          auto& [v, edge] {calls.back()};
-          if (edge < successors[v].size()) {
-            const std::uint32_t w {successors[v][edge++]};
-            if (index[w] == no_id) {
-              open(w);
-            }
-            else if (on_stack[w]) {
-              low[v] = std::min(low[v], index[w]);
-            }
-            continue;
-          }
-          const std::uint32_t done {v};
-          calls.pop_back();
-          if (!calls.empty()) {
-            low[calls.back().first] = std::min(low[calls.back().first], low[done]);
-          }
-          if (low[done] == index[done]) {
-            std::vector<std::uint32_t> component;
-            bool                       closed {false};
-            while (!closed) {
-              const std::uint32_t w {stack.back()};
-              stack.pop_back();
-              on_stack[w] = false;
-              component.push_back(w);
-              closed = w == done;
-            }
-            components.push_back(std::move(component));
-          }
-        }
-      }
+      // The components come out heads first, and are reversed at the end; each lists its last reached relation first.
+      std::vector<std::vector<std::uint32_t>> components;
+      logical::detail::strong_components(n, [&successors](std::uint32_t v) -> const std::vector<std::uint32_t>& { return successors[v]; },
+                                         [&components](std::span<const std::uint32_t> members) {
+                                           components.emplace_back(members.rbegin(), members.rend());
+                                         });
       std::ranges::reverse(components);
       std::vector<std::uint32_t> component_of(n, 0);
       for (std::size_t c {0}; c < components.size(); ++c) {

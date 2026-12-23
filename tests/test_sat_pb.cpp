@@ -1128,6 +1128,47 @@ TEST(pb_minimise_finds_and_proves_the_optimum)
   EXPECT(negative.optimal());
 }
 
+// A budget of conflicts bounds the whole minimisation, whatever the strategy: without an answer, with the best so far, proven once it
+// suffices; the statistics count both searches'.
+TEST(pb_minimise_within_a_conflict_budget)
+{
+  std::string opb {"min:"}; // a weighted vertex cover of a circulant graph
+  for (int v {0}; v < 17; ++v) {
+    opb += " +" + std::to_string(3 + ((v * 5) % 7)) + " x" + std::to_string(v + 1);
+  }
+  opb += " ;\n";
+  for (int v {0}; v < 17; ++v) {
+    for (const int step : {1, 2, 4, 8}) {
+      opb += "+1 x" + std::to_string(v + 1) + " +1 x" + std::to_string(((v + step) % 17) + 1) + " >= 1 ;\n";
+    }
+  }
+  const sat::pb_formula formula {sat::parse_opb(opb)};
+  for (const sat::pb_strategy strategy : {sat::pb_strategy::linear, sat::pb_strategy::core_guided, sat::pb_strategy::hybrid}) {
+    sat::pb_solver whole {formula};
+    EXPECT(whole.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy, .budget = 5}) == sat::status::satisfiable);
+    EXPECT(whole.optimal());
+    const std::uint64_t needed {whole.stats().sat_conflicts};
+    EXPECT(needed > 5U);
+    bool unproven              {false};
+    for (std::uint64_t budget {0}; budget <= needed + 1; ++budget) {
+      sat::pb_solver    solver {formula};
+      const sat::status answer {solver.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy, .budget = 5, .max_conflicts = budget})};
+      EXPECT(solver.stats().sat_conflicts <= budget);
+      EXPECT(answer == sat::status::satisfiable || (answer == sat::status::unknown && !solver.optimal()));
+      if (answer == sat::status::satisfiable) {
+        EXPECT(solver.check(solver.model()) && solver.best_cost() >= whole.best_cost());
+        EXPECT(!solver.optimal() || solver.best_cost() == whole.best_cost());
+        unproven = unproven || !solver.optimal();
+      }
+      if (budget == 0) {
+        EXPECT(answer == sat::status::unknown);
+      }
+    }
+    EXPECT(unproven);
+    EXPECT(whole.solve(nullptr, logical::unlimited) == sat::status::satisfiable);
+  }
+}
+
 TEST(pb_minimise_unsat_empty_objective_and_stop_paths)
 {
   for (const sat::pb_strategy strategy : {sat::pb_strategy::linear, sat::pb_strategy::core_guided, sat::pb_strategy::hybrid}) {

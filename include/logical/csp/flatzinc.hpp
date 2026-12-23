@@ -36,6 +36,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/id_table.hpp"
 #include "../core/parse_error.hpp"
 #include "domain.hpp"
 #include "model.hpp"
@@ -106,9 +107,6 @@ namespace logical::csp {
     //! \brief A finite integer set stored as sorted, merged, disjoint closed intervals `[lo, hi]`.
     using fzn_int_set = std::vector<std::pair<std::int64_t, std::int64_t>>;
 
-    //! \brief Sentinel index for an empty slot in `fzn_symbol_table`.
-    inline constexpr std::size_t fzn_no_slot {~std::size_t {0}};
-
     //! \brief Throws `parse_error` with \p message at \p line, \p column.
     [[noreturn]] inline void fzn_fail(std::string_view message,
                                       std::size_t      line,
@@ -150,87 +148,6 @@ namespace logical::csp {
     {
       return std::ranges::any_of(s, [value](const auto& iv) { return value >= iv.first && value <= iv.second; });
     }
-
-    //! \brief A `constexpr` open-addressing hash table mapping identifier slices to dense indices.
-    class fzn_symbol_table
-    {
-    public:
-
-      constexpr fzn_symbol_table() : slots_(8, slot {})
-      {}
-
-      //! \brief Looks up \p key; returns `fzn_no_slot` when absent.
-      [[nodiscard]] constexpr std::size_t find(std::string_view key) const noexcept
-      {
-        const std::size_t mask {slots_.size() - 1U};
-        std::size_t       pos  {static_cast<std::size_t>(hash_sv(key)) & mask};
-        while (slots_[pos].value != fzn_no_slot) {
-          if (slots_[pos].key == key) {
-            return slots_[pos].value;
-          }
-          pos = (pos + 1U) & mask;
-        }
-        return fzn_no_slot;
-      }
-
-      //! \brief Inserts `key -> value`; returns false without modifying the table if \p key already exists.
-      constexpr bool insert(std::string_view key,
-                            std::size_t      value)
-      {
-        if ((count_ + 1U) * 2U > slots_.size()) {
-          grow();
-        }
-        const std::size_t mask {slots_.size() - 1U};
-        std::size_t       pos  {static_cast<std::size_t>(hash_sv(key)) & mask};
-        while (slots_[pos].value != fzn_no_slot) {
-          if (slots_[pos].key == key) {
-            return false;
-          }
-          pos = (pos + 1U) & mask;
-        }
-        slots_[pos] = slot {.key = key, .value = value};
-        ++count_;
-        return true;
-      }
-
-    private:
-
-      struct slot
-      {
-        std::string_view key;
-        std::size_t      value {fzn_no_slot};
-      };
-
-      [[nodiscard]] static constexpr std::uint64_t hash_sv(std::string_view s) noexcept
-      {
-        std::uint64_t h {14695981039346656037ULL};
-        for (const char ch : s) {
-          h ^= static_cast<std::uint64_t>(static_cast<unsigned char>(ch));
-          h *= 1099511628211ULL;
-        }
-        return h;
-      }
-
-      constexpr void grow()
-      {
-        const std::vector<slot> old  {std::move(slots_)};
-        const std::size_t       next {old.size() * 2U};
-        slots_.assign(next, slot {});
-        const std::size_t mask       {next - 1U};
-        for (const slot& entry : old) {
-          if (entry.value != fzn_no_slot) {
-            std::size_t pos {static_cast<std::size_t>(hash_sv(entry.key)) & mask};
-            while (slots_[pos].value != fzn_no_slot) {
-              pos = (pos + 1U) & mask;
-            }
-            slots_[pos] = entry;
-          }
-        }
-      }
-
-      std::vector<slot> slots_;
-      std::size_t       count_ {0};
-    };
 
     //! \brief FlatZinc token kinds.
     enum class fzn_tok_kind : std::uint8_t
@@ -638,19 +555,28 @@ namespace logical::csp {
                                 std::size_t       line,
                                 std::size_t       column)
       {
-        const std::size_t idx {symbols_.size()};
-        if (!names_.insert(name, idx)) {
+        const std::uint64_t hash {logical::detail::hash_text(name)};
+        if (filed(hash, name) != logical::detail::no_id) {
           fzn_fail("duplicate identifier '" + std::string {name} + "'", line, column);
         }
+        ids_.insert(hash, static_cast<std::uint32_t>(symbols_.size()));
+        names_.push_back(name);
         symbols_.push_back(sym);
+      }
+
+      //! \brief The index of the symbol `name`, whose hash is `hash`, or `no_id`.
+      [[nodiscard]] constexpr std::uint32_t filed(std::uint64_t    hash,
+                                                  std::string_view name) const
+      {
+        return ids_.find(hash, [&](std::uint32_t id) { return names_[id] == name; });
       }
 
       [[nodiscard]] constexpr const fzn_symbol& lookup(std::string_view name,
                                                        std::size_t      line,
                                                        std::size_t      column) const
       {
-        const std::size_t idx {names_.find(name)};
-        if (idx == fzn_no_slot) {
+        const std::uint32_t idx {filed(logical::detail::hash_text(name), name)};
+        if (idx == logical::detail::no_id) {
           fzn_fail("unknown identifier '" + std::string {name} + "'", line, column);
         }
         return symbols_[idx];
@@ -2069,7 +1995,8 @@ namespace logical::csp {
       fzn_lexer                                    lexer_;
       fzn_token                                    cur_;
       fzn_problem                                  problem_;
-      fzn_symbol_table                             names_;
+      std::vector<std::string_view>                names_; //!< The symbols' names, slices of the text.
+      logical::detail::id_table                    ids_;
       std::vector<fzn_symbol>                      symbols_;
       std::vector<fzn_int_set>                     sets_;
       std::vector<std::vector<std::int64_t>>       par_arrays_;

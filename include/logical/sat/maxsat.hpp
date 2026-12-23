@@ -627,6 +627,9 @@ namespace logical::sat {
                                                              std::uint64_t            budget,
                                                              stop_flag                stop)
     {
+      if (budget == 0) {
+        return logical::sat::status::unknown; // a call may spend a conflict to find that it has none
+      }
       ++stats_.sat_calls;
       const std::uint64_t        before {oracle_.stats().conflicts};
       const std::uint64_t        ticks  {oracle_.stats().search_ticks};
@@ -1030,8 +1033,7 @@ namespace logical::sat {
         const std::uint64_t  spent {oracle_.stats().conflicts - conflicts};
         std::vector<literal> probe {core};
         probe.erase(probe.begin() + static_cast<std::ptrdiff_t>(i));
-        // Never zero: the SAT solver returns `unknown` at the conflict that exhausts its budget, so every decided
-        // call before this probe left at least one conflict of the overall budget.
+        // Zero where the call before proved its core with the budget's last conflict: this one is then not made.
         const std::uint64_t        remaining {std::min(options_.minimise_budget - spent, conflict_remaining(start, budget))};
         const logical::sat::status result    {call_solver(probe, remaining, stop)};
         if (result == logical::sat::status::unsatisfiable) {

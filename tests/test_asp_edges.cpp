@@ -202,12 +202,14 @@ TEST(asp_solver_edges)
   for (std::uint64_t budget {1}; budget < 200 && !stopped; ++budget) {
     answer_set_solver s {ground(program {queens})};
     const status      r {s.minimise(nullptr, budget)};
-    stopped = r == status::unknown && !s.costs().empty();
+    stopped = r == status::satisfiable && !s.optimal();
+    EXPECT(!stopped || (!s.costs().empty() && s.costs().front() >= 5));
   }
   EXPECT(stopped);
   {
     answer_set_solver s {ground(program {queens})};
     EXPECT(s.minimise(nullptr, logical::sat::unlimited - 1) == status::satisfiable);
+    EXPECT(s.optimal());
     EXPECT_EQ(s.costs(), std::vector<std::int64_t> {5});
     EXPECT(s.sat_statistics().conflicts > 0U);
   }

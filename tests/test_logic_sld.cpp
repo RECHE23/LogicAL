@@ -1,6 +1,7 @@
 // The SLD engine of logical::logic: Prolog's search order, the control constructs (cut, if-then-else, negation,
 // call), unification and identity, integer arithmetic and its errors, the type tests, budgets and statuses, and
 // queries solved by the compiler (an ancestor query, the splits of a list by append/3).
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -12,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <logical/core/freeze.hpp>
@@ -95,6 +97,59 @@ namespace {
                                 } > ()};
   static_assert(prefix_widths.size() == 4 && prefix_widths[3] == 7);
 } // namespace
+
+// Each key's clauses in the index are those that may match it, in the program's order, for keys of every kind, repeated or not,
+// among clauses any key of a category matches.
+TEST(sld_the_clause_index_lists_what_matches)
+{
+  namespace detail = logical::logic::detail;
+  std::uint64_t seed {7};
+  const auto    below_drawn = [&seed](std::uint64_t below) {
+                                seed = (seed * 6364136223846793005ULL) + 1442695040888963407ULL;
+                                return (seed >> 33U) % below;
+                              };
+  for (std::size_t round {0}; round < 400; ++round) {
+    const std::size_t                    n {below_drawn(40)};
+    std::vector<detail::compiled_clause> clauses(n);
+    detail::predicate                    p;
+    p.arity = 1;
+    for (std::uint32_t cid {0}; cid < n; ++cid) {
+      const std::uint64_t key {below_drawn(1U + (round % 12))};
+      clauses[cid].head_keys = {{.kind = static_cast<std::uint8_t>(below_drawn(round % 3 == 0 ? 10 : 4)), .key = key == 5 ? detail::word_nil : key}};
+      p.clauses.push_back(cid);
+    }
+    detail::arg_index index;
+    detail::build_arg_index(p, index, 0, clauses);
+    const auto agrees_with = [&](std::uint32_t offset, std::uint32_t count, std::uint8_t kind, detail::word key) {
+                               std::vector<std::uint32_t> want;
+                               for (std::uint32_t cid {0}; cid < n; ++cid) {
+                                 if (detail::key_matches_concrete(clauses[cid].head_keys[0], kind, key)) {
+                                   want.push_back(cid);
+                                 }
+                               }
+                               return want == std::vector<std::uint32_t>(p.index_clauses.begin() + offset, p.index_clauses.begin() + offset + count);
+                             };
+    EXPECT(agrees_with(index.nil_offset, index.nil_count, 1, detail::word_nil));
+    EXPECT(agrees_with(index.list_offset, index.list_count, 4, 0));
+    std::size_t filed {0};
+    for (const detail::index_slot& slot : index.table) {
+      if (slot.kind != 0) {
+        ++filed;
+        EXPECT(agrees_with(slot.offset, slot.count, slot.kind, slot.key));
+      }
+    }
+    std::vector<std::pair<std::uint8_t, detail::word>> keys;
+    for (const detail::compiled_clause& c : clauses) {
+      const detail::arg_key k {c.head_keys[0]};
+      if (k.kind >= 1U && k.kind <= 3U && !(k.kind == 1U && k.key == detail::word_nil)) {
+        keys.emplace_back(k.kind, k.key);
+      }
+    }
+    std::ranges::sort(keys);
+    keys.erase(std::ranges::unique(keys).begin(), keys.end());
+    EXPECT_EQ(filed, keys.size());
+  }
+}
 
 TEST(logic_sld_compile_time_results)
 {

@@ -36,6 +36,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/id_table.hpp"
 #include "../core/stop.hpp"
 
 namespace logical::logic {
@@ -619,22 +620,24 @@ namespace logical::logic {
       emit_concrete(4U, 0, idx.list_offset, idx.list_count);
       emit_concrete(1U, word_nil, idx.nil_offset, idx.nil_count);
 
-      std::vector<arg_key> table_keys;
+      // The distinct concrete keys in order of appearance, and the clauses of each, in order.
+      logical::detail::id_table               filed;
+      std::vector<arg_key>                    table_keys;
+      std::vector<std::vector<std::uint32_t>> holders;
       for (const std::uint32_t cid : p.clauses) {
         const arg_key k {all_clauses[cid].head_keys[arg]};
         if (k.kind == 0 || k.kind >= 4U || (k.kind == 1U && k.key == word_nil)) {
           continue;
         }
-        bool seen {false};
-        for (const arg_key& ek : table_keys) {
-          if (ek.kind == k.kind && ek.key == k.key) {
-            seen = true;
-            break;
-          }
-        }
-        if (!seen) {
+        const std::uint64_t hash  {mix_key(k.key, k.kind)};
+        std::uint32_t       group {filed.find(hash, [&](std::uint32_t g) { return table_keys[g].kind == k.kind && table_keys[g].key == k.key; })};
+        if (group == logical::detail::no_id) {
+          group = static_cast<std::uint32_t>(table_keys.size());
+          filed.insert(hash, group);
           table_keys.push_back(k);
+          holders.emplace_back();
         }
+        holders[group].push_back(cid);
       }
 
       if (table_keys.empty()) {
@@ -645,16 +648,32 @@ namespace logical::logic {
         cap *= 2U;
       }
       idx.table.assign(cap, index_slot {});
-      const std::size_t mask {cap - 1U};
-      for (const arg_key& k : table_keys) {
-        std::uint32_t off {0};
-        std::uint32_t cnt {0};
-        emit_concrete(k.kind, k.key, off, cnt);
-        std::size_t slot  {mix_key(k.key, k.kind) & mask};
+      const std::size_t mask                                           {cap - 1U};
+      // A key's clauses are its own and those any key of its category matches, both in the program's order.
+      const std::array<std::pair<std::uint32_t, std::uint32_t>, 3> any {{{idx.atom_var_offset, idx.atom_var_count},
+        {idx.int_var_offset, idx.int_var_count},
+        {idx.str_var_offset, idx.str_var_count}}};
+      for (std::size_t g {0}; g < table_keys.size(); ++g) {
+        const arg_key& k            {table_keys[g]};
+        const auto     off          {static_cast<std::uint32_t>(p.index_clauses.size())};
+        const auto [from, count]    {any[k.kind - 1U]};
+        std::uint32_t  taken        {0};
+        for (const std::uint32_t cid : holders[g]) {
+          for (; taken < count && p.index_clauses[from + taken] < cid; ++taken) {
+            const std::uint32_t before {p.index_clauses[from + taken]}; // read before the vector grows
+            p.index_clauses.push_back(before);
+          }
+          p.index_clauses.push_back(cid);
+        }
+        for (; taken < count; ++taken) {
+          const std::uint32_t after {p.index_clauses[from + taken]};
+          p.index_clauses.push_back(after);
+        }
+        std::size_t slot {mix_key(k.key, k.kind) & mask};
         while (idx.table[slot].kind != 0) {
           slot = (slot + 1U) & mask;
         }
-        idx.table[slot] = {.key = k.key, .kind = k.kind, .offset = off, .count = cnt};
+        idx.table[slot] = {.key = k.key, .kind = k.kind, .offset = off, .count = static_cast<std::uint32_t>(p.index_clauses.size()) - off};
       }
     }
 
@@ -694,7 +713,7 @@ namespace logical::logic {
               break;
             }
           }
-          if (!matched) {
+          if (!matched && concrete_keys.size() < 2U) { // two settle it: neither's clauses match the other
             concrete_keys.push_back(k);
           }
         }
@@ -2190,11 +2209,12 @@ namespace logical::logic {
         }
         else {
           const std::uint32_t p {add_clause_impl(c.term, true)};
-          if (std::ranges::find(dirty, p) == dirty.end()) {
-            dirty.push_back(p);
-          }
+          dirty.push_back(p);
         }
       }
+      std::ranges::sort(dirty);
+      const auto again {std::ranges::unique(dirty)};
+      dirty.erase(again.begin(), again.end());
       for (const std::uint32_t p : dirty) {
         detail::rebuild_predicate_index(predicates_[p], clauses_);
       }

@@ -100,6 +100,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Fixed
 
+- `logic::program`: reading a program is linear in the clauses of a predicate, not quadratic in its distinct first arguments (20 000 facts
+  in 17 ms, 1.5 s before).
 - `maxsat_solver`: a call given `max_conflicts` could spend one more, trimming or minimising a core its last conflict had proved.
 - `solver`: creating a variable no longer reallocates and copies the whole trail (its capacity now grows
   geometrically). With many level-0 units, adding millions of encoding variables was quadratic: a PB25 instance

@@ -13,9 +13,9 @@ written for one runs on the other::
         s.solve(assumptions=[-3])    # False
         s.core()                     # [-3]
 
-The solver is a conflict-driven clause-learning one in the line of MiniSat and Glucose (two watched literals, 1-UIP
-learning with minimisation, EVSIDS, phase saving, Glucose or Luby restarts, LBD-based reduction), with assumptions,
-failed-assumption cores, incremental clause addition, a conflict budget and DRAT proofs. A search runs without the GIL
+The solver is a conflict-driven clause-learning one in the line of MiniSat, Glucose and CaDiCaL (two watched literals, 1-UIP
+learning with minimisation, focused and stable modes, phase saving, Glucose or Luby restarts, LBD-based reduction,
+optional inprocessing), with assumptions, failed-assumption cores, incremental clause addition, a conflict budget and DRAT proofs. A search runs without the GIL
 and answers Ctrl-C (and :meth:`Solver.interrupt` from another thread) within a few thousand conflicts.
 """
 import operator as _operator

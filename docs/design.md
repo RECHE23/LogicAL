@@ -11,14 +11,13 @@ seams; LogicAL knows nothing of expressions or of any surface language.
 ## Layers
 
 ```
-            csp  ──────────┐        finite-domain variables, propagators, search, optimisation
-             │             │
-   logic ── sat           graph     terms, unification, propositional → CNF, SLD resolution; Datalog with
-                                      stratified negation and aggregates, 64-bit-checked arithmetic
-     │       │             │        CDCL satisfiability; graphs: traversal, paths, flows, matching…
-     └───────┴──── sets ───┘        finite sets over a universe, binary relations and their closures
-                    │
-                   core             dynamic_bitset, splitmix64, freeze
+   asp ───────┬────── csp          answer sets; finite-domain variables, propagators, search, optimisation
+    │         │
+   sat      graph                  CDCL satisfiability, MaxSAT, pseudo-Boolean; traversal, paths, flows, matching…
+    │         │      logic         terms, unification, propositional → CNF, Datalog, SLD resolution
+    │         │        │    sets   finite sets over a universe, binary relations and their closures
+    └─────────┴────────┴─────┘
+             core                  dynamic_bitset, splitmix64, freeze, budgets, parse_error
 ```
 
 | Layer | Namespace | Inspired by | Oracle (fuzz) |
@@ -31,8 +30,7 @@ seams; LogicAL knows nothing of expressions or of any surface language.
 | `asp` | `logical::asp` | gringo/clasp | clingo 5.8 |
 | `csp` | `logical::csp` | MiniZinc, Gecode | OR-Tools CP-SAT, python-constraint, MiniZinc |
 
-A layer includes only layers below it (`csp` may use `graph` for matchings and `sat` for clause learning later; `logic`
-uses `sat` for propositional reasoning). Each layer has one umbrella header, `include/logical/<layer>/<layer>.hpp`;
+A layer includes only layers below it: `asp` uses `sat` and `graph`, `csp` uses `graph`, and the others `core` alone. Each layer has one umbrella header, `include/logical/<layer>/<layer>.hpp`;
 `<logical/logical.hpp>` includes them all.
 
 The ASP layer grounds a finite ASP-Core-2 subset semi-naively, component by component, and solves the ground
@@ -58,8 +56,11 @@ Every algorithm is meant to run **during compilation** as well as at run time, f
   `std::function`, `std::shared_ptr`, `std::unique_ptr`, iostreams, `<random>`, `<chrono>` or threads in the
   algorithms: none of them is usable in a C++20 constant expression. Associative lookups use sorted vectors, open
   addressing over a vector, or dense indices.
-- No `static` or `thread_local` variables, no `reinterpret_cast`, no `goto`, no virtual dispatch in the algorithms, no
+- No `static` or `thread_local` variables, no `reinterpret_cast`, no `goto`, no
   uninitialised locals (C++20 constant evaluation refuses them).
+- Virtual dispatch only at a boundary its cost vanishes behind, and `constexpr`: `sat::propagator`, called once a unit propagation
+  has ended, and the sink of the pseudo-Boolean encoders, called once a clause. The inner loops (the propagation of clauses,
+  the propagators of `csp`, a `switch`) have none.
 - Randomness comes from `logical::splitmix64` with an explicit seed: every result is a pure function of the input and
   the seed, on every platform.
 - Errors are exceptions (`std::invalid_argument`, `std::out_of_range`, `std::length_error`) thrown from `constexpr`

@@ -11,7 +11,6 @@
 #include "csp/csp.hpp"
 #include "graph/graph.hpp"
 #include "logic/logic.hpp"
-#include "sat/maxsat.hpp"
 #include "sat/sat.hpp"
 #include "sets/sets.hpp"
 

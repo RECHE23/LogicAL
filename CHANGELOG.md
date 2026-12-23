@@ -7,6 +7,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Breaking
+
+- **One `parse_error` for every reader**: `asp::parse_error`, `csp::parse_error` and `logic::parse_error` name
+  `logical::parse_error`, of the same members and messages, so that one handler takes any reader's. Code that overloads a
+  function on two of them no longer compiles. `sat::unlimited` and `csp::unlimited` name `logical::unlimited` alike.
+
 ### Added
 
 - **Answer set programming** (`logical::asp`): a constexpr ASP-Core-2 grounder and stable-model solver covering

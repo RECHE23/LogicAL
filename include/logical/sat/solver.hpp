@@ -44,6 +44,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/budget.hpp"
 #include "../core/stop.hpp"
 #include "cnf.hpp"
 #include "literal.hpp"
@@ -155,8 +156,7 @@ namespace logical::sat {
     std::uint64_t pb_conflicts         {0}; //!< Conflicts on native pseudo-Boolean constraints.
   };
 
-  //! \brief The conflict budget meaning "no limit".
-  inline constexpr std::uint64_t unlimited {~std::uint64_t {0}};
+  using logical::unlimited;
 
   namespace detail {
 
@@ -235,24 +235,7 @@ namespace logical::sat {
       return component;
     }
 
-    //! \brief The `index`-th term (from 0) of the Luby sequence 1 1 2 1 1 2 4 1 1 2 1 1 2 4 8 …
-    [[nodiscard]] constexpr std::uint64_t luby(std::uint64_t index) noexcept
-    {
-      // With i = index + 1 and 2^(k-1) <= i < 2^k: the term is 2^(k-1) when i = 2^k - 1, else that of
-      // i - 2^(k-1) + 1, an earlier copy of the sequence.
-      if (index == ~std::uint64_t {0}) {
-        return 1; // the 2^64-th term: i = 2^64 maps to the first term of a copy
-      }
-      std::uint64_t i {index + 1};
-      while (true) {
-        const auto          width {static_cast<std::uint32_t>(std::bit_width(i))};
-        const std::uint64_t half  {std::uint64_t {1} << (width - 1U)};
-        if (i == (2 * half) - 1) {
-          return half;
-        }
-        i -= half - 1;
-      }
-    }
+    using logical::detail::luby;
 
     //! \brief Kissat's LOGN scaling used by random decision sequences: log10(count + 9).
     [[nodiscard]] constexpr double logn(std::uint64_t count) noexcept

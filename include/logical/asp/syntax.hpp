@@ -16,12 +16,12 @@
 #ifndef LOGICAL_ASP_SYNTAX_HPP
 #define LOGICAL_ASP_SYNTAX_HPP
 
+#include "../core/parse_error.hpp"
 #include "symbol.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,43 +29,7 @@
 
 namespace logical::asp {
 
-  /*!
-   * \brief A syntax error, with its place in the source.
-   */
-  class parse_error : public std::invalid_argument
-  {
-  public:
-
-    /*!
-     * \brief An error at `line`, `column`.
-     * \param message What is wrong.
-     * \param line    The line, from 1.
-     * \param column  The column, from 1, in bytes.
-     */
-    parse_error(const std::string& message,
-                std::size_t        line,
-                std::size_t        column)
-      : std::invalid_argument("line " + std::to_string(line) + ", column " + std::to_string(column) + ": " + message),
-        line_ {line}, column_ {column}
-    {}
-
-    //! \brief The line of the error, from 1.
-    [[nodiscard]] std::size_t line() const noexcept
-    {
-      return line_;
-    }
-
-    //! \brief The column of the error, from 1.
-    [[nodiscard]] std::size_t column() const noexcept
-    {
-      return column_;
-    }
-
-  private:
-
-    std::size_t line_;
-    std::size_t column_;
-  };
+  using logical::parse_error;
 
   //! \brief The operation of a term node.
   enum class term_op : std::uint8_t

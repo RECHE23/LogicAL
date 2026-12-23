@@ -2,7 +2,7 @@ r"""LogicAL — discrete and logical problems, exposed to Python.
 
 LogicAL is a header-only C++20 library whose every algorithm also runs during compilation: satisfiability (CDCL),
 graphs, finite sets and relations, first-order terms and resolution, and finite-domain constraints. This package
-carries the headers (:func:`get_include`) and the compiled extension, ``logical._logical``, under three modules:
+carries the headers (:func:`get_include`) and the compiled extension, ``logical._logical``, under five modules:
 
 * :mod:`logical.sat` — the CDCL solver (PySAT's interface), DIMACS, cardinality encodings;
 * :mod:`logical.graph` — traversals, paths, flows, matchings, colourings, cliques… (networkx's names and inputs);

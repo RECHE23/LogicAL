@@ -14,21 +14,21 @@ of any surface language; the tools built on top of it own those.
 
 ## Status
 
-LogicAL is young: its core and five established layers are written, tested and fuzzed in C++, with ASP (`asp`, on top of
-`sat`) under development as the sixth layer. The five bound layers are also bound to Python, and no release has been cut yet. The
-table below says what each holds; the [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md) says what
-each release adds. Nothing has been published to PyPI yet.
+LogicAL is young: its core and five established layers are written, tested and fuzzed in C++ and bound to Python, with ASP
+(`asp`, on top of `sat`) under development as the sixth layer, in C++ only. It is published on PyPI as
+[`scilang-logical`](https://pypi.org/project/scilang-logical/). The table below says what each holds; the [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md) says what
+each release adds.
 
 ## Layers
 
 ```
-            csp  ──────────┐        finite-domain variables, propagators, search, optimisation
-             │             │
-   logic ── sat           graph     terms, unification, propositional → CNF, Datalog, SLD resolution
-     │       │             │        CDCL satisfiability; graphs: traversal, paths, flows, matching…
-     └───────┴──── sets ───┘        finite sets over a universe, binary relations and their closures
-                    │
-                   core             dynamic_bitset, splitmix64, freeze
+   asp ───────┬────── csp          answer sets; finite-domain variables, propagators, search, optimisation
+    │         │
+   sat      graph                  CDCL satisfiability, MaxSAT, pseudo-Boolean; traversal, paths, flows, matching…
+    │         │      logic         terms, unification, propositional → CNF, Datalog, SLD resolution
+    │         │        │    sets   finite sets over a universe, binary relations and their closures
+    └─────────┴────────┴─────┘
+             core                  dynamic_bitset, splitmix64, freeze, budgets, parse_error
 ```
 
 | Layer | Namespace | Python | What it holds | Checked against | Status |
@@ -41,8 +41,8 @@ each release adds. Nothing has been published to PyPI yet.
 | `asp` | `logical::asp` | — | ASP-Core-2 grounding, stable models, choice rules, aggregates, optimisation | clingo 5.8 | in progress in C++ |
 | `csp` | `logical::csp` | `logical.csp` | finite-domain variables, propagators, search, optimisation | OR-Tools CP-SAT, python-constraint | available in C++ and Python |
 
-"Available" means held at 100 % coverage and against its oracles by the fuzz campaigns; the API may still change
-before the first release (see [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md)).
+"Available" means held at 100 % coverage and against its oracles by the fuzz campaigns; a change of the API that can break
+code waits for a month's first release (see [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md)).
 
 A layer includes only the layers below it. Each has one umbrella header, `<logical/<layer>/<layer>.hpp>`;
 `<logical/logical.hpp>` includes them all.
@@ -119,13 +119,13 @@ int main()
 }
 ```
 
-Python: the package carries the headers and the compiled extension, and binds every layer: `sat`, `graph`, `sets`,
+Python: the package carries the headers and the compiled extension, and binds the layers `sat`, `graph`, `sets`,
 `csp` and `logic`. The names follow PySAT and networkx, so that code written for them
 moves over with few changes; results are plain lists, dicts, sets and tuples.
 
 ```python
 import logical
-logical.__version__      # "2026.12.0"
+logical.__version__      # the version installed, a string
 logical.get_include()    # the directory holding <logical/logical.hpp>, for a C++ build
 
 from logical import csp, graph, logic, sat, sets

@@ -14,6 +14,7 @@
 #ifndef LOGICAL_LOGIC_PARSER_HPP
 #define LOGICAL_LOGIC_PARSER_HPP
 
+#include "../core/parse_error.hpp"
 #include "term.hpp"
 
 #include <algorithm>
@@ -21,7 +22,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,44 +29,7 @@
 
 namespace logical::logic {
 
-  /*!
-   * \brief A syntax error, with the position (from 1) of the offending character or token.
-   */
-  class parse_error : public std::invalid_argument
-  {
-  public:
-
-    /*!
-     * \brief An error at `line`, `column`.
-     * \param message What is wrong.
-     * \param line The line, from 1.
-     * \param column The column, from 1, in bytes.
-     */
-    parse_error(const std::string& message,
-                std::size_t        line,
-                std::size_t        column)
-      : std::invalid_argument("line " + detail::integer_string(static_cast<std::int64_t>(line)) + ", column "
-                              + detail::integer_string(static_cast<std::int64_t>(column)) + ": " + message),
-        line_ {line}, column_ {column}
-    {}
-
-    //! \brief The line of the error, from 1.
-    [[nodiscard]] std::size_t line() const noexcept
-    {
-      return line_;
-    }
-
-    //! \brief The column of the error, from 1.
-    [[nodiscard]] std::size_t column() const noexcept
-    {
-      return column_;
-    }
-
-  private:
-
-    std::size_t line_;
-    std::size_t column_;
-  };
+  using logical::parse_error;
 
   //! \brief One clause or query read from a program text.
   struct parsed_clause

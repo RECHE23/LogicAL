@@ -68,6 +68,17 @@ TEST(asp_solver_empty_facts_inconsistent_and_stop)
   EXPECT_EQ(stoppable.next(&stopped), status::unknown);
   stopped.store(false);
   EXPECT_EQ(stoppable.next(&stopped), status::satisfiable);
+
+  // A conflict budget: none at all, then too small for the pigeonhole's proof, which later calls carry on.
+  answer_set_solver holes {ground(program {"p(1..7). h(1..6). 1 {in(P, H) : h(H)} 1 :- p(P). :- in(P, H), in(Q, H), P < Q."})};
+  EXPECT_EQ(holes.next(nullptr, 0), status::unknown);
+  EXPECT_EQ(holes.next(nullptr, 10), status::unknown);
+  EXPECT_EQ(holes.sat_statistics().conflicts, 10U);
+  status last {status::unknown};
+  for (int k {0}; k < 1000 && last == status::unknown; ++k) {
+    last = holes.next(nullptr, 10);
+  }
+  EXPECT_EQ(last, status::unsatisfiable);
 }
 
 TEST(asp_solver_head_cycle_free_disjunction)

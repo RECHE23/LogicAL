@@ -22,12 +22,12 @@ import math
 import random
 import subprocess
 import sys
+from oracles import missing
 
 try:
     import networkx as nx
 except ImportError:  # the oracle is absent: skip, never report a false green
-    print("fuzz/sets.py: networkx is not importable; skipping the sets campaign")
-    sys.exit(0)
+    missing("fuzz/sets.py: networkx is not importable; skipping the sets campaign")
 
 U64 = 1 << 64
 SEP = " | "

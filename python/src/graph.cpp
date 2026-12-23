@@ -485,8 +485,9 @@ namespace logical_binding {
                           if (node_limit != Py_None) {
                             limit = read_count(node_limit, "node_limit", largest_count);
                           }
-                          const lg::clique_result r {without_gil(g.vertex_count() >= 32 || releases_gil(size_of(g)),
-                                                                 [&] { return lg::maximum_clique(g, limit); })};
+                          // Ctrl-C stops a long search: max_clique raises KeyboardInterrupt.
+                          const lg::clique_result r {interruptible(g.vertex_count() >= 32 || releases_gil(size_of(g)),
+                                                                   [&](logical::stop_flag stop) { return lg::maximum_clique(g, limit, stop); })};
                           return new_tuple(new_vertices(r.clique), new_bool(r.optimal), new_uint(r.nodes)).release();
                         });
     }

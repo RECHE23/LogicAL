@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../core/bitset.hpp"
+#include "../core/stop.hpp"
 #include "basic_graph.hpp"
 
 namespace logical::graph {
@@ -25,7 +26,7 @@ namespace logical::graph {
   struct clique_result
   {
     std::vector<std::uint32_t> clique;         //!< The largest clique found, its vertices increasing.
-    bool                       optimal {true}; //!< Whether it is proved maximum (false when the budget ran out).
+    bool                       optimal {true}; //!< Whether it is proved maximum (false when stopped or out of budget).
     std::uint64_t              nodes   {0};    //!< The number of search nodes spent.
   };
 
@@ -110,11 +111,18 @@ namespace logical::graph {
    *        Self-loops and parallel edges are ignored. A graph with a vertex has a clique of at least one vertex.
    * \param g          The graph.
    * \param node_limit The most search nodes to open; the answer is the best found when it runs out.
+   * \param stop       A pointer to an atomic<bool> stop flag, or nullptr if no flag; looked at every
+   *                   `stop_poll_interval` nodes, the answer then being the best found.
    * \return The clique, whether it is proved maximum, and the nodes spent.
    */
   [[nodiscard]] constexpr clique_result maximum_clique(const graph&  g,
-                                                       std::uint64_t node_limit = std::numeric_limits<std::uint64_t>::max())
+                                                       std::uint64_t node_limit = std::numeric_limits<std::uint64_t>::max(),
+                                                       stop_flag     stop       = nullptr)
   {
+    // Whether to stop before opening another node: out of budget, or asked to (looked at now and then).
+    const auto halted = [&](const clique_result& r) {
+                          return r.nodes >= node_limit || (r.nodes % stop_poll_interval == 0 && stop_requested(stop));
+                        };
     const std::size_t                              n         {g.vertex_count()};
     const std::vector<std::vector<std::uint32_t>>  adjacency {detail::simple_adjacency(g)};
     const std::vector<std::uint32_t>               order     {detail::degeneracy_order(adjacency)};
@@ -182,7 +190,7 @@ namespace logical::graph {
                           frames.push_back({std::move(candidates), std::move(branches), dynamic_bitset::npos});
                           return true;
                         };
-      if (result.nodes >= node_limit) {
+      if (halted(result)) {
         result.optimal = false;
         break;
       }
@@ -196,7 +204,7 @@ namespace logical::graph {
           chosen.pop_back();
           continue;
         }
-        if (result.nodes >= node_limit) {
+        if (halted(result)) {
           result.optimal = false;
           break;
         }

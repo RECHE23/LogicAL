@@ -545,7 +545,8 @@ namespace logical::asp {
 
   /*!
    * \brief Reads statements into a `program` (recursive descent for statements; terms by precedence climbing with
-   *        an explicit operator stack, so nesting depth costs no call stack).
+   *        explicit stacks of operators and of open parentheses, arguments and `|...|`, so a term's nesting depth
+   *        costs no call stack).
    */
   class reader
   {
@@ -1311,44 +1312,116 @@ namespace logical::asp {
       return static_cast<std::uint32_t>(terms.size() - 1);
     }
 
-    // A term by precedence climbing over an explicit stack of pending operators.
+    // The context a term is read in: the whole term, the arguments of a function or tuple, or `|...|`.
+    enum class context : std::uint8_t
+    {
+      whole,
+      group,
+      bars,
+    };
+
+    // An open context: its binary operators awaiting their right operand and the unary minuses before the operand
+    // being read; for arguments, the function's name and the terms of each alternative read so far.
+    struct frame
+    {
+      context                                 kind           {context::whole};
+      std::vector<binary>                     pending;
+      std::size_t                             minus          {0};
+      symbol                                  name           {no_symbol};
+      std::vector<std::vector<std::uint32_t>> alternatives   {{}};
+      std::uint32_t                           first          {0};
+      bool                                    trailing_comma {false};
+    };
+
+    /*!
+     * A term, by precedence climbing. Parentheses, arguments and `|...|` open frames on an explicit stack rather
+     * than calling back into this function, so nesting depth costs no call stack (a thread's 1 MiB suffices).
+     */
     constexpr std::uint32_t term()
     {
-      std::vector<binary>  stack;
-      std::uint32_t        root {unary()};
-      for (;;) {
+      std::vector<frame> frames(1);
+      std::uint32_t      root    {0};
+      bool               operand {true}; // an operand is to be read; else one was just read into `root`
+      bool               done    {false};
+      while (!done) {
+        frame& f {frames.back()};
+        if (operand) {
+          while (is("-")) {
+            advance();
+            ++f.minus;
+          }
+          const detail::token t {current_};
+          if (t.kind == kind::identifier) {
+            advance();
+          }
+          const bool group {t.kind == kind::punctuation ? t.text == "(" : t.kind == kind::identifier && is("(")};
+          if (group) {
+            expect("(");
+            frames.push_back({.kind           = context::group,
+                              .pending        = {},
+                              .minus          = 0,
+                              .name           = program_.symbols_.constant(t.kind == kind::identifier ? t.text : ""),
+                              .alternatives   = {{}},
+                              .first          = static_cast<std::uint32_t>(program_.terms_.size()),
+                              .trailing_comma = false});
+            if (is(")")) {
+              root    = close_group(frames); // `f()`, `()`
+              operand = false;
+            }
+            continue;
+          }
+          if (t.kind == kind::punctuation && t.text == "|") {
+            advance();
+            frames.push_back({.kind = context::bars, .pending = {}, .minus = 0, .name = no_symbol, .alternatives = {{}}, .first = 0, .trailing_comma = false});
+            continue;
+          }
+          root    = leaf(t);
+          operand = false;
+          continue;
+        }
+        // An operand is complete: its unary minuses, then a binary operator or the end of this context's term.
+        root    = negated(root, f.minus);
+        f.minus = 0;
         binary b {};
-        if (!binary_operator(b)) {
-          break;
+        if (binary_operator(b)) {
+          advance();
+          // Reduce while the stacked operator binds at least as tightly (power is right associative).
+          while (!f.pending.empty() && (f.pending.back().precedence > b.precedence || (f.pending.back().precedence == b.precedence && b.op != term_op::power))) {
+            static_cast<void>(push_operator(f.pending.back().op, 2));
+            f.pending.pop_back();
+          }
+          f.pending.push_back(b);
+          operand = true;
+          continue;
         }
-        advance();
-        // Reduce while the stacked operator binds at least as tightly (power is right associative).
-        while (!stack.empty() && (stack.back().precedence > b.precedence || (stack.back().precedence == b.precedence && b.op != term_op::power))) {
-          static_cast<void>(push_operator(stack.back().op, 2));
-          stack.pop_back();
+        while (!f.pending.empty()) {
+          root = push_operator(f.pending.back().op, 2);
+          f.pending.pop_back();
         }
-        stack.push_back(b);
-        root = unary();
-      }
-      while (!stack.empty()) {
-        root = push_operator(stack.back().op, 2);
-        stack.pop_back();
+        if (f.kind == context::whole) {
+          done = true;
+        }
+        else if (f.kind == context::bars) {
+          expect("|");
+          root = push_operator(term_op::absolute, 1);
+          frames.pop_back();
+        }
+        else {
+          operand = separator(f, root);
+          if (!operand) {
+            root = close_group(frames);
+          }
+        }
       }
       return root;
     }
 
-    // Unary minus binds tighter than every binary operator.
-    constexpr std::uint32_t unary()
+    // `root` under `minus` unary minuses; a minus before an integer is part of it.
+    constexpr std::uint32_t negated(std::uint32_t root,
+                                    std::size_t   minus)
     {
-      std::size_t minus {0};
-      while (is("-")) {
-        advance();
-        ++minus;
-      }
-      std::uint32_t root {primary()};
       for (; minus > 0; --minus) {
         std::vector<term_node>& terms {program_.terms_};
-        // A minus before an integer is part of it.
         if (terms[root].op == term_op::value && program_.symbols_.kind(terms[root].value) == symbol_kind::number) {
           // A literal is at most 2^63 - 1, so its negation never overflows.
           terms[root].value = program_.symbols_.number(-program_.symbols_.value(terms[root].value));
@@ -1382,9 +1455,10 @@ namespace logical::asp {
       return static_cast<std::uint32_t>(program_.terms_.size() - 1);
     }
 
-    constexpr std::uint32_t primary()
+    // A term without operands of its own: an integer, string, variable, constant, `#inf` or `#sup` (an identifier
+    // already read).
+    constexpr std::uint32_t leaf(const detail::token& t)
     {
-      const detail::token t {current_};
       switch (t.kind) {
         case kind::number:
           return push_value(program_.symbols_.number(number()));
@@ -1396,26 +1470,11 @@ namespace logical::asp {
           advance();
           return variable(t.text);
         case kind::identifier:
-          advance();
-          if (!is("(")) {
-            return push_value(program_.symbols_.constant(t.text));
-          }
-          return arguments(program_.symbols_.constant(t.text));
+          return push_value(program_.symbols_.constant(t.text));
         case kind::directive:
           if (t.text == "#inf" || t.text == "#sup") {
             advance();
             return push_value(program_.symbols_.extreme(t.text == "#sup"));
-          }
-          break;
-        case kind::punctuation:
-          if (t.text == "(") {
-            return arguments(program_.symbols_.constant(""));
-          }
-          if (t.text == "|") {
-            advance();
-            term();
-            expect("|");
-            return push_operator(term_op::absolute, 1);
           }
           break;
         default:
@@ -1424,44 +1483,48 @@ namespace logical::asp {
       fail("expected a term");
     }
 
-    // `(t1, ..., tn)` after a function name (or a tuple when `name` is the empty constant), pools included.
-    constexpr std::uint32_t arguments(symbol name)
+    // After an argument `root`: whether another follows (`,` or `;`), or the arguments end at `)`.
+    constexpr bool separator(frame&        f,
+                             std::uint32_t root)
     {
-      expect("(");
-      const bool                              tuple          {program_.symbols_.name(name).empty()};
-      std::vector<std::vector<std::uint32_t>> alternatives   {{}};
-      const auto                              first          {static_cast<std::uint32_t>(program_.terms_.size())};
-      bool                                    trailing_comma {false};
-      while (!is(")")) {
-        trailing_comma = false;
-        alternatives.back().push_back(term());
-        if (is(",")) {
-          advance();
-          trailing_comma = true;
-          continue;
-        }
-        if (is(";")) {
-          advance();
-          alternatives.emplace_back();
-          continue;
-        }
-        if (!is(")")) {
-          fail("expected ',', ';' or ')'");
-        }
+      f.alternatives.back().push_back(root);
+      f.trailing_comma = false;
+      if (is(",")) {
+        advance();
+        f.trailing_comma = true;
+        return !is(")");
       }
+      if (is(";")) {
+        advance();
+        f.alternatives.emplace_back();
+        return !is(")");
+      }
+      if (!is(")")) {
+        fail("expected ',', ';' or ')'");
+      }
+      return false;
+    }
+
+    // Closes the arguments of the last frame at `)`: a function term, a tuple, a parenthesised term or a pool.
+    constexpr std::uint32_t close_group(std::vector<frame>& frames)
+    {
       advance();
+      const frame                                    f            {std::move(frames.back())};
+      const std::vector<std::vector<std::uint32_t>>& alternatives {f.alternatives};
+      const bool                                     tuple        {program_.symbols_.name(f.name).empty()};
+      frames.pop_back();
       if (alternatives.size() > 1) {
         // A pool: the function node below spans every alternative's terms; to_atom expands it.
         if (tuple) {
           fail("a pool is allowed only in the arguments of an atom");
         }
         std::vector<term_node>& terms {program_.terms_};
-        term_node               n {.op = term_op::function, .size = 1, .arity = 0, .value = name};
-        for (auto k {first}; k < terms.size(); ++k) {
+        term_node               n {.op = term_op::function, .size = 1, .arity = 0, .value = f.name};
+        for (auto k {f.first}; k < terms.size(); ++k) {
           n.ground   = n.ground && terms[k].ground;
           n.multiple = n.multiple || terms[k].multiple;
         }
-        n.size  = static_cast<std::uint32_t>(terms.size() - first + 1);
+        n.size  = static_cast<std::uint32_t>(terms.size() - f.first + 1);
         n.arity = static_cast<std::uint32_t>(alternatives.front().size());
         terms.push_back(n);
         const auto root {static_cast<std::uint32_t>(terms.size() - 1)};
@@ -1470,7 +1533,7 @@ namespace logical::asp {
         return root;
       }
       const auto arity {static_cast<std::uint32_t>(alternatives.front().size())};
-      if (tuple && arity == 1 && !trailing_comma) {
+      if (tuple && arity == 1 && !f.trailing_comma) {
         // `(t)` is t itself, parenthesised.
         return alternatives.front().front();
       }
@@ -1478,10 +1541,10 @@ namespace logical::asp {
         fail("expected an argument");
       }
       if (arity == 0) {
-        return push_value(name);
+        return push_value(f.name);
       }
       const std::uint32_t root {push_operator(term_op::function, arity)};
-      program_.terms_[root].value = name;
+      program_.terms_[root].value = f.name;
       return root;
     }
 

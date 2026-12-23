@@ -16,11 +16,12 @@ Projects/
   sciforge/        <- git clone https://github.com/RECHE23/sciforge
 ```
 
-The fuzz campaigns and comparative benchmarks need their oracles (python-sat, networkx, OR-Tools, z3,
-python-constraint) in a virtual environment at `.venv/`, which the Makefile uses when it exists:
+The fuzz campaigns and comparative benchmarks need their oracles (python-sat, networkx, OR-Tools, z3, clingo,
+python-constraint) in a virtual environment at `.venv/`, which the Makefile uses when it exists. A campaign whose
+oracle is missing is skipped, unless `LOGICAL_REQUIRE_ORACLES=1` (set in CI) makes it fail:
 
 ```sh
-python3 -m venv .venv && .venv/bin/pip install python-sat networkx ortools z3-solver python-constraint hypothesis numpy setuptools
+python3 -m venv .venv && .venv/bin/pip install 'python-sat[pb]' 'pindakaas<0.7' networkx ortools z3-solver python-constraint hypothesis numpy clingo setuptools
 ```
 
 Then, from `LogicAL/`:

@@ -7,6 +7,7 @@ import argparse
 import random
 import subprocess
 import sys
+from oracles import missing, required
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -166,7 +167,7 @@ def brute_oracle(num_vars: int, constraints: Sequence[Constraint]) -> Tuple[bool
 
 def pysat_oracle(num_vars: int, constraints: Sequence[Constraint]) -> Optional[Tuple[bool, Optional[List[bool]]]]:
     try:
-        from pysat.pb import PBEnc  # type: ignore
+        from pysat.pb import EncType, PBEnc  # type: ignore
         from pysat.solvers import Solver  # type: ignore
     except Exception:
         return None
@@ -193,17 +194,28 @@ def pysat_oracle(num_vars: int, constraints: Sequence[Constraint]) -> Optional[T
             relation = ">="
             literals = [-lit for lit in literals]
             bound = sum(weights) - bound
+        # The adder encoding grows with the logarithm of the weights, which reach 2^40 here; the others take seconds.
+        # pysat refuses a negative bound: settle the trivial constraints here (at least 0 always holds; more than
+        # the sum of the weights, or an equality outside [0, sum], never does).
+        total = sum(weights)
+        if bound > total or (relation == "=" and bound < 0):
+            clauses.append([])
+            continue
+        if relation != "=" and bound <= 0:
+            continue
         if relation == "=":
-            ge = PBEnc.atleast(lits=literals, weights=weights, bound=bound, top_id=num_vars)
-            le = PBEnc.atmost(lits=literals, weights=weights, bound=bound, top_id=ge.nv)
+            ge = PBEnc.atleast(lits=literals, weights=weights, bound=bound, top_id=num_vars, encoding=EncType.adder)
+            le = PBEnc.atmost(lits=literals, weights=weights, bound=bound, top_id=ge.nv, encoding=EncType.adder)
             clauses.extend(ge.clauses)
             clauses.extend(le.clauses)
             num_vars = le.nv
         else:
-            ge = PBEnc.atleast(lits=literals, weights=weights, bound=bound, top_id=num_vars)
+            ge = PBEnc.atleast(lits=literals, weights=weights, bound=bound, top_id=num_vars, encoding=EncType.adder)
             clauses.extend(ge.clauses)
             num_vars = ge.nv
 
+    if [] in clauses:
+        return False, None
     with Solver() as solver:
         for clause in clauses:
             solver.add_clause(clause)
@@ -299,6 +311,8 @@ def main() -> None:
         pysat_available = True
     except Exception:  # noqa: BLE001
         pysat_available = False
+    if not pysat_available and required():
+        missing("PB fuzz: pysat unavailable")
     if not pysat_available:
         print("PB fuzz: pysat unavailable; large-case oracle falls back to skipped")
 

@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <array>
-#include <exception>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -21,17 +20,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
-// windows.h defines min and max as macros unless told not to; they would take std::numeric_limits<T>::max().
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <process.h>
-#include <windows.h>
-#else
-#include <pthread.h>
-#include <sys/mman.h>
-#endif
 
 namespace ll = logical::logic;
 
@@ -115,107 +103,6 @@ namespace logical_binding {
       }
     }
 
-
-    // ----------------------------------------------------------------------------------------------------------------
-    // A stack for the reader. The layer's term reader recurses once per nesting level (a bracket, a prefix operator,
-    // a link of a right-associative chain such as `a, b, c`), with no limit of its own: a deep enough text would
-    // overflow the calling thread's stack. A level takes at least two characters and, measured, at most about 360
-    // bytes of stack per character (933 per three-character `s(` level, 715 per `- `) in an optimised build: a text
-    // read on a stack of 2 KiB per character, a margin for unoptimised and sanitised builds, cannot overflow it.
-    // ----------------------------------------------------------------------------------------------------------------
-
-    constexpr std::size_t stack_per_char {std::size_t {2048}};
-    //! Texts this short are read on the calling thread: 256 KiB of stack at most, which any thread has.
-    constexpr std::size_t inline_chars   {std::size_t {128}};
-#if defined(_WIN32)
-    constexpr std::size_t largest_stack  {std::size_t {3} << 30U};  // _beginthreadex takes an unsigned size
-#else
-    constexpr std::size_t largest_stack  {std::size_t {64} << 30U}; // reserved, committed only where touched
-#endif
-
-    /*!
-     * Runs `body` (C++ alone: it touches no Python object) where a text of `length` characters can be read: on the
-     * calling thread when short, else on a thread of its own whose stack is sized for it, the GIL released meanwhile
-     * when the caller holds it (`holds_gil`). Its value or its exception is handed back.
-     */
-    template <class F>
-    auto on_reader_stack(std::size_t length,
-                         F&&         body,
-                         bool        holds_gil = true) -> decltype(body())
-    {
-      if (length <= inline_chars) {
-        return std::forward<F>(body)();
-      }
-      constexpr std::size_t granule {std::size_t {1} << 16U}; // a multiple of every page size
-      if (length > (largest_stack - (std::size_t {1} << 20U)) / stack_per_char) {
-        throw std::length_error("the text is too long to be read at once (" + std::to_string(length) + " characters)");
-      }
-      const std::size_t size {(((length * stack_per_char) + (std::size_t {1} << 20U) + granule - 1) / granule) * granule};
-      using result_type = decltype(body());
-      struct job
-      {
-        std::remove_reference_t<F>* body;
-        std::optional<result_type>  result;
-        std::exception_ptr          failure;
-
-        void run() noexcept
-        {
-          try {
-            result.emplace((*body)());
-          }
-          catch (...) {
-            failure = std::current_exception();
-          }
-        }
-      };
-      job work {.body = &body, .result = std::nullopt, .failure = nullptr};
-#if defined(_WIN32)
-      const auto start = [](void* p) -> unsigned {
-                           static_cast<job*>(p)->run();
-                           return 0;
-                         };
-      const auto handle {_beginthreadex(nullptr, static_cast<unsigned>(size), start, &work,
-                                        STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr)};
-      if (handle == 0) {
-        throw std::bad_alloc {};
-      }
-      {
-        const sb::scoped_gil_release unlocked {holds_gil};
-        WaitForSingleObject(reinterpret_cast<HANDLE>(handle), INFINITE);
-      }
-      CloseHandle(reinterpret_cast<HANDLE>(handle));
-#else
-      void* memory {mmap(nullptr, size + granule, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
-                         -1, 0)};
-      if (memory == MAP_FAILED) {
-        throw std::bad_alloc {};
-      }
-      // A guard below the stack (it grows down): an overflow, which the sizing rules out, would fault, not corrupt.
-      static_cast<void>(mprotect(memory, granule, PROT_NONE));
-      pthread_attr_t attributes;
-      pthread_attr_init(&attributes);
-      pthread_attr_setstack(&attributes, static_cast<char*>(memory) + granule, size);
-      const auto start = [](void* p) -> void* {
-                           static_cast<job*>(p)->run();
-                           return nullptr;
-                         };
-      pthread_t thread  {};
-      const int created {pthread_create(&thread, &attributes, start, &work)};
-      pthread_attr_destroy(&attributes);
-      if (created == 0) {
-        const sb::scoped_gil_release unlocked {holds_gil};
-        pthread_join(thread, nullptr);
-      }
-      munmap(memory, size + granule);
-      if (created != 0) {
-        throw std::bad_alloc {};
-      }
-#endif
-      if (work.failure) {
-        std::rethrow_exception(work.failure);
-      }
-      return std::move(*work.result);
-    }
 
     // ----------------------------------------------------------------------------------------------------------------
     // Terms to Python, iteratively.
@@ -363,7 +250,7 @@ namespace logical_binding {
       ll::term_store scratch;
       ll::term_id    root {ll::no_id};
       try {
-        root = on_reader_stack(text.size(), [&] { return ll::parse_term(scratch, text).term; });
+        root = without_gil(releases_gil(text.size()), [&] { return ll::parse_term(scratch, text).term; });
       }
       catch (const ll::parse_error&) {
         return new_str(text);
@@ -386,8 +273,8 @@ namespace logical_binding {
       return translated([&] {
                           return logic_checked([&] {
                                                  ll::term_store          store;
-                                                 const ll::parsed_clause left {on_reader_stack(a.size(), [&] { return ll::parse_term(store, a); })};
-                                                 const ll::parsed_clause right {on_reader_stack(b.size(), [&] { return ll::parse_term(store, b); })};
+                                                 const ll::parsed_clause left {without_gil(releases_gil(a.size()), [&] { return ll::parse_term(store, a); })};
+                                                 const ll::parsed_clause right {without_gil(releases_gil(b.size()), [&] { return ll::parse_term(store, b); })};
                                                  ll::bindings            binds;
                                                  // A name in both texts is one variable: bind the right's to the left's first.
                                                  for (const auto& [name, v] : right.variables) {
@@ -458,10 +345,7 @@ namespace logical_binding {
                                                  // Copy on write: a query running on the program keeps the version it started with; a consult that fails
                                                  // leaves the program as it was.
                                                  auto updated {std::make_shared<ll::program>(*self.program)};
-                                                 on_reader_stack(source.size(), [&] {
-                                                                   updated->consult(source);
-                                                                   return 0;
-                                                                 });
+                                                 without_gil(releases_gil(source.size()), [&] { updated->consult(source); });
                                                  self.program = std::move(updated);
                                                  Py_RETURN_NONE;
                                                });
@@ -550,10 +434,7 @@ namespace logical_binding {
       void start_if_needed()
       {
         if (!engine) {
-          on_reader_stack(goal.size(), [&] {
-                            engine.emplace(*program, goal, options);
-                            return 0;
-                          });
+          without_gil(releases_gil(goal.size()), [&] { engine.emplace(*program, goal, options); });
           ++runs;
         }
       }
@@ -709,10 +590,7 @@ namespace logical_binding {
                           // A consult that fails leaves the program as it was.
                           with_datalog(self, [&](ll::datalog& p) {
                                          ll::datalog updated {p};
-                                         on_reader_stack(source.size(), [&] {
-                                                           updated.consult(source);
-                                                           return 0;
-                                                         }, false);
+                                         updated.consult(source);
                                          p = std::move(updated);
                                          return 0;
                                        });
@@ -725,7 +603,7 @@ namespace logical_binding {
     {
       return translated([&] {
                           return new_tuples(with_datalog(self, [&](ll::datalog& p) {
-                                                           return on_reader_stack(goal.size(), [&] { return p.query(goal); }, false);
+                                                           return p.query(goal);
                                                          }))
                                  .release();
                         });
@@ -773,7 +651,7 @@ namespace logical_binding {
     ll::formula formula_parse(std::string_view text)
     {
       return translated([&] {
-                          return logic_checked([&] { return on_reader_stack(text.size(), [&] { return ll::formula::parse(text); }); });
+                          return logic_checked([&] { return without_gil(releases_gil(text.size()), [&] { return ll::formula::parse(text); }); });
                         });
     }
 

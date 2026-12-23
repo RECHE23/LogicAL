@@ -28,14 +28,14 @@ import itertools
 import random
 import subprocess
 import sys
+from oracles import missing
 import time
 
 try:
     import numpy as np
     from pysat.solvers import Cadical153, Minisat22
 except ImportError as error:  # pragma: no cover - the oracle is optional
-    print(f"fuzz/sat.py: skipped, oracle unavailable ({error})")
-    sys.exit(0)
+    missing(f"fuzz/sat.py: skipped, oracle unavailable ({error})")
 
 BATCH = 64
 COUNTS = {"sat": 0, "unsat": 0, "unknown": 0, "cores": 0, "proofs": 0, "brute": 0}

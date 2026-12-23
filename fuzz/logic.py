@@ -34,13 +34,13 @@ import random
 import shutil
 import subprocess
 import sys
+from oracles import missing
 import tempfile
 
 try:
     from pysat.solvers import Solver
 except ImportError:  # the oracle is absent: skip, never report a false green
-    print("fuzz/logic.py: python-sat is not importable; skipping the logic campaign")
-    sys.exit(0)
+    missing("fuzz/logic.py: python-sat is not importable; skipping the logic campaign")
 
 SEP = " @@ "
 

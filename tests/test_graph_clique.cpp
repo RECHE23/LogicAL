@@ -3,8 +3,10 @@
 // a large sparse graph whose degeneracy keeps every search small. A clique is found at compile time.
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <sciforge/test/framework.hpp>
@@ -124,6 +126,15 @@ TEST(graph_maximum_clique_budget)
   const auto full {logical::graph::maximum_clique(g)};
   EXPECT(full.optimal);
   EXPECT(full.clique.size() >= limited.clique.size());
+  // A stop flag: unset, the search runs to its end; set, it stops at once, unproved.
+  std::atomic<bool> stop    {false};
+  const auto        watched {logical::graph::maximum_clique(g, std::numeric_limits<std::uint64_t>::max(), &stop)};
+  EXPECT(watched.optimal);
+  EXPECT_EQ(watched.clique, full.clique);
+  stop.store(true);
+  const auto stopped {logical::graph::maximum_clique(g, std::numeric_limits<std::uint64_t>::max(), &stop)};
+  EXPECT(!stopped.optimal);
+  EXPECT_EQ(stopped.nodes, 0);
 }
 
 TEST(graph_maximum_clique_sparse)

@@ -100,8 +100,11 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the oracles
-        run: python -m pip install python-sat networkx ortools z3-solver python-constraint hypothesis numpy
+        run: python -m pip install 'python-sat[pb]' 'pindakaas<0.7' networkx ortools z3-solver python-constraint hypothesis numpy clingo
+      # A campaign whose oracle is missing fails here instead of passing without having compared anything.
       - name: The comparative fuzzing
+        env:
+          LOGICAL_REQUIRE_ORACLES: '1'
         run: make fuzz PYTHON=python CXX=g++-14
 
   # A platform without a wheel builds the sdist: it must hold everything the build reads. Built, installed from

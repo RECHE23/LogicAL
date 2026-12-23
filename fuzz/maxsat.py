@@ -7,14 +7,14 @@ import argparse
 import random
 import subprocess
 import sys
+from oracles import missing
 import time
 
 try:
     from pysat.examples.rc2 import RC2
     from pysat.formula import WCNF
 except ImportError as error:  # pragma: no cover - the oracle is optional
-    print(f"fuzz/maxsat.py: skipped, oracle unavailable ({error})")
-    sys.exit(0)
+    missing(f"fuzz/maxsat.py: skipped, oracle unavailable ({error})")
 
 BATCH = 32
 

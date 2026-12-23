@@ -16,6 +16,7 @@ import os
 import random
 import subprocess
 import sys
+from oracles import missing
 import tempfile
 
 
@@ -345,8 +346,7 @@ def main():
     except (FileNotFoundError, subprocess.TimeoutExpired):
         check = None
     if check is None or check.returncode != 0:
-        print("fuzz/asp.py: skipped, clingo is not installed in this Python")
-        return 0
+        missing("fuzz/asp.py: skipped, clingo is not installed in this Python")
 
     rng = random.Random(args.seed)
     agree = skipped = disagree = optimised = 0

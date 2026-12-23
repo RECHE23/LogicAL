@@ -87,6 +87,37 @@ class TestTerms(unittest.TestCase):
             t, depth = t.args[0], depth + 1
         self.assertEqual(depth, 20000)
 
+    def test_deep_texts_read_on_a_small_stack(self):
+        # The readers keep their nesting on the heap: 100 000 levels read on a thread of 512 KiB of stack.
+        n = 100000
+        term = "s(" * n + "a" + ")" * n
+        nested = "(" * n + "a" + ")" * n  # Datalog has no function symbols: parentheses
+        formula = "~(" * n + "a" + ")" * n
+        results = {}
+
+        def read():
+            try:
+                results["unify"] = logic.unify(f"X = {term}", f"Y = {term}") is not None
+                p = Program()
+                p.consult(f"deep({term}).")
+                results["program"] = len(list(p.query(f"deep({term})"))) == 1
+                d = Datalog()
+                d.consult(f"deep({nested}).")
+                results["datalog"] = len(d.query(f"deep({nested})")) == 1
+                results["formula"] = Formula.parse(formula).equivalent(Formula.parse("a"))
+            except BaseException as error:  # noqa: BLE001 - reported to the test's thread
+                results["error"] = error
+
+        previous = threading.stack_size(512 * 1024)
+        try:
+            thread = threading.Thread(target=read)
+            thread.start()
+            thread.join()
+        finally:
+            threading.stack_size(previous)
+        self.assertNotIn("error", results, results.get("error"))
+        self.assertEqual(results, {"unify": True, "program": True, "datalog": True, "formula": True})
+
 
 class TestProgram(unittest.TestCase):
     def test_family(self):

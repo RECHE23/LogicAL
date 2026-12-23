@@ -21,12 +21,12 @@ import argparse
 import random
 import subprocess
 import sys
+from oracles import missing
 
 try:
     import networkx as nx
 except ImportError:  # pragma: no cover - the oracle is optional
-    print("fuzz/graph.py: networkx is not installed; skipping the graph campaign")
-    sys.exit(0)
+    missing("fuzz/graph.py: networkx is not installed; skipping the graph campaign")
 
 UNDIRECTED_ONLY = {"bipartite", "mst", "matching", "clique", "color", "cuts"}
 DIRECTED_ONLY = {"scc", "topo", "closure"}

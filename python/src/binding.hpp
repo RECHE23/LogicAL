@@ -18,13 +18,20 @@
 #include <sciforge/binding/gil.hpp>
 #include <sciforge/binding/module.hpp>
 
+#include <logical/core/stop.hpp>
+
 #include <atomic>
 #include <algorithm>
+#include <chrono>
 #include <climits>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <limits>
+#include <mutex>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -416,6 +423,63 @@ namespace logical_binding {
   {
     const sb::scoped_gil_release unlocked {release};
     return std::forward<F>(body)();
+  }
+
+  /*!
+   * Runs `body(stop)` (C++ alone: it touches no Python object) so that Ctrl-C stops it. When `release` holds, on a
+   * thread of its own, while this one, the GIL released, wakes every `interval` to look for a signal: one sets the stop
+   * flag, `body` returns early, and the signal's exception (KeyboardInterrupt) is raised. Else here, without a flag.
+   * For a search that cannot resume, unlike those run in slices.
+   */
+  template <class F>
+  auto interruptible(bool release,
+                     F&&  body) -> decltype(body(logical::stop_flag
+  {
+  }))
+  {
+    if (!release) {
+      return std::forward<F>(body)(nullptr);
+    }
+    using result_type = decltype(body(logical::stop_flag {}));
+    constexpr std::chrono::milliseconds interval {50};
+    std::atomic<bool>                   stop     {false};
+    std::optional<result_type>          result;
+    std::exception_ptr                  failure;
+    std::mutex                          guard;
+    std::condition_variable             finished;
+    bool                                done   {false};
+    std::thread                         worker {[&] {
+                                                  try {
+                                                    result.emplace(body(&stop));
+                                                  }
+                                                  catch (...) {
+                                                    failure = std::current_exception();
+                                                  }
+                                                  const std::lock_guard<std::mutex> lock {guard};
+                                                  done = true;
+                                                  finished.notify_one();
+                                                }};
+    bool interrupted {false};
+    bool over        {false};
+    while (!over) {
+      {
+        const sb::scoped_gil_release unlocked {true};
+        std::unique_lock<std::mutex> lock     {guard};
+        over = finished.wait_for(lock, interval, [&] { return done; });
+      }
+      if (!over && !interrupted && PyErr_CheckSignals() != 0) {
+        interrupted = true; // the exception is set; the body stops at its next look at the flag
+        stop.store(true, std::memory_order_relaxed);
+      }
+    }
+    worker.join();
+    if (interrupted) {
+      throw sb::error_already_set {};
+    }
+    if (failure) {
+      std::rethrow_exception(failure);
+    }
+    return std::move(*result);
   }
 
   /*!

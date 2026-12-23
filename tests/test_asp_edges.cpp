@@ -438,3 +438,35 @@ TEST(asp_grounding_limits)
   EXPECT_THROWS((void)ground(program {endless}, {.stop     = &raised}), std::runtime_error);
   EXPECT_EQ(ground(program {"d(1). e(X) :- d(X)."}, {.stop = &lowered}).facts().size(), 2U);
 }
+
+TEST(asp_deep_terms_cost_no_call_stack)
+{
+  // Twenty thousand nested parentheses, function arguments, `|...|` and minuses: the reader keeps them on its own
+  // stacks, as every later pass does (this test also runs under test-small-stack's 1 MiB call stack).
+  constexpr std::size_t n {20000};
+  std::string           function;
+  std::string           bars;
+  std::string           minus;
+  for (std::size_t k {0}; k < n; ++k) {
+    function += "f(";
+    bars     += k % 2 == 0 ? "|" : "(";
+    minus    += "-(";
+  }
+  function.append("1").append(n, ')');
+  bars.append("-3");
+  for (std::size_t k {n}; k > 0; --k) {
+    bars += (k - 1) % 2 == 0 ? "|" : ")";
+  }
+  minus.append("4").append(n, ')');
+  std::string text {"a("};
+  text.append(n, '(').append("-3").append(n, ')');
+  text.append("). b(").append(bars).append("). c(").append(minus).append("). p(").append(function);
+  text.append("). r :- p(").append(function).append("). #show a/1. #show b/1. #show c/1. #show r/0.");
+  EXPECT_EQ(answers(text), "a(-3) b(3) c(4) r");
+  std::string open {"a("};
+  open.append(n, '(').append("1).");
+  EXPECT(fails_with(open, "expected ',', ';' or ')'"));
+  std::string bar {"a("};
+  bar.append(n, '|').append("1).");
+  EXPECT(fails_with(bar, "expected '|'"));
+}

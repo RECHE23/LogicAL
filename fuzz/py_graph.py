@@ -15,12 +15,12 @@ graph, and the campaign exits non-zero; without networkx it skips, saying so.
 import argparse
 import random
 import sys
+from oracles import missing as oracle_missing
 
 try:
     import networkx as nx
 except ImportError as missing:  # pragma: no cover - the oracle is optional
-    print(f"fuzz/py_graph.py: skipped, oracle unavailable ({missing})")
-    sys.exit(0)
+    oracle_missing(f"fuzz/py_graph.py: skipped, oracle unavailable ({missing})")
 
 from logical import graph
 

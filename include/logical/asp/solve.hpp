@@ -88,11 +88,13 @@ namespace logical::asp {
 
     /*!
      * \brief Looks for an answer set not found before.
-     * \param stop A pointer to an atomic<bool> stop flag, or nullptr if no flag.
+     * \param stop          A pointer to an atomic<bool> stop flag, or nullptr if no flag.
+     * \param max_conflicts The conflict budget of this call, or `sat::unlimited`.
      * \return `satisfiable` with `answer()` set; `unsatisfiable` when there is no (further) answer set; `unknown`
-     *         when stopped.
+     *         when stopped or out of budget (a later call carries on the search).
      */
-    constexpr status next(stop_flag stop = nullptr)
+    constexpr status next(stop_flag     stop          = nullptr,
+                          std::uint64_t max_conflicts = sat::unlimited)
     {
       if (exhausted_) {
         return status::unsatisfiable;
@@ -104,7 +106,7 @@ namespace logical::asp {
           return status::unsatisfiable;
         }
       }
-      std::uint64_t budget {sat::unlimited};
+      std::uint64_t budget {max_conflicts};
       const status  s      {search({}, stop, budget)};
       exhausted_ = s == status::unsatisfiable;
       found_     = s == status::satisfiable;

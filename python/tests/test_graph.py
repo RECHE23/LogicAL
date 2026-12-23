@@ -1,11 +1,13 @@
 """logical.graph: construction from every input shape (vertex count and edges, networkx graphs, adjacency dicts,
 labelled edge lists), every algorithm on hand-checked cases and against networkx on random graphs (where importable),
 labels carried through, and every refusal a Python exception, never a crash."""
+import _thread
 import ast
 import itertools
 import os
 import random
 import threading
+import time
 import unittest
 
 import logical
@@ -388,6 +390,20 @@ class TestAlgorithms(unittest.TestCase):
         self.assertEqual(graph.max_clique(Graph(0)), [])
         with self.assertRaises(ValueError):
             graph.max_clique(g, node_limit=-1)
+
+    def test_ctrl_c_stops_a_clique_search(self):
+        # A dense random graph of 300 vertices: its search runs for minutes; Ctrl-C stops it at once.
+        rng = random.Random(5)
+        dense = Graph(300, [(u, v) for u in range(300) for v in range(u + 1, 300) if rng.random() < 0.9])
+        timer = threading.Timer(0.2, _thread.interrupt_main)
+        start = time.monotonic()
+        timer.start()
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                graph.max_clique(dense)
+        finally:
+            timer.cancel()
+        self.assertLess(time.monotonic() - start, 10)
 
     def test_cuts(self):
         g = Graph(5, [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (3, 4)])

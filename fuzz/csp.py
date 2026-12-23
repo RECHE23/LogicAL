@@ -34,12 +34,12 @@ import multiprocessing
 import random
 import subprocess
 import sys
+from oracles import missing
 
 try:
     from ortools.sat.python import cp_model
 except ImportError as error:  # pragma: no cover - the oracle is optional
-    print(f"fuzz/csp.py: skipped, oracle unavailable ({error})")
-    sys.exit(0)
+    missing(f"fuzz/csp.py: skipped, oracle unavailable ({error})")
 
 try:
     import constraint as python_constraint

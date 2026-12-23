@@ -58,8 +58,9 @@ Every algorithm is meant to run **during compilation** as well as at run time, f
   `std::function`, `std::shared_ptr`, `std::unique_ptr`, iostreams, `<random>`, `<chrono>` or threads in the
   algorithms: none of them is usable in a C++20 constant expression. Associative lookups use sorted vectors, open
   addressing over a vector, or dense indices.
-- No `static` or `thread_local` variables, no `reinterpret_cast`, no `goto`, no virtual dispatch in the algorithms, no
-  uninitialised locals (C++20 constant evaluation refuses them).
+- No `static` or `thread_local` variables, no `reinterpret_cast`, no `goto`, no uninitialised locals (C++20 constant
+  evaluation refuses them). Virtual dispatch (constexpr since C++20) only at the two interfaces a caller implements:
+  the SAT solver's external `sat::propagator` and the clause sink of the PB encoders.
 - Randomness comes from `logical::splitmix64` with an explicit seed: every result is a pure function of the input and
   the seed, on every platform.
 - Errors are exceptions (`std::invalid_argument`, `std::out_of_range`, `std::length_error`) thrown from `constexpr`

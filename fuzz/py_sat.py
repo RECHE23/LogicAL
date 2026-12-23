@@ -15,12 +15,12 @@ import argparse
 import itertools
 import random
 import sys
+from oracles import missing as oracle_missing
 
 try:
     from pysat.solvers import Cadical153, Minisat22
 except ImportError as missing:  # pragma: no cover - the oracle is optional
-    print(f"fuzz/py_sat.py: skipped, oracle unavailable ({missing})")
-    sys.exit(0)
+    oracle_missing(f"fuzz/py_sat.py: skipped, oracle unavailable ({missing})")
 
 from logical import sat
 

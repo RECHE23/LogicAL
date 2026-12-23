@@ -77,9 +77,19 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   `pb_solver` decides a `pb_formula` and `check`s models against its constraints and products. Fuzzing
   (`fuzz/pb.py`, every encoding forced in turn, brute force and pysat oracles) and a competition runner
   (`benchmarks/compete/pb_runner.cpp`).
+- `asp::answer_set_solver::next` takes a conflict budget (`max_conflicts`, after the stop flag); out of budget it
+  answers `unknown`, and a later call carries on. `graph::maximum_clique` takes a stop flag (after `node_limit`), and
+  in Python Ctrl-C stops `max_clique` and `max_clique_search` (KeyboardInterrupt).
+- `LOGICAL_REQUIRE_ORACLES=1` makes a fuzz campaign whose oracle is missing fail instead of skipping; CI and the weekly
+  long fuzzing set it and install clingo, so the ASP campaign now runs there. They also install `python-sat[pb]` with
+  `pindakaas<0.7` (0.7.0 breaks every pysat PB encoding, pysathq/pysat#255), so the PB campaign checks its large
+  cases against pysat instead of skipping them; that oracle now settles trivial bounds itself and uses the adder
+  encoding.
 
 ### Changed
 
+- The ASP reader keeps a term's nesting (parentheses, arguments, `|...|`) on its own stack instead of the call stack.
+  The Python binding's logic readers, already iterative, no longer run on a thread with a stack sized to the text.
 - `solver::add_pb`: a constraint whose coefficients below the degree sum to at most the degree is clausal (every
   satisfying set holds a literal of coefficient `d`, or all the smaller ones) and is added as clauses instead of a
   native constraint, as gates `a + b + c + d - 4y >= 0` are. On Fillomino-mini-8-0 (3.1 million such constraints)
@@ -92,6 +102,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Fixed
 
+- `asp`: a deeply nested term (`p((((...))))` or `f(f(...))`, a few thousand levels) overflowed the call stack while
+  being read; 100 000 levels now read on a 1 MiB stack.
+- README and MISRA.md: the release and PyPI status, the layer diagram (drawn from the actual includes), and the
+  `NOLINT` suppressions and virtual interfaces, which the notes said there were none of.
 - `solver`: creating a variable no longer reallocates and copies the whole trail (its capacity now grows
   geometrically). With many level-0 units, adding millions of encoding variables was quadratic: a PB25 instance
   whose constraints encode to 12 million variables went from over a minute to 7 s.

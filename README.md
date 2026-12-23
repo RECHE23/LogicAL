@@ -15,20 +15,19 @@ of any surface language; the tools built on top of it own those.
 ## Status
 
 LogicAL is young: its core and five established layers are written, tested and fuzzed in C++, with ASP (`asp`, on top of
-`sat`) under development as the sixth layer. The five bound layers are also bound to Python, and no release has been cut yet. The
-table below says what each holds; the [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md) says what
-each release adds. Nothing has been published to PyPI yet.
+`sat` and `graph`) under development as the sixth layer. The five established layers are also bound to Python. Releases
+carry calendar versions and are published to PyPI as `scilang-logical`. The table below says what each layer holds; the
+[CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md) says what each release adds.
 
 ## Layers
 
 ```
-            csp  ──────────┐        finite-domain variables, propagators, search, optimisation
-             │             │
-   logic ── sat           graph     terms, unification, propositional → CNF, Datalog, SLD resolution
-     │       │             │        CDCL satisfiability; graphs: traversal, paths, flows, matching…
-     └───────┴──── sets ───┘        finite sets over a universe, binary relations and their closures
-                    │
-                   core             dynamic_bitset, splitmix64, freeze
+      csp          asp
+       │        ┌───┴───┐
+       │        │       │
+     graph ─────┘      sat      logic      sets
+       │                │         │          │
+       └────────────────┴── core ─┴──────────┘
 ```
 
 | Layer | Namespace | Python | What it holds | Checked against | Status |
@@ -42,9 +41,9 @@ each release adds. Nothing has been published to PyPI yet.
 | `csp` | `logical::csp` | `logical.csp` | finite-domain variables, propagators, search, optimisation | OR-Tools CP-SAT, python-constraint | available in C++ and Python |
 
 "Available" means held at 100 % coverage and against its oracles by the fuzz campaigns; the API may still change
-before the first release (see [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md)).
+between releases (see [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md)).
 
-A layer includes only the layers below it. Each has one umbrella header, `<logical/<layer>/<layer>.hpp>`;
+A layer includes only the layers it is linked to below it. Each has one umbrella header, `<logical/<layer>/<layer>.hpp>`;
 `<logical/logical.hpp>` includes them all.
 
 ## Scope and non-goals
@@ -66,10 +65,11 @@ target_link_libraries(your_target PRIVATE logical::logical) # C++20
 ```
 
 `add_subdirectory` and `FetchContent` give the same target. The Python distribution is `scilang-logical` (module
-`logical`), built from a checkout for now:
+`logical`):
 
 ```sh
-pip install .        # one cp311 abi3 wheel for CPython 3.11 and later; free-threaded 3.14t and 3.15t their own
+pip install scilang-logical   # from PyPI: one cp311 abi3 wheel for CPython 3.11 and later; free-threaded 3.14t and 3.15t their own
+pip install .                 # from a checkout
 ```
 
 ## Quick start
@@ -125,7 +125,7 @@ moves over with few changes; results are plain lists, dicts, sets and tuples.
 
 ```python
 import logical
-logical.__version__      # "2026.12.0"
+logical.__version__      # the package's version, as on PyPI
 logical.get_include()    # the directory holding <logical/logical.hpp>, for a C++ build
 
 from logical import csp, graph, logic, sat, sets

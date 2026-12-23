@@ -190,9 +190,10 @@ lint:
 	    -I$(abspath $(SCIFORGE_INCLUDE)) -I$(PYTHON_INCLUDE) -DLOGICAL_VERSION=0 -DPy_LIMITED_API=0x030B0000
 	@ls $(LINT_RUNNERS) | xargs -P $(JOBS) -I{} clang-tidy --quiet {} -- $(CXXSTD) -I$(CURDIR)/include
 
+# The lint's own status counts beside its messages: without clang-tidy it fails and prints neither.
 lint-gate:
-	@mkdir -p $(BUILD)
-	@$(MAKE) --no-print-directory lint 2>&1 | tee $(BUILD)/lint.log; ! grep -qE 'warning:|error:' $(BUILD)/lint.log
+	@mkdir -p $(BUILD); $(MAKE) --no-print-directory lint > $(BUILD)/lint.log 2>&1; rc=$$?; cat $(BUILD)/lint.log; \
+	  test $$rc -eq 0 && ! grep -qE 'warning:|error:' $(BUILD)/lint.log
 
 # The clang-tidy version CI pins, named in SciForge's lint/misra.mk (MISRA_TIDY, MISRA_TIDY_CHECK): optional, so that
 # the other targets load without SciForge's lint beside the repository; misra alone needs it.

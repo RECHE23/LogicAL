@@ -80,6 +80,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - `asp::answer_set_solver::next` takes a conflict budget (`max_conflicts`, after the stop flag); out of budget it
   answers `unknown`, and a later call carries on. `graph::maximum_clique` takes a stop flag (after `node_limit`), and
   in Python Ctrl-C stops `max_clique` and `max_clique_search` (KeyboardInterrupt).
+- `asp`: `#min` and `#max` over terms of every kind (constants, strings, functions, `#inf`, `#sup`), compared in
+  the order of symbols, with symbolic guards and assignments (`X = #min{Y : atom(Y)}` over constants). An aggregate
+  element without a tuple is ignored by `#sum`, `#min` and `#max`, as in gringo. The Supertree family of the 2017 ASP
+  competition now grounds and solves, to clingo's optima.
 - `LOGICAL_REQUIRE_ORACLES=1` makes a fuzz campaign whose oracle is missing fail instead of skipping; CI and the weekly
   long fuzzing set it and install clingo, so the ASP campaign now runs there. They also install `python-sat[pb]` with
   `pindakaas<0.7` (0.7.0 breaks every pysat PB encoding, pysathq/pysat#255), so the PB campaign checks its large

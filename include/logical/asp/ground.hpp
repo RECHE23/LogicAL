@@ -1832,6 +1832,7 @@ namespace logical::asp {
     constexpr std::uint32_t empty_set()
     {
       element_sets_.emplace_back();
+      ranks_.emplace_back();
       return static_cast<std::uint32_t>(element_sets_.size() - 1);
     }
 
@@ -2305,13 +2306,24 @@ namespace logical::asp {
     // A guard `value op bound` normalised to >=, <=, =, != (or decided: `decided` set to its truth).
     [[nodiscard]] constexpr bool normalise_guard(comparison                 op,
                                                  symbol                     bound,
-                                                 std::vector<ground_guard>& out) const
+                                                 std::vector<ground_guard>& out,
+                                                 const std::vector<symbol>* ranks = nullptr) const
     {
       constexpr std::int64_t top    {std::numeric_limits<std::int64_t>::max()};
       constexpr std::int64_t bottom {std::numeric_limits<std::int64_t>::min()};
       std::int64_t           v      {0};
       const symbol_kind      kind   {symbols_.kind(bound)};
-      if (kind == symbol_kind::number) {
+      if (ranks != nullptr && kind != symbol_kind::infimum && kind != symbol_kind::supremum) {
+        // Weighed by rank: a bound equal to the k-th weight is 2k, one between the (k-1)-th and the k-th is 2k - 1.
+        const auto at {std::ranges::lower_bound(*ranks, bound, [&](symbol a, symbol b) {
+                                                  return symbols_.compare(a, b) < 0;
+                                                })};
+        v = 2 * static_cast<std::int64_t>(at - ranks->begin());
+        if (at == ranks->end() || *at != bound) {
+          v -= 1;
+        }
+      }
+      else if (kind == symbol_kind::number) {
         v = symbols_.value(bound);
       }
       else if (kind == symbol_kind::infimum || kind == symbol_kind::supremum) {
@@ -2359,6 +2371,7 @@ namespace logical::asp {
     {
       std::vector<raw_element> elements;
       detail::id_table         by_tuple;
+      bool                     ranked {false};
       const auto               add = [&](symbol tuple, std::int64_t weight, raw_body condition) {
                                        add_element(elements, by_tuple, tuple, weight, std::move(condition));
                                      };
@@ -2410,13 +2423,18 @@ namespace logical::asp {
                                                     std::int64_t weight   {1};
                                                     const auto   function {l.aggregate.function};
                                                     if (function != aggregate_function::count) {
-                                                      if (terms.empty() || symbols_.kind(terms.front()) != symbol_kind::number) {
-                                                        if (function == aggregate_function::min || function == aggregate_function::max) {
-                                                          throw std::invalid_argument("logical::asp: #min and #max over non-integer terms are not supported yet");
-                                                        }
-                                                        return; // gringo ignores a #sum element whose weight is not an integer
+                                                      if (terms.empty()) {
+                                                        return; // gringo ignores an element without a tuple
                                                       }
-                                                      weight = symbols_.value(terms.front());
+                                                      if (symbols_.kind(terms.front()) != symbol_kind::number) {
+                                                        if (function != aggregate_function::min && function != aggregate_function::max) {
+                                                          return; // gringo ignores a #sum element whose weight is not an integer
+                                                        }
+                                                        ranked = true; // weighed by rank below
+                                                      }
+                                                      else {
+                                                        weight = symbols_.value(terms.front());
+                                                      }
                                                     }
                                                     add(tuple, weight, body_of(e.condition, plans.nested[k], frames));
                                                   };
@@ -2426,7 +2444,50 @@ namespace logical::asp {
         }
       }
       element_sets_.push_back(std::move(elements));
-      return static_cast<std::uint32_t>(element_sets_.size() - 1);
+      ranks_.emplace_back();
+      const auto set {static_cast<std::uint32_t>(element_sets_.size() - 1)};
+      if (ranked) {
+        rank_weights(set);
+      }
+      return set;
+    }
+
+    // #min and #max compare their weights alone, in the order of symbols: a set with a non-integer weight is weighed
+    // by rank instead, the k-th least distinct weight `2k` (#inf and #sup the extremes, as for integers), so that the
+    // integer machinery applies unchanged; `ranks_[set]` keeps the weights in order, to map guards and values.
+    constexpr void rank_weights(std::uint32_t set)
+    {
+      std::vector<raw_element>& elements {element_sets_[set]};
+      std::vector<symbol>       order;
+      for (const raw_element& e : elements) {
+        const symbol      w    {symbols_.arguments(e.tuple).front()};
+        const symbol_kind kind {symbols_.kind(w)};
+        if (kind != symbol_kind::infimum && kind != symbol_kind::supremum) {
+          order.push_back(w);
+        }
+      }
+      const auto less = [&](symbol a, symbol b) {
+                          return symbols_.compare(a, b) < 0;
+                        };
+      std::ranges::sort(order, less);
+      order.erase(std::ranges::unique(order).begin(), order.end());
+      for (raw_element& e : elements) {
+        const symbol      w    {symbols_.arguments(e.tuple).front()};
+        const symbol_kind kind {symbols_.kind(w)};
+        if (kind == symbol_kind::infimum || kind == symbol_kind::supremum) {
+          e.weight = kind == symbol_kind::infimum ? std::numeric_limits<std::int64_t>::min() : std::numeric_limits<std::int64_t>::max();
+        }
+        else {
+          e.weight = 2 * static_cast<std::int64_t>(std::ranges::lower_bound(order, w, less) - order.begin());
+        }
+      }
+      ranks_[set] = {.ranked = true, .order = std::move(order)};
+    }
+
+    // The weights of a ranked element set in order (see rank_weights), or nullptr when it is weighed by integers.
+    [[nodiscard]] constexpr const std::vector<symbol>* ranks_of(std::uint32_t set) const noexcept
+    {
+      return ranks_[set].ranked ? &ranks_[set].order : nullptr;
     }
 
     // Adds a condition to the element of `tuple` (created with `weight` if new).
@@ -2460,7 +2521,7 @@ namespace logical::asp {
                                    std::vector<std::size_t>* late = nullptr)
     {
       g = {.function = l.kind == literal_kind::conditional ? aggregate_function::count : l.aggregate.function, .elements = no_symbol, .guards = {}, .conditional = l.kind == literal_kind::conditional};
-      // The elements first: they refuse what is not supported (#min/#max over non-integers) whatever the guards.
+      // The elements first: they rank the weights of #min and #max that a guard is then mapped onto.
       const std::uint32_t set {ground_elements(l, plans)};
       if (l.kind == literal_kind::conditional) {
         g.guards.push_back({.op = comparison::less_equal, .bound = 0});
@@ -2481,7 +2542,7 @@ namespace logical::asp {
           if (bound == no_symbol) {
             return false;
           }
-          if (!normalise_guard(guard.op, bound, g.guards)) {
+          if (!normalise_guard(guard.op, bound, g.guards, ranks_of(set))) {
             g.elements = empty_set();
             return false;
           }
@@ -2547,19 +2608,26 @@ namespace logical::asp {
         }
       }
       for (const std::int64_t v : values) {
-        raw_aggregate candidate {g};
+        raw_aggregate candidate                {g};
         candidate.guards.push_back({.op = comparison::equal, .bound = v});
-        symbol bound_value      {symbols_.number(v)};
+        symbol                     bound_value {symbols_.number(v)};
+        const std::vector<symbol>* ranks       {ranks_of(set)};
         if ((g.function == aggregate_function::min && v == std::numeric_limits<std::int64_t>::max())
             || (g.function == aggregate_function::max && v == std::numeric_limits<std::int64_t>::min())) {
           bound_value = symbols_.extreme(g.function == aggregate_function::min);
+        }
+        else if (ranks != nullptr && (v == std::numeric_limits<std::int64_t>::min() || v == std::numeric_limits<std::int64_t>::max())) {
+          bound_value = symbols_.extreme(v == std::numeric_limits<std::int64_t>::max()); // a weight #inf or #sup
+        }
+        else if (ranks != nullptr) {
+          bound_value = (*ranks)[static_cast<std::size_t>(v / 2)];
         }
         binding_[s.assigned] = bound_value;
         bool defined {true};
         for (const std::size_t k : late) {
           const guard_syntax& guard {l.aggregate.guards[k]};
           const symbol        bound {value(guard.term)};
-          if (bound == no_symbol || !normalise_guard(guard.op, bound, candidate.guards)) {
+          if (bound == no_symbol || !normalise_guard(guard.op, bound, candidate.guards, ranks_of(set))) {
             defined = false;
           }
         }
@@ -2693,6 +2761,7 @@ namespace logical::asp {
         return;
       }
       element_sets_.push_back(std::move(counted));
+      ranks_.emplace_back();
       g.elements = static_cast<std::uint32_t>(element_sets_.size() - 1);
       const truth t {aggregate_truth(g)};
       if (t == truth::yes) {
@@ -3032,6 +3101,12 @@ namespace logical::asp {
     std::vector<raw_rule>                         raw_;
     std::vector<raw_aggregate>                    aggregates_;
     std::vector<std::vector<raw_element>>         element_sets_;
+    struct ranking
+    {
+      bool                ranked {false};
+      std::vector<symbol> order;
+    };
+    std::vector<ranking>                          ranks_; // parallel to element_sets_: whether weighed by rank, the order
     std::vector<raw_minimize>                     raw_objective_;
     std::vector<pending>                          pending_;
     detail::id_table                              objective_table_;

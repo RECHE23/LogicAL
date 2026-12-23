@@ -259,8 +259,6 @@ TEST(asp_grounding_edges)
   // Accepted by clingo, refused here for now.
   EXPECT(fails_with("p :- 1 < 1..3.", "an interval in a body outside 'X = a..b'"));
   EXPECT(fails_with("p :- #count{1..2 : a}.", "an interval in an aggregate element"));
-  EXPECT(fails_with("{a}. p :- #min{x : a} = x.", "#min and #max over non-integer terms"));
-  EXPECT(fails_with("{a}. p :- #max{x : a} > 1.", "#min and #max over non-integer terms"));
   EXPECT(fails_with("{a; b}. p(X) :- X = #sum{1000000,1 : a; 1000000,2 : b; -1000000,3 : a}.",
                     "an assignment aggregate with too many possible values"));
 }
@@ -469,4 +467,28 @@ TEST(asp_deep_terms_cost_no_call_stack)
   std::string bar {"a("};
   bar.append(n, '|').append("1).");
   EXPECT(fails_with(bar, "expected '|'"));
+}
+
+TEST(asp_min_and_max_over_symbols)
+{
+  // #min and #max compare weights of every kind in the order of symbols (integers, then functions, then strings),
+  // weighed by rank; guards and assigned values go through the same order. Every answer checked against clingo 5.8.
+  EXPECT_EQ(answers("{a}. p :- #min{x : a} = x."), " | a p");
+  EXPECT_EQ(answers("{a}. p :- #max{x : a} > 1."), " | a p");
+  EXPECT_EQ(answers("{p(a); p(c); p(f(1))}. e :- #min{Y : p(Y)} = b. lt :- #min{Y : p(Y)} < b. ge :- #max{Y : p(Y)} >= g(0)."
+                    " ne :- #max{Y : p(Y)} != c. m(X) :- X = #min{Y : p(Y)}, X != c. #show e/0. #show lt/0. #show ge/0."
+                    " #show ne/0. #show m/1."),
+            " | lt m(a) | lt m(a) ne | lt m(a) ne | lt m(a) ne | m(#sup) ne | m(f(1)) ne | ne");
+  // #inf and #sup as weights stay the extremes, alone or among symbols.
+  EXPECT_EQ(answers("p(#inf). p(#sup). m(X) :- X = #min{Y : p(Y)}. n(X) :- X = #max{Y : p(Y)}."),
+            "m(#inf) n(#sup) p(#inf) p(#sup)");
+  EXPECT_EQ(answers("{p(#inf); p(#sup)}. m(X) :- X = #min{Y : p(Y)}. n(X) :- X = #max{Y : p(Y)}. lo :- #min{Y : p(Y)} < a."
+                    " hi :- #max{Y : p(Y)} > 3. #show m/1. #show n/1. #show lo/0. #show hi/0. #show top/0. top :- #max{Y : p(Y)} < #sup."),
+            "hi lo m(#inf) n(#sup) | hi m(#sup) n(#sup) | lo m(#inf) n(#inf) top | m(#sup) n(#inf) top");
+  EXPECT_EQ(answers("{p(a); p(b)}. q :- #min{Y : p(Y); #inf : p(b)} = #inf. r(X) :- X = #max{Y : p(Y); #sup : p(a)}."),
+            "p(a) p(b) q r(#sup) | p(a) r(#sup) | p(b) q r(b) | r(#inf)");
+  // An element without a tuple: ignored by #sum, #min and #max, counted by #count, as in gringo.
+  EXPECT_EQ(answers("p. q :- #min{ : p} = #sup. r :- #min{ : p} = 1. s :- #sum{ : p} = 0. t :- #count{ : p} = 0."
+                    " u :- #count{ : p} = 1. v :- #max{ : p} = #inf."),
+            "p q s u v");
 }

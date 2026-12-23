@@ -133,7 +133,7 @@ def generate(rng):
 def generate_aggregates(rng):
     """Choice rules, aggregates, conditional literals and objectives, over the same finite domain."""
     preds = {'p':rng.randint(0,2),'q':rng.randint(0,2),'r':rng.randint(0,1),'s':rng.randint(0,2),'t':0}
-    consts = ['1','2','3','a','-1']
+    consts = ['1','2','3','a','-1'] + rng.sample(['b', 'f(1)', '"s"', 'f(a,2)', '()'], rng.randint(0, 2))
     vars_ = ['X','Y','Z']
     lines = []
     def atom(p, ground=False, vs=None):
@@ -164,6 +164,11 @@ def generate_aggregates(rng):
             elems.append(f"{w},{local if n else 'k'}{',' + cond if rng.random()<0.3 else ''} : {neg}{cond}{extra}")
         g1 = rng.choice(['', '1 <=', '2 <', '0 =', '-1 <'])
         g2 = rng.choice(['', '<= 2', '> 0', '!= 1', '>= 3'])
+        if f in ('#min', '#max') and rng.random() < 0.4:
+            # #min and #max compare symbols of every kind: guards in the order of symbols.
+            bound = rng.choice(['a', 'b', 'f(1)', '"s"', '#inf', '#sup', '2'])
+            g1 = rng.choice(['', f'{bound} <', f'{bound} <=', f'{bound} =', f'{bound} !='])
+            g2 = rng.choice(['', f'< {bound}', f'>= {bound}', f'!= {bound}'])
         if not g1 and not g2: g2 = '>= 1'
         return f"{g1} {f}{{{'; '.join(elems)}}} {g2}".strip()
     for _ in range(rng.randint(2,7)):

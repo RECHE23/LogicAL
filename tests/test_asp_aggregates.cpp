@@ -151,8 +151,6 @@ TEST(asp_aggregate_errors)
   EXPECT_THROWS((void)answer_set_solver {ground(program {"p :- #count{ 1 : p } >= 1."})}, std::invalid_argument);
   // An assignment aggregate over the predicate it defines.
   EXPECT_THROWS((void)ground(program {"p(1). p(S) :- S = #count{ X : p(X) }."}), std::invalid_argument);
-  // #min and #max over non-integer terms.
-  EXPECT_THROWS((void)ground(program {"t. m(M) :- M = #min{ a : t }."}), std::invalid_argument);
   // A choice element's condition over the rule's own predicates.
   EXPECT_THROWS((void)ground(program {"q(1). { q(X) : q(X) }."}), std::invalid_argument);
 }

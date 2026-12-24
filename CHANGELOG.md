@@ -61,6 +61,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   (`solver::set_solution_phase`: rephasing to the best phase uses the model instead). On the 315 PB25 OPT-LIN
   instances at 60 s, the hybrid proves 67 optima against RoundingSat's 61, about 1.7x faster on the optima both
   prove, finds a model for 205 instances against 183 and the better objective on 93 against 74.
+- **Python ASP binding** (`logical.asp`): stable-model enumeration and optimisation over ASP-Core-2 text via
+  `Solver`, `answer_sets` and `optimum`, with `ParseError` (line/column), `GroundingError` (`max_size` exceeded),
+  clingo cross-check tests and Ctrl-C interruption of parsing, grounding and solving.
 - **Native pseudo-Boolean propagation** (`solver::add_pb`): the CDCL solver keeps `sum a_i l_i >= d` as such, with
   a slack counter per constraint, instead of encoding it. Reasons and conflicts become clauses only when conflict
   analysis reads them, so learning stays clausal. `pb_solver` uses it by default (`pb_encoding_options::native`;

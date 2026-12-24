@@ -2,13 +2,14 @@ r"""LogicAL — discrete and logical problems, exposed to Python.
 
 LogicAL is a header-only C++20 library whose every algorithm also runs during compilation: satisfiability (CDCL),
 graphs, finite sets and relations, first-order terms and resolution, and finite-domain constraints. This package
-carries the headers (:func:`get_include`) and the compiled extension, ``logical._logical``, under three modules:
+carries the headers (:func:`get_include`) and the compiled extension, ``logical._logical``, under six modules:
 
 * :mod:`logical.sat` — the CDCL solver (PySAT's interface), DIMACS, cardinality encodings;
 * :mod:`logical.graph` — traversals, paths, flows, matchings, colourings, cliques… (networkx's names and inputs);
 * :mod:`logical.sets` — relations and their closures, partial orders, counting and enumerating;
 * :mod:`logical.csp` — finite-domain constraint models (operators on variables), search, optimisation;
-* :mod:`logical.logic` — Prolog, unification, Datalog, propositional formulas and their CNF.
+* :mod:`logical.logic` — Prolog, unification, Datalog, propositional formulas and their CNF;
+* :mod:`logical.asp` — answer set programming (ASP): stable models, optimisation and grounding.
 
     import logical
     logical.__version__      # the package's version, the extension's too
@@ -31,11 +32,11 @@ if _logical.version() != __version__:  # pragma: no cover - a stale in-place bui
                       "rebuild it (make python)")
 
 
-_SUBMODULES = ("sat", "graph", "sets", "csp", "logic")
+_SUBMODULES = ("sat", "graph", "sets", "csp", "logic", "asp")
 
 
 def __getattr__(name):
-    """Loads logical.sat, logical.graph, logical.sets, logical.csp and logical.logic on first use, so that ``import logical`` stays light."""
+    """Loads logical.sat, logical.graph, logical.sets, logical.csp, logical.logic and logical.asp on first use, so that ``import logical`` stays light."""
     if name in _SUBMODULES:
         import importlib  # pylint: disable=import-outside-toplevel
 

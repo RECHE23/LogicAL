@@ -2,7 +2,7 @@
 # compiles against) and the tests that check it, never a compiled extension left in the tree.
 graft include
 recursive-include python/src *.cpp *.hpp
-include python/logical/py.typed python/logical/__init__.pyi python/logical/_logical.pyi
+include python/logical/py.typed python/logical/*.pyi
 recursive-include python/tests *.py
 include README.md LICENSE CHANGELOG.md
 global-exclude *.so *.pyd *.pyc

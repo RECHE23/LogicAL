@@ -101,7 +101,7 @@ setup(
             "logical._logical",
             # One unit per layer beside the module's registration; binding.hpp is what they share.
             sources=[os.path.join("python", "src", name + ".cpp")
-                     for name in ("_logical", "sat", "graph", "sets", "csp", "logic")],
+                     for name in ("_logical", "sat", "graph", "sets", "csp", "logic", "asp")],
             depends=[os.path.join("python", "src", "binding.hpp")],
             include_dirs=["include", _sciforge_include()],
             extra_compile_args=compile_args,

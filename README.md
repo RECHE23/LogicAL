@@ -37,7 +37,7 @@ carry calendar versions and are published to PyPI as `scilang-logical`. The tabl
 | `graph` | `logical::graph` | `logical.graph` | traversal, shortest paths, spanning trees, flows, matchings, colouring, cliques | networkx | available in C++ and Python |
 | `sat` | `logical::sat` | `logical.sat` | CNF, DIMACS, CDCL satisfiability, proofs | PySAT, brute force | available in C++ and Python |
 | `logic` | `logical::logic` | `logical.logic` | terms, unification, propositional logic to CNF, Datalog, SLD resolution | SWI-Prolog, truth tables, a naive fixpoint | available in C++ and Python |
-| `asp` | `logical::asp` | — | ASP-Core-2 grounding, stable models, choice rules, aggregates, optimisation | clingo 5.8 | in progress in C++ |
+| `asp` | `logical::asp` | `logical.asp` | ASP-Core-2 grounding, stable models, choice rules, aggregates, optimisation | clingo 5.8 | available in C++ and Python (disjunction: head-cycle-free only) |
 | `csp` | `logical::csp` | `logical.csp` | finite-domain variables, propagators, search, optimisation | OR-Tools CP-SAT, python-constraint | available in C++ and Python |
 
 "Available" means held at 100 % coverage and against its oracles by the fuzz campaigns; the API may still change
@@ -120,7 +120,7 @@ int main()
 ```
 
 Python: the package carries the headers and the compiled extension, and binds every layer: `sat`, `graph`, `sets`,
-`csp` and `logic`. The names follow PySAT and networkx, so that code written for them
+`csp`, `logic` and `asp`. The names follow PySAT and networkx, so that code written for them
 moves over with few changes; results are plain lists, dicts, sets and tuples.
 
 ```python
@@ -128,7 +128,7 @@ import logical
 logical.__version__      # the package's version, as on PyPI
 logical.get_include()    # the directory holding <logical/logical.hpp>, for a C++ build
 
-from logical import csp, graph, logic, sat, sets
+from logical import asp, csp, graph, logic, sat, sets
 
 with sat.Solver(bootstrap_with=[[1, 2], [-1, 2], [-2, 3]]) as s:   # PySAT's Solver interface
     s.solve()                      # True
@@ -160,6 +160,8 @@ logic.unify("f(X, b)", "f(a, Y)")                   # {'X': Atom('a'), 'Y': Atom
 logic.Datalog("e(1, 2). e(2, 3). p(X, Y) :- e(X, Y). p(X, Y) :- e(X, Z), p(Z, Y).").query("p(1, X)")  # [(2,), (3,)]
 cnf = logic.Formula.parse("(a -> b) & a & !b").tseitin()
 sat.solve(cnf)                                      # None: unsatisfiable
+
+asp.answer_sets("a :- not b. b :- not a.")         # [frozenset({'a'}), frozenset({'b'})]
 ```
 
 - **`logical.sat`**: `Solver` (`add_clause`, `add_clauses`/`append_formula`, `new_var`, `solve(assumptions,
@@ -189,6 +191,10 @@ sat.solve(cnf)                                      # None: unsatisfiable
   `unify`; `Datalog` (stratified, semi-naive: `query`, `facts`); `Formula` (`parse`, operators, `evaluate`,
   `truth_table`, `satisfiable`, `tautology`, `equivalent`, `nnf`, `simplify`, `to_cnf`, `tseitin` → a `CNF` that
   `logical.sat.Solver` takes as is). A syntax error raises `ParseError` (a `SyntaxError` with line and column).
+- **`logical.asp`**: `Solver(text, max_size=...)` (parse + ground once), `answer_sets()` as a generator of shown
+  atoms, and `optimum(strategy="linear"|"core_guided")` (best answer set plus costs, priorities and an optimality
+  flag); conveniences `answer_sets(text, ...)` and `optimum(text, ...)`; `Stats` counters. Parse errors are
+  `ParseError`, grounding over `max_size` is `GroundingError`, and Ctrl-C stops parsing, grounding and solving.
 
 Wrong types raise `TypeError`, bad values `ValueError`, vertices or elements out of range `IndexError`. Regarding
 threading: multiple threads may query a shared `Program` or solve a shared `Model` concurrently (each call snapshots

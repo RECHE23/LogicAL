@@ -97,6 +97,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   `pindakaas<0.7` (0.7.0 breaks every pysat PB encoding, pysathq/pysat#255), so the PB campaign checks its large
   cases against pysat instead of skipping them; that oracle now settles trivial bounds itself and uses the adder
   encoding.
+- `fuzz/py_asp.py`: logical.asp through its Python API against clingo (answer sets at once and in budgeted steps
+  resumed, both optimisation strategies), and `make fuzz-python`, which runs every `fuzz/py_*.py` campaign. CI runs
+  them on each push (the `fuzz-python` job); until now the Python campaigns ran only by hand.
 
 ### Changed
 

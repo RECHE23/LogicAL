@@ -67,6 +67,7 @@ help:
 	@echo "  make python-test     Run the Python binding's test suite"
 	@echo "  make fuzz            Every fuzz/<layer>.py against its driver, briefly (ITERATIONS=, SEED=)"
 	@echo "  make fuzz-long       The same, long, from a fresh seed (ITERATIONS=, SEED=)"
+	@echo "  make fuzz-python     Every fuzz/py_<layer>.py through the extension against its oracle (ITERATIONS=, SEED=)"
 	@echo "  make bench           The C++ benchmarks (benchmarks/bench_*.cpp), informational"
 	@echo "  make bench-compare   The drivers against the oracles, timed (informational)"
 	@echo "  make compete-build   Build the native head-to-head runners (benchmarks/compete/*_runner.cpp)"
@@ -280,6 +281,17 @@ fuzz: fuzz-build
 
 fuzz-long: fuzz-build
 	$(call fuzz-run,$(or $(ITERATIONS),20000),$(or $(SEED),$(shell date +%s)))
+
+# The Python binding's comparative fuzzing: every fuzz/py_<layer>.py through the extension (built first) against its
+# oracle, every one run even after a failure, the failures named.
+PY_FUZZ_CAMPAIGNS = $(wildcard fuzz/py_*.py)
+
+fuzz-python: python
+	@failed=""; for campaign in $(PY_FUZZ_CAMPAIGNS); do \
+	   echo "── $$campaign --seed $(or $(SEED),20261224) --iterations $(or $(ITERATIONS),200)"; \
+	   $(PYRUN) $$campaign --seed $(or $(SEED),20261224) --iterations $(or $(ITERATIONS),200) || failed="$$failed $$campaign"; \
+	 done; \
+	 [ -z "$$failed" ] || { echo "fuzz-python: FAILED:$$failed"; exit 1; }
 
 # The C++ benchmarks and the fuzz drivers, built optimised and uninstrumented. Each benchmark writes its run
 # (sciforge.bench's JSON) to standard output, kept in $(BUILD)/bench/benchmarks/<name>.json and summarised.

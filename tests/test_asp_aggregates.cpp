@@ -75,6 +75,12 @@ namespace {
     for (const std::int64_t c : s.costs()) {
       out += " " + decimal(c);
     }
+    // The core-guided search reaches the same costs (its answer set may be another optimal one).
+    answer_set_solver cored {ground(program {text})};
+    if (cored.minimise(nullptr, logical::sat::unlimited, logical::asp::optimisation::core_guided) != status::satisfiable
+        || cored.costs() != s.costs() || !cored.optimal()) {
+      out += " (core-guided differs)";
+    }
     return out;
   }
 
@@ -140,6 +146,19 @@ TEST(asp_optimisation)
     #show take/1.
   )"),
             std::string {"take(1) take(4) take(5) take(6) / -16"});
+  // For the core-guided search: a literal and its complement both cost (only the difference is at stake), negative
+  // weights, and a core over a cardinality bound raised twice (at least three of four atoms, each costing 1).
+  EXPECT_EQ(optimum("{a}. :~ a. [3] :~ not a. [5]"), std::string {"a / 3"});
+  EXPECT_EQ(optimum("{a}. :~ a. [5] :~ not a. [3]"), std::string {" / 3"});
+  EXPECT_EQ(optimum("{a}. :~ a. [4,x] :~ not a. [4,y]"), std::string {" / 4"});
+  EXPECT_EQ(optimum("{a; b}. :- a, b. #maximize{ 2 : a; 3 : b }."), std::string {"b / -3"});
+  EXPECT_EQ(optimum("n(1..4). { p(X) : n(X) }. :- not 3 { p(X) : n(X) }. #minimize{ 1,X : p(X) }. #show."),
+            std::string {" / 3"});
+  EXPECT_EQ(optimum(R"(
+    n(1..5). { p(X) : n(X) }. :- not 3 { p(X) : n(X) }. :- p(1), p(2).
+    #minimize{ X,X : p(X) }. #minimize{ 1@2,X : p(X), X > 3 }. #show.
+  )"),
+            std::string {" / 1 8"});
   // Without an objective: any answer set, optimal; without answer sets: unsatisfiable.
   EXPECT_EQ(optimum("a :- not b. b :- not a. :- b."), std::string {"a /"});
   EXPECT_EQ(optimum("a. :- a. #minimize{ 1 : a }."), std::string {"unsatisfiable"});

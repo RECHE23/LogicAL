@@ -14,6 +14,7 @@
 
 using logical::asp::answer_set_solver;
 using logical::asp::ground;
+using logical::asp::optimisation;
 using logical::asp::program;
 using logical::sat::status;
 
@@ -211,6 +212,21 @@ TEST(asp_solver_edges)
     EXPECT_EQ(s.costs(), std::vector<std::int64_t> {5});
     EXPECT(s.sat_statistics().conflicts > 0U);
   }
+  // The core-guided search: the same optimum through cores, and a budget that stops it after the first answer set.
+  {
+    answer_set_solver s {ground(program {queens})};
+    EXPECT(s.minimise(nullptr, logical::sat::unlimited, optimisation::core_guided) == status::satisfiable);
+    EXPECT_EQ(s.costs(), std::vector<std::int64_t> {5});
+    EXPECT(s.optimal());
+    EXPECT(s.stats().cores > 0U);
+  }
+  bool cut {false};
+  for (std::uint64_t budget {1}; budget < 200 && !cut; ++budget) {
+    answer_set_solver s {ground(program {queens})};
+    const status      r {s.minimise(nullptr, budget, optimisation::core_guided)};
+    cut = r == status::unknown && !s.costs().empty() && !s.optimal();
+  }
+  EXPECT(cut);
 }
 
 TEST(asp_grounding_edges)

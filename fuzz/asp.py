@@ -285,9 +285,10 @@ def nonzero(costs):
     return tuple(int(c) for c in costs if int(c) != 0)
 
 
-def driver(program, executable, optimise=False):
+def driver(program, executable, optimise=False, cores=False):
+    flags = (["--optimise"] if optimise else []) + (["--cores"] if cores else [])
     try:
-        result = subprocess.run([executable] + (["--optimise"] if optimise else []), input=program, text=True, capture_output=True, timeout=20)
+        result = subprocess.run([executable] + flags, input=program, text=True, capture_output=True, timeout=20)
     except subprocess.TimeoutExpired:
         return None, "timeout"
     if result.returncode != 0:
@@ -379,8 +380,13 @@ def main():
         if any(word in program for word in ("#minimize", "#maximize", ":~")):
             best = oracle(program, python, optimise=True)
             mine, _ = driver(program, args.driver, optimise=True)
+            cored, _ = driver(program, args.driver, optimise=True, cores=True)
             if best is not None and mine != best:
                 print(f"seed {args.seed}, case {case}: optimum disagreement\n{program}\nours: {mine}\nclingo: {best}")
+                disagree += 1
+                break
+            if best is not None and cored != best:
+                print(f"seed {args.seed}, case {case}: core-guided optimum disagreement\n{program}\nours: {cored}\nclingo: {best}")
                 disagree += 1
                 break
             optimised += 1

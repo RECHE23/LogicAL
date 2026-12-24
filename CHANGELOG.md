@@ -94,6 +94,11 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 - The ASP reader keeps a term's nesting (parentheses, arguments, `|...|`) on its own stack instead of the call stack.
   The Python binding's logic readers, already iterative, no longer run on a thread with a stack sized to the text.
+- `asp::answer_set_solver::minimise` takes an `asp::optimisation` strategy: `linear` (the default, as before) or
+  `core_guided`, OLL over the cost terms of each priority in turn, stratified by weight, with cardinality bounds
+  raised lazily; `answer_set_statistics::cores` counts the cores relaxed. On the three smallest instances of each
+  optimisation family of the 2015 and 2017 ASP competitions (30, a minute each) it solves 20 where the linear search
+  solves 15, though not MarkovNL. The fuzz checks both strategies against clingo.
 - `asp::answer_set_options` turns congruence closure off: the AND gates it finds are the rule bodies, already
   shared. On the smallest instances of the 2015 and 2017 ASP competitions (87, a minute each) 57 are solved instead
   of 55; QualitativeSpatialReasoning (700 000 rules) takes 15 s instead of 19.

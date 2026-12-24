@@ -46,6 +46,16 @@ namespace logical::asp {
     std::uint64_t models       {0}; //!< Models of the completion found: the answer sets, as the search refutes
                                     //!< unfounded sets before an assignment is complete.
     std::uint64_t loop_nogoods {0}; //!< Loop nogoods the unfounded set propagator added.
+    std::uint64_t cores        {0}; //!< Unsatisfiable cores the core-guided optimisation relaxed.
+  };
+
+  /*!
+   * \brief How `answer_set_solver::minimise` looks for an optimum.
+   */
+  enum class optimisation : std::uint8_t
+  {
+    linear,      //!< Each answer set found bounds the next one's cost below its own (clasp's `bb`).
+    core_guided, //!< Unsatisfiable cores of the cost terms assumed false raise a lower bound (OLL, clasp's `oll`).
   };
 
   /*!
@@ -119,18 +129,25 @@ namespace logical::asp {
 
     /*!
      * \brief Looks for an optimal answer set: the least cost at the highest priority, then at the next, and so on
-     *        (lexicographically), by linear search on bounds of each priority's cost.
+     *        (lexicographically).
      *
      *        Without an objective it finds one answer set. Each improving answer set replaces `answer()`. Use it
-     *        once, instead of `next`.
+     *        once, instead of `next`. The linear search improves an answer set until no cheaper one exists; the
+     *        core-guided search assumes the cost terms false, the heaviest first, and relaxes each unsatisfiable core
+     *        it meets with a cardinality constraint. Neither wins everywhere: on the three smallest instances of each
+     *        optimisation family of the 2015 and 2017 ASP competitions (30, a minute each), the linear search solved
+     *        15 and the core-guided one 20, CrossingMinimization in a hundredth of a second instead of up to 19 s,
+     *        but not MarkovNL, which the linear search solves in 5 to 17 s.
      * \param stop A pointer to an atomic<bool> stop flag, or nullptr if no flag.
      * \param max_conflicts The conflict budget of the whole optimisation, or `sat::unlimited`.
+     * \param strategy The search for each priority's optimum.
      * \return `satisfiable` with an optimal `answer()` and `costs()`; `unsatisfiable` when there is no answer set;
      *         `unknown` when stopped or out of budget (`answer()` and `costs()` then hold the best answer set found,
      *         if any).
      */
     constexpr status minimise(stop_flag     stop          = nullptr,
-                              std::uint64_t max_conflicts = sat::unlimited)
+                              std::uint64_t max_conflicts = sat::unlimited,
+                              optimisation  strategy      = optimisation::linear)
     {
       std::uint64_t budget {max_conflicts};
       if (exhausted_) {
@@ -140,6 +157,9 @@ namespace logical::asp {
       if (first != status::satisfiable) {
         exhausted_ = first == status::unsatisfiable;
         return first;
+      }
+      if (strategy == optimisation::core_guided) {
+        return minimise_cores(stop, budget);
       }
       for (std::size_t level {0}; level < levels_.size(); ++level) {
         for (;;) {
@@ -499,6 +519,147 @@ namespace logical::asp {
       const sat::literal l {all_of(guards)};
       aggregate_literals_[x] = {true, l};
       return l;
+    }
+
+    // The core-guided search (OLL) for each priority's optimum in turn, after a first answer set: every term's cost
+    // avoided is assumed; a core of these assumptions costs at least its least weight, which each of its members
+    // loses, and the members' penalties then get one more soft bound, at most one of them, raised by one whenever
+    // that bound is in a core in turn. An answer set under all the assumptions is optimal.
+    constexpr status minimise_cores(stop_flag      stop,
+                                    std::uint64_t& budget)
+    {
+      struct soft
+      {
+        sat::literal  keep;   // assumed; false costs `weight`
+        std::uint64_t weight;
+        std::size_t   sum;    // the sum it bounds, or `none` for the objective's own terms
+        std::size_t   bound;  // at most `bound` of that sum's penalties hold
+      };
+      constexpr std::size_t none {std::numeric_limits<std::size_t>::max()};
+      for (std::size_t level {0}; level < levels_.size(); ++level) {
+        // The literals whose truth avoids a cost (`l` for a negative weight on `l`, else `~l`), merged by variable:
+        // of `l` and `~l`, one is false, so only the difference of their weights is at stake.
+        std::vector<std::pair<sat::literal, std::uint64_t>> kept;
+        for (const auto& [l, weight, literal] : objective_) {
+          if (l == level) {
+            kept.emplace_back(weight > 0 ? ~literal : literal, magnitude(weight));
+          }
+        }
+        std::ranges::sort(kept, {}, [](const auto& k) { return k.first.code; });
+        std::vector<soft>        softs;
+        std::vector<std::size_t> slot; // each kept literal's soft, by code
+        const auto               add = [&](sat::literal keep, std::uint64_t weight, std::size_t sum, std::size_t bound) {
+                                         // Every literal kept is above those before: the objective's, then fresh.
+                                         slot.resize(std::size_t {keep.code} + 1U, none);
+                                         slot[keep.code]        = softs.size();
+                                         softs.push_back({.keep = keep, .weight = weight, .sum = sum, .bound = bound});
+                                       };
+        for (std::size_t k {0}; k < kept.size();) {
+          const sat::literal l   {kept[k].first};
+          std::uint64_t      on  {0};
+          std::uint64_t      off {0};
+          for (; k < kept.size() && kept[k].first.var() == l.var(); ++k) {
+            if (kept[k].first == l) {
+              on = add_checked(on, kept[k].second);
+            }
+            else {
+              off = add_checked(off, kept[k].second);
+            }
+          }
+          if (on > off) {
+            add(l, on - off, none, 0);
+          }
+          else if (off > on) {
+            add(~l, off - on, none, 0);
+          }
+        }
+        std::vector<std::vector<sat::literal>> sums; // the penalties of each core relaxed
+        std::vector<sat::literal>              assumptions;
+        // Stratified: only the softs at least `floor` heavy are assumed, and the floor goes down to the next weight
+        // whenever they all hold. An answer set found on the way is kept when cheaper than the best so far.
+        const auto heaviest_below = [&](std::uint64_t limit) {
+                                      std::uint64_t w {0};
+                                      for (const soft& s : softs) {
+                                        if (s.weight < limit) {
+                                          w = std::max(w, s.weight);
+                                        }
+                                      }
+                                      return w;
+                                    };
+        std::vector<bool>         best_model {model_};
+        std::vector<std::int64_t> best_costs {costs_};
+        std::uint64_t             floor      {heaviest_below(std::numeric_limits<std::uint64_t>::max())};
+        for (;;) {
+          assumptions.clear();
+          for (const soft& s : softs) {
+            if (s.weight != 0 && s.weight >= floor) {
+              assumptions.push_back(s.keep);
+            }
+          }
+          const status s {search(assumptions, stop, budget)};
+          if (s == status::unknown) {
+            model_ = best_model;
+            costs_ = best_costs;
+            return s;
+          }
+          if (s == status::satisfiable) {
+            if (costs_[level] <= best_costs[level]) {
+              best_model = model_;
+              best_costs = costs_;
+            }
+            floor = heaviest_below(floor);
+            if (floor == 0) {
+              model_ = best_model;
+              costs_ = best_costs;
+              break;
+            }
+            continue;
+          }
+          // Never empty: the bounds kept so far hold in an answer set found before.
+          const std::vector<sat::literal> core {sat_.core()};
+          ++stats_.cores;
+          std::uint64_t least                  {std::numeric_limits<std::uint64_t>::max()};
+          for (const sat::literal l : core) {
+            least = std::min(least, softs[slot[l.code]].weight);
+          }
+          std::vector<sat::literal> penalties;
+          penalties.reserve(core.size());
+          for (const sat::literal l : core) {
+            const std::size_t i {slot[l.code]};
+            softs[i].weight -= least;
+            penalties.push_back(~l);
+            const std::size_t sum  {softs[i].sum};
+            const std::size_t next {softs[i].bound + 1U};
+            if (sum != none && next < sums[sum].size()) {
+              add(at_most(sums[sum], next), least, sum, next);
+            }
+          }
+          if (penalties.size() > 1) {
+            sums.push_back(std::move(penalties));
+            add(at_most(sums.back(), 1), least, sums.size() - 1U, 1);
+          }
+        }
+        // The answer set found is optimal at this level: keep its cost for good, then go down a level.
+        bound(level, costs_[level], nullptr);
+      }
+      optimal_ = true;
+      return status::satisfiable;
+    }
+
+    // A literal that, when true, keeps at most `k` (below their number) of `literals` true.
+    constexpr sat::literal at_most(const std::vector<sat::literal>& literals,
+                                   std::size_t                      k)
+    {
+      const sat::literal                                  r      {fresh()};
+      const std::uint64_t                                 degree {literals.size() - k};
+      std::vector<std::pair<std::uint64_t, sat::literal>> terms;
+      terms.reserve(literals.size() + 1);
+      for (const sat::literal l : literals) {
+        terms.emplace_back(1, ~l);
+      }
+      terms.emplace_back(degree, ~r);
+      add_row(terms, degree);
+      return r;
     }
 
     // Adds `cost(level) <= limit`, under the activation literal `*a` when given.

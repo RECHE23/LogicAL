@@ -1,5 +1,6 @@
 // The ASP fuzz driver: reads one program on standard input and prints its sorted answer sets, with --optimise the
-// costs of an optimal answer set, or with --first the first answer set found (for the benchmarks).
+// costs of an optimal answer set (found by the core-guided search with --cores after it), or with --first the first
+// answer set found (for the benchmarks).
 #include <algorithm>
 #include <cstdint>
 #include <exception>
@@ -18,11 +19,14 @@ int main(int    argc,
   std::ios::sync_with_stdio(false);
   const bool        optimise {argc > 1 && std::string_view {argv[1]} == "--optimise"};
   const bool        first    {argc > 1 && std::string_view {argv[1]} == "--first"};
+  const bool        cores    {argc > 2 && std::string_view {argv[2]} == "--cores"};
   const std::string text     {std::istreambuf_iterator<char> {std::cin}, std::istreambuf_iterator<char> {}};
   try {
     logical::asp::answer_set_solver solver {logical::asp::ground(logical::asp::program {text})};
     if (optimise) {
-      if (solver.minimise() != logical::sat::status::satisfiable) {
+      using logical::asp::optimisation;
+      const optimisation strategy {cores ? optimisation::core_guided : optimisation::linear};
+      if (solver.minimise(nullptr, logical::sat::unlimited, strategy) != logical::sat::status::satisfiable) {
         std::cout << "UNSATISFIABLE 0\n";
         return 0;
       }

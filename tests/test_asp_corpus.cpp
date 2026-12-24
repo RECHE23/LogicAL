@@ -13,6 +13,7 @@
 
 using logical::asp::answer_set_solver;
 using logical::asp::ground;
+using logical::asp::optimisation;
 using logical::asp::program;
 using logical::sat::status;
 
@@ -43,11 +44,12 @@ namespace {
     return out;
   }
 
-  // The optimum costs of `text` without the levels of cost 0, or "unsatisfiable".
-  std::string costs(std::string_view text)
+  // The optimum costs of `text` by `strategy` without the levels of cost 0, or "unsatisfiable".
+  std::string costs(std::string_view text,
+                    optimisation     strategy)
   {
     answer_set_solver s {ground(program {text})};
-    if (s.minimise() != status::satisfiable) {
+    if (s.minimise(nullptr, logical::sat::unlimited, strategy) != status::satisfiable) {
       return "unsatisfiable";
     }
     std::string out;
@@ -57,6 +59,17 @@ namespace {
       }
     }
     return out;
+  }
+
+  // The optimum costs of `text` by the linear search, marked when the core-guided search finds others.
+  std::string costs(std::string_view text)
+  {
+    std::string       linear {costs(text, optimisation::linear)};
+    const std::string cored  {costs(text, optimisation::core_guided)};
+    if (cored != linear) {
+      linear.append(" (core-guided: ").append(cored).append(")");
+    }
+    return linear;
   }
 } // namespace
 

@@ -375,7 +375,7 @@ clean:
 # The verification tiers every SciForge project shares (the sibling checkout's make/quality.mk). Optional, so that a
 # checkout without the sibling still runs every other target. Cheapest first, so that a slip fails in seconds.
 QUALITY_COMMIT   := format-check version-check headers-alone doc coverage-gate
-QUALITY_PUSH     := actionlint check-pins doc-check misra lint-gate constexpr-check test test-gcc test-small-stack sanitize python-test fuzz
+QUALITY_PUSH     := actionlint check-pins doc-check misra lint-gate constexpr-check test test-gcc test-small-stack sanitize python-test fuzz fuzz-python
 QUALITY_RELEASE  := fuzz-long
 -include $(SCIFORGE_MAKE)/quality.mk
 

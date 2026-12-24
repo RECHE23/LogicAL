@@ -1,8 +1,8 @@
 // LogicAL: the Python extension module (CPython Limited API, abi3), logical._logical. The helpers every unit shares,
 // each `inline` or a template: the reading of Python arguments (integers, iterables), the building of results (lists,
 // tuples), the translation of C++ exceptions into Python ones, the GIL policy and the guard that keeps a mutable
-// object to one thread at a time. The layers are bound in sat.cpp, graph.cpp, sets.cpp, csp.cpp and logic.cpp; the module and its
-// registration in _logical.cpp.
+// object to one thread at a time. The layers are bound in sat.cpp, graph.cpp, sets.cpp, csp.cpp, logic.cpp and asp.cpp;
+// the module and its registration in _logical.cpp.
 #ifndef LOGICAL_PYTHON_BINDING_HPP
 #define LOGICAL_PYTHON_BINDING_HPP
 

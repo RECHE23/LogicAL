@@ -22,11 +22,15 @@ import itertools
 import random
 import sys
 
+from oracles import missing as oracle_missing, required
+
 from logical import csp
 
 try:
     from ortools.sat.python import cp_model
-except ImportError:  # pragma: no cover - the oracle is optional
+except ImportError as absent:  # pragma: no cover - the oracle is optional: the brute-force checks still run
+    if required():
+        oracle_missing(f"fuzz/py_csp.py: CP-SAT unavailable ({absent})")
     cp_model = None
 
 COUNTS = {"sat": 0, "unsat": 0, "optimal": 0, "aliased": 0, "cp_sat": 0, "enumerated": 0, "refusals": 0}

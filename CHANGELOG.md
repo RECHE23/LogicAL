@@ -99,10 +99,16 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   encoding.
 - `fuzz/py_asp.py`: logical.asp through its Python API against clingo (answer sets at once and in budgeted steps
   resumed, both optimisation strategies), and `make fuzz-python`, which runs every `fuzz/py_*.py` campaign. CI runs
-  them on each push (the `fuzz-python` job); until now the Python campaigns ran only by hand.
+  them on each push (the `fuzz-python` job) and weekly at length (`fuzz-long.yml`); until now the Python campaigns
+  ran only by hand. `fuzz/py_csp.py` fails without CP-SAT when `LOGICAL_REQUIRE_ORACLES` is set, as the others do.
 
 ### Changed
 
+- The Python extension compiles under `-Wall -Wextra -Wshadow -Wconversion -Wsign-conversion` off Windows, clean.
+- Docs: docs/design.md draws the layers as they include one another (ASP added, `logic` on `core` alone) and
+  describes the pseudo-Boolean constraints; the `sat` summaries name MaxSAT and pseudo-Boolean constraints; the
+  package metadata names answer set programming; BENCHMARKS.md dates the constraint table from before lazy clause
+  generation.
 - The ASP reader keeps a term's nesting (parentheses, arguments, `|...|`) on its own stack instead of the call stack.
   The Python binding's logic readers, already iterative, no longer run on a thread with a stack sized to the text.
 - `asp::answer_set_solver::minimise` takes an `asp::optimisation` strategy: `linear` (the default, as before) or
@@ -126,8 +132,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 ### Fixed
 
 - `asp`: a trailing comma is read only in a tuple, as gringo does (`p(1,)` is a syntax error, `(1,)` a tuple), and
-  the extremes of an int64 are integers in `#min` and `#max`, no longer taken for `#inf` and `#sup`
-  (`#min{Y : p(Y)}` over `p(9223372036854775807)` was `#sup`). The core-guided optimisation keeps, among answer sets
+  the extremes of an int64 are integers in `#min` and `#max`, as weights and as guards, no longer taken for `#inf`
+  and `#sup` (`#min{Y : p(Y)}` over `p(9223372036854775807)` was `#sup`, and `#min{1 : a} <= 9223372036854775807`
+  held with `a` false): every `#min` and `#max` set is now weighed by rank. The core-guided optimisation keeps, among answer sets
   of equal cost at a priority, the one cheapest at the priorities below.
 - `asp`: a deeply nested term (`p((((...))))` or `f(f(...))`, a few thousand levels) overflowed the call stack while
   being read; 100 000 levels now read on a 1 MiB stack.

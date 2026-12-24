@@ -2371,7 +2371,6 @@ namespace logical::asp {
     {
       std::vector<raw_element> elements;
       detail::id_table         by_tuple;
-      bool                     ranked {false};
       const auto               add = [&](symbol tuple, std::int64_t weight, raw_body condition) {
                                        add_element(elements, by_tuple, tuple, weight, std::move(condition));
                                      };
@@ -2426,21 +2425,11 @@ namespace logical::asp {
                                                       if (terms.empty()) {
                                                         return; // gringo ignores an element without a tuple
                                                       }
-                                                      if (symbols_.kind(terms.front()) != symbol_kind::number) {
-                                                        if (function != aggregate_function::min && function != aggregate_function::max) {
-                                                          return; // gringo ignores a #sum element whose weight is not an integer
-                                                        }
-                                                        ranked = true; // weighed by rank below
-                                                      }
-                                                      else {
+                                                      if (symbols_.kind(terms.front()) == symbol_kind::number) {
                                                         weight = symbols_.value(terms.front());
-                                                        // The extremes of an int64 stand for #inf and #sup: a #min or #max
-                                                        // weighs a set holding one by rank, to tell them apart.
-                                                        if ((function == aggregate_function::min || function == aggregate_function::max)
-                                                            && (weight == std::numeric_limits<std::int64_t>::min()
-                                                                || weight == std::numeric_limits<std::int64_t>::max())) {
-                                                          ranked = true;
-                                                        }
+                                                      }
+                                                      else if (function != aggregate_function::min && function != aggregate_function::max) {
+                                                        return; // gringo ignores a #sum element whose weight is not an integer
                                                       }
                                                     }
                                                     add(tuple, weight, body_of(e.condition, plans.nested[k], frames));
@@ -2453,15 +2442,17 @@ namespace logical::asp {
       element_sets_.push_back(std::move(elements));
       ranks_.emplace_back();
       const auto set {static_cast<std::uint32_t>(element_sets_.size() - 1)};
-      if (ranked) {
-        rank_weights(set);
+      if (l.kind != literal_kind::conditional
+          && (l.aggregate.function == aggregate_function::min || l.aggregate.function == aggregate_function::max)) {
+        rank_weights(set); // every integer, an int64's extremes included, apart from #inf and #sup
       }
       return set;
     }
 
-    // #min and #max compare their weights alone, in the order of symbols: a set with a non-integer weight is weighed
-    // by rank instead, the k-th least distinct weight `2k` (#inf and #sup the extremes, as for integers), so that the
-    // integer machinery applies unchanged; `ranks_[set]` keeps the weights in order, to map guards and values.
+    // #min and #max compare their weights alone, in the order of symbols: their sets are weighed by rank, the k-th
+    // least distinct weight `2k` (#inf and #sup the extremes of an int64), so that the integer machinery applies
+    // unchanged to constants, strings and functions, and no integer, an int64's extremes included, is taken for #inf
+    // or #sup; `ranks_[set]` keeps the weights in order, to map guards and values.
     constexpr void rank_weights(std::uint32_t set)
     {
       std::vector<raw_element>& elements {element_sets_[set]};

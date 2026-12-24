@@ -134,7 +134,8 @@ networkx graph to a `logical.graph` function converts it on every call, which co
 Each model is written the same way in `logical.csp` and CP-SAT (the N-queens diagonals as `all_different` with
 offsets, SEND+MORE as one linear equality, the sudoku as 27 `all_different`, the Golomb ruler with one difference
 variable per pair, `all_different` over them and one symmetry-breaking constraint); CP-SAT on one worker. Each time
-counts building the model and solving; LogicAL's best of three runs.
+counts building the model and solving; LogicAL's best of three runs. Measured on 2026-12-03, before the lazy
+clause generation of 2026-12-06.
 
 | Constraint workload | LogicAL | CP-SAT (1 worker) | speed-up |
 | --- | ---: | ---: | ---: |
@@ -152,8 +153,8 @@ counts building the model and solving; LogicAL's best of three runs.
 
 On satisfaction problems that propagation solves almost alone, LogicAL's light search beats CP-SAT's start-up
 (presolve, encoding to its SAT core). On optimisation, where CP-SAT's clause learning and lower bounds count, it is
-ahead from Golomb 8 on, and the gap grows with the instance: LogicAL has no learning, no lazy clause generation and
-no LP relaxation.
+ahead from Golomb 8 on, and the gap grows with the instance: LogicAL then had no learning, no lazy clause generation
+and no LP relaxation (it still has no LP relaxation).
 
 ## Logic
 

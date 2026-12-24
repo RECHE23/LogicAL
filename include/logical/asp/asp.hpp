@@ -6,6 +6,7 @@
 #ifndef LOGICAL_ASP_ASP_HPP
 #define LOGICAL_ASP_ASP_HPP
 
+#include "../core/core.hpp"
 #include "ground.hpp"
 #include "solve.hpp"
 #include "symbol.hpp"

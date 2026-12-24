@@ -275,6 +275,13 @@ TEST(asp_grounding_edges)
             "m(-9223372036854775808) p(-9223372036854775808)");
   EXPECT_EQ(answers("p(9223372036854775807). q :- #min{Y : p(Y)} < a."), "p(9223372036854775807) q");
   EXPECT_EQ(answers("{a}. p :- #max{9223372036854775807 : a} >= 9223372036854775807."), " | a p");
+  // So are guards: #sup lies above the largest int64, #inf below the least.
+  EXPECT_EQ(answers("{a}. q :- #min{1 : a} <= 9223372036854775807."), " | a q");
+  EXPECT_EQ(answers("{a}. q :- #min{1 : a} = 9223372036854775807."), " | a");
+  EXPECT_EQ(answers("{a}. q :- #min{1 : a} != 9223372036854775807."), "a q | q");
+  EXPECT_EQ(answers("{a}. q :- 9223372036854775807 < #min{1 : a}."), "a | q");
+  EXPECT_EQ(answers("{a}. q :- #max{1 : a} = -9223372036854775807-1."), " | a");
+  EXPECT_EQ(answers("{a}. q :- #max{1 : a} > -9223372036854775807-1."), " | a q");
   EXPECT_EQ(answers("n(1..3). p(X) :- n(X), X = #count{Y : n(Y), Y < X}."), "n(1) n(2) n(3)");
 
   EXPECT(fails_with("p(_).", "an anonymous variable in a head"));

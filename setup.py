@@ -77,8 +77,10 @@ if sys.platform == "win32":
     compile_args = ["/std:c++20", "/O2", "/EHsc", "/Zc:__cplusplus", "/utf-8", "/constexpr:steps33554432"]
     link_args = []
 else:
-    # -g0 after the interpreter's own -g: a wheel carries no debug information.
-    compile_args = ["-std=c++20", "-O2", "-g0", "-fvisibility=hidden"]
+    # -g0 after the interpreter's own -g: a wheel carries no debug information. The warnings of the C++ build, which
+    # the binding compiles clean of (narrowing included, for the 32-bit wheels).
+    compile_args = ["-std=c++20", "-O2", "-g0", "-fvisibility=hidden",
+                    "-Wall", "-Wextra", "-Wshadow", "-Wconversion", "-Wsign-conversion"]
     link_args = []
     # LOGICAL_SANITIZE=1: the extension under ASan and UBSan; -fno-sanitize-recover makes undefined behaviour stop
     # the run, where recovering prints a line and the test passes.

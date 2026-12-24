@@ -11,15 +11,23 @@ seams; LogicAL knows nothing of expressions or of any surface language.
 ## Layers
 
 ```
-            csp  ──────────┐        finite-domain variables, propagators, search, optimisation
-             │             │
-   logic ── sat           graph     terms, unification, propositional → CNF, SLD resolution; Datalog with
-                                      stratified negation and aggregates, 64-bit-checked arithmetic
-     │       │             │        CDCL satisfiability; graphs: traversal, paths, flows, matching…
-     └───────┴──── sets ───┘        finite sets over a universe, binary relations and their closures
-                    │
-                   core             dynamic_bitset, splitmix64, freeze
+      csp          asp
+       │        ┌───┴───┐
+       │        │       │
+     graph ─────┘      sat      logic      sets
+       │                │         │          │
+       └────────────────┴── core ─┴──────────┘
 ```
+
+- `csp`: finite-domain variables, propagators, search with lazy clause generation, optimisation, FlatZinc;
+- `asp`: ASP-Core-2 grounding and stable models, on `sat` (completion, loop nogoods) and `graph` (dependency
+  components);
+- `graph`: traversal, paths, spanning trees, flows, matchings, colouring, cliques;
+- `sat`: CDCL satisfiability, proofs, cardinality encodings, pseudo-Boolean constraints, MaxSAT;
+- `logic`: terms, unification, propositional logic to CNF, SLD resolution, Datalog with stratified negation and
+  aggregates, 64-bit-checked arithmetic;
+- `sets`: finite sets over a universe, binary relations and their closures, orders, combinatorics;
+- `core`: `dynamic_bitset`, the `splitmix64` generator, `freeze`, the stop flag.
 
 | Layer | Namespace | Inspired by | Oracle (fuzz) |
 | --- | --- | --- | --- |
@@ -31,21 +39,27 @@ seams; LogicAL knows nothing of expressions or of any surface language.
 | `asp` | `logical::asp` | gringo/clasp | clingo 5.8 |
 | `csp` | `logical::csp` | MiniZinc, Gecode | OR-Tools CP-SAT, python-constraint, MiniZinc |
 
-A layer includes only layers below it (`csp` may use `graph` for matchings and `sat` for clause learning later; `logic`
-uses `sat` for propositional reasoning). Each layer has one umbrella header, `include/logical/<layer>/<layer>.hpp`;
+A layer includes only the layers linked to it below (`csp` uses `graph` for matchings; `asp` uses `sat` and `graph`;
+`logic`, `sets`, `graph` and `sat` only `core`). Each layer has one umbrella header, `include/logical/<layer>/<layer>.hpp`;
 `<logical/logical.hpp>` includes them all.
 
 The ASP layer grounds a finite ASP-Core-2 subset semi-naively, component by component, and solves the ground
 program by Clark completion on the SAT solver plus loop nogoods. It covers terms and arithmetic, intervals and pools,
 normal and head-cycle-free disjunctive rules, default and classical negation, comparisons, choice rules, aggregates
-(reified as native pseudo-Boolean constraints), conditional literals, optimisation (lexicographic, by tightening bounds
-under activation literals), `#const` and `#show`; clingo is the comparative oracle. Aggregates in positive cycles and
-non-head-cycle-free disjunctions remain for later steps.
+(reified as native pseudo-Boolean constraints), conditional literals, optimisation (lexicographic: by tightening bounds
+under activation literals, or core-guided, OLL with stratification), `#const` and `#show`. `#min` and `#max` weigh
+their elements by rank, so that constants, strings and functions compare in the order of symbols with the integer
+machinery; clingo is the comparative oracle. Aggregates in positive cycles and non-head-cycle-free disjunctions remain
+for later steps.
 
 The SAT layer also exposes weighted partial MaxSAT. `wcnf` stores hard and weighted soft clauses and reads or writes
 current and legacy MaxSAT Evaluation syntax. `maxsat_solver` runs core-guided OLL with RC2-style weight stratification,
 deletion-based core minimisation, core exhaustion and lazily extended threshold counters. Formula additions stop at
 the first solve; an interrupted solve retains its lower bound and best model for a later call.
+
+Pseudo-Boolean constraints (`sum a_i l_i >= d`) are native in the CDCL solver (`solver::add_pb`): a slack counter per
+constraint, reasons and conflicts turned into clauses only when conflict analysis reads them. `pb_solver` reads OPB and
+optimises a linear objective over them; the ASP layer's aggregates are such constraints.
 
 ## The constexpr contract
 

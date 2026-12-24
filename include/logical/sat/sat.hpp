@@ -1,7 +1,8 @@
 /*!
  * \file sat.hpp
  * \brief The umbrella header of the `logical::sat` layer: literals and CNF formulas, DIMACS input and output, the CDCL
- *        solver with assumptions, cores and DRAT proofs, cardinality encodings and formula generators.
+ *        solver with assumptions, cores and DRAT proofs, cardinality encodings, pseudo-Boolean constraints and OPB
+ *        (`pb_solver`), MaxSAT and WCNF (`maxsat_solver`), and formula generators.
  */
 #ifndef LOGICAL_SAT_SAT_HPP
 #define LOGICAL_SAT_SAT_HPP

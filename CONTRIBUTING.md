@@ -47,7 +47,8 @@ make check-release  # before a release: the above and the long fuzzing
 - **A fuzz driver and campaign**: `fuzz/<layer>_driver.cpp` reads problems on standard input and writes answers;
   `fuzz/<layer>.py --seed S --iterations N --driver PATH` compares it with an oracle, checks every certificate (a model
   satisfies every clause, a matching is a matching), and prints the seed and the shrunk instance of a disagreement.
-  `make fuzz` builds every driver and runs every campaign.
+  `make fuzz` builds every driver and runs every campaign. A layer bound to Python also has `fuzz/py_<layer>.py`,
+  which compares the binding with an oracle through its API; `make fuzz-python` runs every one.
 - **Benchmarks**: `benchmarks/bench_<layer>.cpp` on `<sciforge/bench.hpp>` (`make bench`), and
   `benchmarks/bench_<layer>_compare.py --driver PATH` against the oracle (`make bench-compare`). They inform; they never
   gate.

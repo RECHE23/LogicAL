@@ -34,7 +34,7 @@ carry calendar versions and are published to PyPI as `scilang-logical`. The tabl
 | `core` | `logical` | — | `dynamic_bitset`, the `splitmix64` generator, `freeze` | exhaustive tests | available in C++ |
 | `sets` | `logical::sets` | `logical.sets` | finite sets over a universe, binary relations and their closures, combinatorics | Python `set`, itertools, brute force | available in C++ and Python |
 | `graph` | `logical::graph` | `logical.graph` | traversal, shortest paths, spanning trees, flows, matchings, colouring, cliques | networkx | available in C++ and Python |
-| `sat` | `logical::sat` | `logical.sat` | CNF, DIMACS, CDCL satisfiability, proofs | PySAT, brute force | available in C++ and Python |
+| `sat` | `logical::sat` | `logical.sat` | CNF, DIMACS, CDCL satisfiability, proofs, MaxSAT (WCNF), pseudo-Boolean constraints (OPB) | PySAT, RC2, brute force | available in C++ and Python |
 | `logic` | `logical::logic` | `logical.logic` | terms, unification, propositional logic to CNF, Datalog, SLD resolution | SWI-Prolog, truth tables, a naive fixpoint | available in C++ and Python |
 | `asp` | `logical::asp` | `logical.asp` | ASP-Core-2 grounding, stable models, choice rules, aggregates, optimisation | clingo 5.8 | available in C++ and Python (disjunction: head-cycle-free only) |
 | `csp` | `logical::csp` | `logical.csp` | finite-domain variables, propagators, search, optimisation | OR-Tools CP-SAT, python-constraint | available in C++ and Python |

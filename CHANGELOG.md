@@ -94,6 +94,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 - The ASP reader keeps a term's nesting (parentheses, arguments, `|...|`) on its own stack instead of the call stack.
   The Python binding's logic readers, already iterative, no longer run on a thread with a stack sized to the text.
+- `asp::answer_set_options` turns congruence closure off: the AND gates it finds are the rule bodies, already
+  shared. On the smallest instances of the 2015 and 2017 ASP competitions (87, a minute each) 57 are solved instead
+  of 55; QualitativeSpatialReasoning (700 000 rules) takes 15 s instead of 19.
 - `solver::add_pb`: a constraint whose coefficients below the degree sum to at most the degree is clausal (every
   satisfying set holds a literal of coefficient `d`, or all the smaller ones) and is added as clauses instead of a
   native constraint, as gates `a + b + c + d - 4y >= 0` are. On Fillomino-mini-8-0 (3.1 million such constraints)

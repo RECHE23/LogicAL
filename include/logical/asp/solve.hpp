@@ -50,15 +50,19 @@ namespace logical::asp {
 
   /*!
    * \brief The default options of the SAT solver under `answer_set_solver`: the SAT defaults (focused and stable
-   *        modes, Glucose restarts) without the ProbSAT walk at stable-mode rephasing. On `benchmarks/
-   *        bench_asp_compare.py`'s problems this takes a quarter of the time of Luby restarts (unit 60, as clasp's
-   *        ASP configurations use), thirty times less on the pigeonhole; the walk, over the completion's body
-   *        variables, costs the n-queens up to twenty times more conflicts.
+   *        modes, Glucose restarts) without the ProbSAT walk at stable-mode rephasing and without congruence
+   *        closure. On `benchmarks/bench_asp_compare.py`'s problems this takes a quarter of the time of Luby
+   *        restarts (unit 60, as clasp's ASP configurations use), thirty times less on the pigeonhole; the walk, over
+   *        the completion's body variables, costs the n-queens up to twenty times more conflicts. Congruence closure
+   *        finds the AND gates of rule bodies, which the solver already shares by their literals: on the smallest
+   *        instances of the 2015 and 2017 ASP competitions it solved two fewer within a minute, and on a program of
+   *        700 000 rules (QualitativeSpatialReasoning) it took 4 of its 19 s.
    */
   [[nodiscard]] constexpr sat::solver_options answer_set_options() noexcept
   {
     sat::solver_options o {};
-    o.walk = false;
+    o.walk       = false;
+    o.congruence = false;
     return o;
   }
 

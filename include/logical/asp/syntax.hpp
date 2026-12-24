@@ -1492,6 +1492,9 @@ namespace logical::asp {
       if (is(",")) {
         advance();
         f.trailing_comma = true;
+        if (is(")") && !program_.symbols_.name(f.name).empty()) {
+          fail("expected a term"); // as gringo: a trailing comma only in a tuple, `(t,)`
+        }
         return !is(")");
       }
       if (is(";")) {

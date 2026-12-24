@@ -10,7 +10,10 @@ The solver parses and grounds once, then either enumerates answer sets or optimi
     best = asp.Solver("1 {a; b} 1. #minimize { 1@1,a; 2@1,b }.").optimum(strategy="linear")
     best.answer, best.costs, best.priorities, best.optimal
 
-Long parsing, grounding and solving calls run without the GIL and answer Ctrl-C. A syntax error raises
+Long parsing, grounding and solving calls run without the GIL and answer Ctrl-C; :meth:`Solver.interrupt` stops a
+search from another thread. :attr:`Solver.status` tells an exhausted search (``"unsatisfiable"``) from one stopped by
+its budget or an interrupt (``"unknown"``); the one-call :func:`answer_sets` and :func:`optimum` raise
+:class:`BudgetExhausted` for the latter. A syntax error raises
 :class:`ParseError` (a ``SyntaxError`` with line and column); an unsafe rule or unsupported non-head-cycle-free
 disjunction raises ``ValueError``; a grounding beyond `max_size` raises :class:`GroundingError`.
 """
@@ -18,8 +21,9 @@ from typing import NamedTuple
 import operator as _operator
 
 from logical import _logical
+from logical.sat import BudgetExhausted
 
-__all__ = ["ParseError", "GroundingError", "Stats", "Optimum", "Solver", "answer_sets", "optimum"]
+__all__ = ["ParseError", "GroundingError", "BudgetExhausted", "Stats", "Optimum", "Solver", "answer_sets", "optimum"]
 
 _STRATEGIES = {"linear": 0, "core_guided": 1}
 _STATUSES = ("satisfiable", "unsatisfiable", "unknown")
@@ -122,11 +126,12 @@ _logical.asp_set_types(ParseError, GroundingError)
 class Solver:
     """An ASP solver over one source text (parsed and grounded at construction)."""
 
-    __slots__ = ("_native", "_mode")
+    __slots__ = ("_native", "_mode", "_status")
 
     def __init__(self, text, *, max_size=1 << 23):
         self._native = _logical.asp_solver(_text(text, "text"), _count(max_size, "max_size"))
         self._mode = None
+        self._status = None
 
     def _enter_mode(self, mode):
         if self._mode is None:
@@ -144,8 +149,9 @@ class Solver:
 
         Args:
             limit: The number of answer sets to produce (None: all).
-            max_conflicts: The per-call conflict budget for each `next()` step (None or -1: no limit). A step that
-                returns unknown ends the generator.
+            max_conflicts: The conflict budget of each answer set's search (None or -1: no limit). One that runs out
+                ends the generator with :attr:`status` ``"unknown"``, as does :meth:`interrupt`; a new generator
+                carries on the search.
         """
         self._enter_mode("enumerate")
         if limit is not None:
@@ -153,17 +159,17 @@ class Solver:
         budget = _max_conflicts(max_conflicts)
         produced = 0
         while limit is None or produced < limit:
-            status = _status(self._native.next(budget))
+            self._status = status = _status(self._native.next(budget))
             if status != "satisfiable":
                 return  # no more answer sets, or the budget ran out
             produced += 1
             yield frozenset(self._native.answer())
 
     def optimum(self, *, strategy="linear", max_conflicts=None):
-        """The best answer set under the objective, or None when no answer set exists (or none was found before a
-        budget ran out)."""
+        """The best answer set under the objective, or None when no answer set exists (:attr:`status`
+        ``"unsatisfiable"``) or none was found before the budget ran out or :meth:`interrupt` (``"unknown"``)."""
         self._enter_mode("optimise")
-        status = _status(self._native.minimise(_strategy(strategy), _max_conflicts(max_conflicts)))
+        self._status = status = _status(self._native.minimise(_strategy(strategy), _max_conflicts(max_conflicts)))
         if status == "unsatisfiable":
             return None
         if status == "unknown" and self.stats.answers == 0:
@@ -172,16 +178,48 @@ class Solver:
                        bool(self._native.optimal()))
 
     @property
+    def status(self):
+        """The last search's answer: ``"satisfiable"``, ``"unsatisfiable"`` (no further answer set), ``"unknown"``
+        (out of budget or interrupted), or None before any search."""
+        return self._status
+
+    def interrupt(self):
+        """Stop a search running in another thread: it ends with :attr:`status` ``"unknown"``. Later searches stop at
+        once, too, until :meth:`clear_interrupt`."""
+        self._native.interrupt()
+
+    def clear_interrupt(self):
+        """Let searches run again after :meth:`interrupt`."""
+        self._native.clear_interrupt()
+
+    @property
     def stats(self):
         """The work counters."""
         return Stats(*self._native.stats())
 
 
 def answer_sets(text, *, max_size=1 << 23, limit=None, max_conflicts=None):
-    """Every answer set of `text` as a list of frozensets."""
-    return list(Solver(text, max_size=max_size).answer_sets(limit=limit, max_conflicts=max_conflicts))
+    """Every answer set of `text` (the first `limit`) as a list of frozensets.
+
+    Raises:
+        BudgetExhausted: The search for one ran out of its `max_conflicts`.
+    """
+    solver = Solver(text, max_size=max_size)
+    found = list(solver.answer_sets(limit=limit, max_conflicts=max_conflicts))
+    if solver.status == "unknown":
+        raise BudgetExhausted(f"answer set {len(found) + 1} not decided within {max_conflicts} conflicts")
+    return found
 
 
 def optimum(text, *, max_size=1 << 23, strategy="linear", max_conflicts=None):
-    """The objective's best answer set, or None when there is no answer set (or none found within the budget)."""
-    return Solver(text, max_size=max_size).optimum(strategy=strategy, max_conflicts=max_conflicts)
+    """The objective's best answer set (``optimal`` False when the budget ran out first), or None when there is no
+    answer set.
+
+    Raises:
+        BudgetExhausted: The budget ran out before a first answer set.
+    """
+    solver = Solver(text, max_size=max_size)
+    best = solver.optimum(strategy=strategy, max_conflicts=max_conflicts)
+    if best is None and solver.status == "unknown":
+        raise BudgetExhausted(f"no answer set within {max_conflicts} conflicts")
+    return best

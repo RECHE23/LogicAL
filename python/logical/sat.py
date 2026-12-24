@@ -34,7 +34,8 @@ _RESTARTS = {"glucose": False, "luby": True}
 
 
 class BudgetExhausted(Exception):
-    """:func:`solve` ran out of its conflict budget before an answer."""
+    """A one-call function (:func:`solve`, :func:`logical.asp.answer_sets`, :func:`logical.asp.optimum`) ran out of
+    its conflict budget before an answer."""
 
 
 def _clauses_of(formula):

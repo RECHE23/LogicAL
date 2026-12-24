@@ -63,7 +63,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   prove, finds a model for 205 instances against 183 and the better objective on 93 against 74.
 - **Python ASP binding** (`logical.asp`): stable-model enumeration and optimisation over ASP-Core-2 text via
   `Solver`, `answer_sets` and `optimum`, with `ParseError` (line/column), `GroundingError` (`max_size` exceeded),
-  clingo cross-check tests and Ctrl-C interruption of parsing, grounding and solving.
+  clingo cross-check tests and Ctrl-C interruption of parsing, grounding and solving. `Solver.status` tells an
+  exhausted search from one stopped by its budget or by `Solver.interrupt()` (from another thread); the one-call
+  `answer_sets` and `optimum` raise `BudgetExhausted` (the one of `logical.sat`) instead of answering as if there were
+  no answer set. Enumeration runs on the calling thread in steps of 16 384 conflicts (4 096 answer sets in 0.05 s
+  instead of 0.26 s, one thread no longer started for each); grounding and optimisation, which cannot resume, run on a
+  thread with an 8 MiB stack (a POSIX thread's default is 128 KiB on musl, 512 KiB on macOS).
 - **Native pseudo-Boolean propagation** (`solver::add_pb`): the CDCL solver keeps `sum a_i l_i >= d` as such, with
   a slack counter per constraint, instead of encoding it. Reasons and conflicts become clauses only when conflict
   analysis reads them, so learning stays clausal. `pb_solver` uses it by default (`pb_encoding_options::native`;
@@ -117,6 +122,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Fixed
 
+- `asp`: a trailing comma is read only in a tuple, as gringo does (`p(1,)` is a syntax error, `(1,)` a tuple), and
+  the extremes of an int64 are integers in `#min` and `#max`, no longer taken for `#inf` and `#sup`
+  (`#min{Y : p(Y)}` over `p(9223372036854775807)` was `#sup`). The core-guided optimisation keeps, among answer sets
+  of equal cost at a priority, the one cheapest at the priorities below.
 - `asp`: a deeply nested term (`p((((...))))` or `f(f(...))`, a few thousand levels) overflowed the call stack while
   being read; 100 000 levels now read on a 1 MiB stack.
 - README and MISRA.md: the release and PyPI status, the layer diagram (drawn from the actual includes), and the

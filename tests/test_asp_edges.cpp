@@ -84,6 +84,11 @@ TEST(asp_choice_and_objective_syntax)
   EXPECT(fails_with("p :- {1 < #count{1 : a}}.", "an aggregate is not allowed here"));
   EXPECT(fails_with("p :- {1 < 2}.", "expected a literal"));
   EXPECT(fails_with("p(,).", "expected a term"));
+  // As gringo, a trailing comma only in a tuple.
+  EXPECT(fails_with("p(1,).", "expected a term"));
+  EXPECT(fails_with("p(1,2,).", "expected a term"));
+  EXPECT(fails_with("p(f(1,)).", "expected a term"));
+  EXPECT_EQ(answers("p((1,)). q((1,2,))."), "p((1,)) q((1,2))");
   EXPECT(fails_with("p(X) :- X = 1;2.", "expected an atom"));
   for (const std::string_view text : {"p :- #count{(1;2) : a}.", "#minimize{(1;2) : a}.", "p(f(1;2)).",
                                       "p :- q(f(1;2)).", "p :- X = (1;2), q(X).", "p :- (1;2) < 3.", ":- (1;2).",
@@ -264,6 +269,12 @@ TEST(asp_grounding_edges)
   // Assignments from #min and #max, empty included.
   EXPECT_EQ(answers("{a}. p(X) :- X = #min{3 : a; 5 : b}. {b}."), "a b p(3) | a p(3) | b p(5) | p(#sup)");
   EXPECT_EQ(answers("{a}. p(X) :- X = #max{3 : a; 5 : b}. {b}."), "a b p(5) | a p(3) | b p(5) | p(#inf)");
+  // The extremes of an int64 are integers, not #inf and #sup (clingo's integers are 32-bit: no comparison).
+  EXPECT_EQ(answers("p(9223372036854775807). m(X) :- X = #min{Y : p(Y)}."), "m(9223372036854775807) p(9223372036854775807)");
+  EXPECT_EQ(answers("p(-9223372036854775807-1). m(X) :- X = #max{Y : p(Y)}."),
+            "m(-9223372036854775808) p(-9223372036854775808)");
+  EXPECT_EQ(answers("p(9223372036854775807). q :- #min{Y : p(Y)} < a."), "p(9223372036854775807) q");
+  EXPECT_EQ(answers("{a}. p :- #max{9223372036854775807 : a} >= 9223372036854775807."), " | a p");
   EXPECT_EQ(answers("n(1..3). p(X) :- n(X), X = #count{Y : n(Y), Y < X}."), "n(1) n(2) n(3)");
 
   EXPECT(fails_with("p(_).", "an anonymous variable in a head"));

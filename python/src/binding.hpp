@@ -20,6 +20,10 @@
 
 #include <logical/core/stop.hpp>
 
+#if !defined(_WIN32)
+#include <pthread.h>
+#endif
+
 #include <atomic>
 #include <algorithm>
 #include <chrono>
@@ -28,12 +32,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -427,53 +433,126 @@ namespace logical_binding {
   }
 
   /*!
+   * A thread running `body` on a stack of `stack_size` bytes: a POSIX thread's default is 128 KiB on musl and 512 KiB on
+   * macOS, below the 1 MiB the tests run in (`make test-small-stack`). On Windows a std::thread, whose stack is the
+   * executable's (2 MB for python.exe).
+   */
+  class worker_thread
+  {
+  public:
+
+    static constexpr std::size_t stack_size {std::size_t {8} << 20U}; // reserved, committed as used
+
+    explicit worker_thread(std::function<void()> body) : body_ {std::move(body)}
+    {
+#if defined(_WIN32)
+      thread_ = std::thread {body_};
+#else
+      pthread_attr_t attributes;
+      int            error {pthread_attr_init(&attributes)};
+      if (error == 0) {
+        error = pthread_attr_setstacksize(&attributes, stack_size);
+        if (error == 0) {
+          error = pthread_create(&thread_, &attributes, &run, this);
+        }
+        static_cast<void>(pthread_attr_destroy(&attributes));
+      }
+      if (error != 0) {
+        throw std::system_error {error, std::generic_category(), "cannot start a thread"};
+      }
+#endif
+    }
+
+    worker_thread(const worker_thread&)            = delete;
+    worker_thread& operator=(const worker_thread&) = delete;
+    worker_thread(worker_thread&&)                 = delete;
+    worker_thread& operator=(worker_thread&&)      = delete;
+
+    ~worker_thread()
+    {
+#if defined(_WIN32)
+      thread_.join();
+#else
+      static_cast<void>(pthread_join(thread_, nullptr));
+#endif
+    }
+
+  private:
+
+#if !defined(_WIN32)
+    static void* run(void* self)
+    {
+      static_cast<worker_thread*>(self)->body_();
+      return nullptr;
+    }
+
+#endif
+
+    std::function<void()> body_;
+#if defined(_WIN32)
+    std::thread thread_;
+#else
+    pthread_t thread_ {};
+#endif
+  };
+
+  /*!
    * Runs `body(stop)` (C++ alone: it touches no Python object) so that Ctrl-C stops it. When `release` holds, on a
-   * thread of its own, while this one, the GIL released, wakes every `interval` to look for a signal: one sets the stop
-   * flag, `body` returns early, and the signal's exception (KeyboardInterrupt) is raised. Else here, without a flag.
-   * For a search that cannot resume, unlike those run in slices.
+   * thread of its own (a `worker_thread`), while this one, the GIL released, wakes every `interval` to look for a
+   * signal: one sets the stop flag, `body` returns early, and the signal's exception (KeyboardInterrupt) is raised. An
+   * `external` flag set (an `interrupt()` from another thread) stops `body` too, without an exception. Else here, with
+   * `external` alone. For a search that cannot resume, unlike those run in slices.
    */
   template <class F>
-  auto interruptible(bool release,
-                     F&&  body) -> decltype(body(logical::stop_flag
+  auto interruptible(bool                     release,
+                     F&&                      body,
+                     const std::atomic<bool>* external = nullptr) -> decltype(body(logical::stop_flag
   {
   }))
   {
     if (!release) {
-      return std::forward<F>(body)(nullptr);
+      return std::forward<F>(body)(external);
     }
     using result_type = decltype(body(logical::stop_flag {}));
-    constexpr std::chrono::milliseconds interval {50};
-    std::atomic<bool>                   stop     {false};
+    constexpr std::chrono::milliseconds interval {10};
+    std::atomic<bool>                   stop     {external != nullptr && external->load(std::memory_order_acquire)};
     std::optional<result_type>          result;
     std::exception_ptr                  failure;
     std::mutex                          guard;
     std::condition_variable             finished;
-    bool                                done   {false};
-    std::thread                         worker {[&] {
-                                                  try {
-                                                    result.emplace(body(&stop));
-                                                  }
-                                                  catch (...) {
-                                                    failure = std::current_exception();
-                                                  }
-                                                  const std::lock_guard<std::mutex> lock {guard};
-                                                  done = true;
-                                                  finished.notify_one();
-                                                }};
-    bool interrupted {false};
-    bool over        {false};
-    while (!over) {
-      {
-        const sb::scoped_gil_release unlocked {true};
-        std::unique_lock<std::mutex> lock     {guard};
-        over = finished.wait_for(lock, interval, [&] { return done; });
+    bool                                done        {false};
+    bool                                interrupted {false};
+    {
+      const worker_thread worker {[&] {
+                                    try {
+                                      result.emplace(body(&stop));
+                                    }
+                                    catch (...) {
+                                      failure = std::current_exception();
+                                    }
+                                    const std::lock_guard<std::mutex> lock {guard};
+                                    done = true;
+                                    finished.notify_one();
+                                  }};
+      bool over {false};
+      while (!over) {
+        {
+          const sb::scoped_gil_release unlocked {true};
+          std::unique_lock<std::mutex> lock     {guard};
+          over = finished.wait_for(lock, interval, [&] { return done; });
+        }
+        if (over) {
+          break;
+        }
+        if (external != nullptr && external->load(std::memory_order_acquire)) {
+          stop.store(true, std::memory_order_relaxed);
+        }
+        if (!interrupted && PyErr_CheckSignals() != 0) {
+          interrupted = true; // the exception is set; the body stops at its next look at the flag
+          stop.store(true, std::memory_order_relaxed);
+        }
       }
-      if (!over && !interrupted && PyErr_CheckSignals() != 0) {
-        interrupted = true; // the exception is set; the body stops at its next look at the flag
-        stop.store(true, std::memory_order_relaxed);
-      }
-    }
-    worker.join();
+    } // joined
     if (interrupted) {
       throw sb::error_already_set {};
     }
@@ -527,8 +606,8 @@ namespace logical_binding {
     {
       if (busy_.exchange(true, std::memory_order_acquire)) {
         PyThreadState* const state {PyEval_SaveThread()};
-        while (busy_.exchange(true, std::memory_order_acquire)) {
-          std::this_thread::yield();
+        while (busy_.load(std::memory_order_relaxed) || busy_.exchange(true, std::memory_order_acquire)) {
+          std::this_thread::yield(); // read, and try the exchange only once free: no cache-line ping-pong
         }
         PyEval_RestoreThread(state);
       }

@@ -2434,6 +2434,13 @@ namespace logical::asp {
                                                       }
                                                       else {
                                                         weight = symbols_.value(terms.front());
+                                                        // The extremes of an int64 stand for #inf and #sup: a #min or #max
+                                                        // weighs a set holding one by rank, to tell them apart.
+                                                        if ((function == aggregate_function::min || function == aggregate_function::max)
+                                                            && (weight == std::numeric_limits<std::int64_t>::min()
+                                                                || weight == std::numeric_limits<std::int64_t>::max())) {
+                                                          ranked = true;
+                                                        }
                                                       }
                                                     }
                                                     add(tuple, weight, body_of(e.condition, plans.nested[k], frames));

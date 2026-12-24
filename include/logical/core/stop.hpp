@@ -1,3 +1,7 @@
+/*!
+ * \file stop.hpp
+ * \brief The stop flag every long search polls, so that another thread (a Ctrl-C handler, a time limit) can end it.
+ */
 #ifndef LOGICAL_CORE_STOP_HPP
 #define LOGICAL_CORE_STOP_HPP
 

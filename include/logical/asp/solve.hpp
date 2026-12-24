@@ -27,7 +27,6 @@
 #include <cstdint>
 #include <span>
 #include <stdexcept>
-#include <functional>
 #include <limits>
 #include <string>
 #include <tuple>
@@ -603,7 +602,7 @@ namespace logical::asp {
             return s;
           }
           if (s == status::satisfiable) {
-            if (costs_[level] <= best_costs[level]) {
+            if (costs_ < best_costs) { // the levels above are fixed: ties at this one go to the levels below
               best_model = model_;
               best_costs = costs_;
             }

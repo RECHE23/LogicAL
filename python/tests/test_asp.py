@@ -81,7 +81,7 @@ class TestOptimisation(unittest.TestCase):
         text = _queen_program(7)
         best = None
         for budget in (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048):
-            trial = asp.optimum(text, max_conflicts=budget)
+            trial = asp.Solver(text).optimum(max_conflicts=budget)
             if trial is not None and not trial.optimal:
                 best = trial
                 break
@@ -155,7 +155,107 @@ class TestAgainstClingo(unittest.TestCase):
             self.assertEqual(ours, oracle, text)
 
 
+_PIGEONS = """
+    pigeon(1..11).
+    hole(1..10).
+    1 { in(P,H) : hole(H) } 1 :- pigeon(P).
+    :- in(P,H), in(P2,H), P < P2.
+    #show in/2.
+"""
+
+
+class TestStatusAndBudget(unittest.TestCase):
+    def test_status_tells_exhausted_from_unknown(self):
+        s = asp.Solver("{a}.")
+        self.assertIsNone(s.status)
+        self.assertEqual(len(list(s.answer_sets())), 2)
+        self.assertEqual(s.status, "unsatisfiable")
+        hard = asp.Solver(_PIGEONS)
+        self.assertEqual(list(hard.answer_sets(max_conflicts=50)), [])
+        self.assertEqual(hard.status, "unknown")
+        self.assertEqual(list(hard.answer_sets(max_conflicts=0)), [])
+        self.assertEqual(hard.status, "unknown")
+
+    def test_budget_resumes(self):
+        s = asp.Solver(_queen_program(6))
+        found = []
+        while s.status != "unsatisfiable":
+            found.extend(s.answer_sets(max_conflicts=3))
+        self.assertEqual(len(found), 4)
+
+    def test_helpers_raise_budget_exhausted(self):
+        self.assertIs(asp.BudgetExhausted, logical.sat.BudgetExhausted)
+        with self.assertRaises(asp.BudgetExhausted):
+            asp.answer_sets(_PIGEONS, max_conflicts=50)
+        with self.assertRaises(asp.BudgetExhausted):
+            asp.optimum(_PIGEONS + "#minimize { 1,P,H : in(P,H) }.", max_conflicts=50)
+        self.assertIsNone(asp.optimum("a. :- a."))
+        self.assertEqual(asp.answer_sets("a. :- a.", max_conflicts=5), [])
+
+    def test_optimum_status(self):
+        s = asp.Solver("a. :- a.")
+        self.assertIsNone(s.optimum())
+        self.assertEqual(s.status, "unsatisfiable")
+        s = asp.Solver("{a}. #minimize { 1 : a }.")
+        self.assertIsNotNone(s.optimum(strategy="core_guided"))
+        self.assertEqual(s.status, "satisfiable")
+
+    def test_many_answer_sets(self):
+        atoms = ";".join(f"a{k}" for k in range(12))
+        self.assertEqual(len(asp.answer_sets("{" + atoms + "}.")), 4096)
+
+
 class TestInterruptAndSurface(unittest.TestCase):
+    def _interrupt_soon(self, solver):
+        timer = threading.Timer(0.2, solver.interrupt)
+        timer.start()
+        return timer
+
+    def test_interrupt_enumeration(self):
+        s = asp.Solver(_PIGEONS)
+        timer = self._interrupt_soon(s)
+        start = time.monotonic()
+        try:
+            self.assertEqual(list(s.answer_sets()), [])
+        finally:
+            timer.cancel()
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual(s.status, "unknown")
+        self.assertEqual(list(s.answer_sets()), [])  # stays interrupted
+        before = s.stats.conflicts
+        s.clear_interrupt()
+        self.assertEqual(list(s.answer_sets(max_conflicts=100)), [])
+        self.assertGreaterEqual(s.stats.conflicts - before, 100)
+
+    def test_interrupt_optimisation(self):
+        for strategy in ("linear", "core_guided"):
+            s = asp.Solver(_PIGEONS + "#minimize { 1,P,H : in(P,H) }.")
+            timer = self._interrupt_soon(s)
+            start = time.monotonic()
+            try:
+                self.assertIsNone(s.optimum(strategy=strategy))
+            finally:
+                timer.cancel()
+            self.assertLess(time.monotonic() - start, 5)
+            self.assertEqual(s.status, "unknown")
+
+    def test_interrupt_before_optimisation(self):
+        s = asp.Solver(_PIGEONS + "#minimize { 1,P,H : in(P,H) }.")
+        s.interrupt()
+        self.assertIsNone(s.optimum())
+        self.assertEqual(s.status, "unknown")
+
+    def test_ctrl_c_stops_optimisation(self):
+        timer = threading.Timer(0.2, _thread.interrupt_main)
+        start = time.monotonic()
+        timer.start()
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                asp.optimum(_PIGEONS + "#minimize { 1,P,H : in(P,H) }.")
+        finally:
+            timer.cancel()
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_ctrl_c_stops_solving(self):
         text = """
             pigeon(1..11).
@@ -178,10 +278,13 @@ class TestInterruptAndSurface(unittest.TestCase):
         for name in asp.__all__:
             self.assertTrue(hasattr(asp, name), name)
         self.assertIs(logical.asp, asp)
+        self.assertTrue({"asp", "sat", "get_include"} <= set(dir(logical)))
         here = os.path.dirname(asp.__file__)
         with open(os.path.join(here, "asp.pyi"), encoding="utf-8") as file:
             stub = ast.parse(file.read())
         declared = {node.name for node in stub.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+        declared |= {alias.asname or alias.name for node in stub.body if isinstance(node, ast.ImportFrom)
+                     for alias in node.names}
         self.assertTrue(set(asp.__all__) <= declared)
 
     def test_docstring_example(self):

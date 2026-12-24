@@ -14,8 +14,7 @@ of any surface language; the tools built on top of it own those.
 
 ## Status
 
-LogicAL is young: its core and five established layers are written, tested and fuzzed in C++, with ASP (`asp`, on top of
-`sat` and `graph`) under development as the sixth layer. The five established layers are also bound to Python. Releases
+LogicAL is young: its core and six layers are written, tested and fuzzed in C++, and bound to Python. Releases
 carry calendar versions and are published to PyPI as `scilang-logical`. The table below says what each layer holds; the
 [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md) says what each release adds.
 

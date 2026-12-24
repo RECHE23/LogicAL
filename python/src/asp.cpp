@@ -4,6 +4,7 @@
 
 #include <logical/asp/asp.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -120,15 +121,23 @@ namespace logical_binding {
       }
     }
 
+    /*!
+     * A solver, the flag keeping it to one call at a time (`busy`), the one another thread sets to stop its searches
+     * (`interrupted`), and whether its searches release the GIL (`release`, for a program past a few hundred atoms and
+     * rules: a release costs microseconds, and up to the switch interval when another thread holds the GIL).
+     */
     struct asp_box
     {
       la::answer_set_solver solver;
-      std::atomic<bool>     busy {false};
+      bool                  release     {false};
+      std::atomic<bool>     busy        {false};
+      std::atomic<bool>     interrupted {false};
 
-      explicit asp_box(la::answer_set_solver s) : solver {std::move(s)}
+      asp_box(la::answer_set_solver s,
+              bool                  r) : solver {std::move(s)}, release {r}
       {}
 
-      asp_box(asp_box&& other) noexcept : solver {std::move(other.solver)}
+      asp_box(asp_box&& other) noexcept : solver {std::move(other.solver)}, release {other.release}
       {}
 
       asp_box(const asp_box&)            = delete;
@@ -145,30 +154,52 @@ namespace logical_binding {
                                                const std::uint64_t size_limit {
                                                  static_cast<std::uint64_t>(read_count(max_size, "max_size", largest_count))};
                                                const std::string source {text};
+                                               bool                  release {false};
                                                la::answer_set_solver solver {interruptible(true, [&](logical::stop_flag stop) {
                                                                                              const la::program p {source};
                                                                                              la::grounding_options options;
                                                                                              options.max_size = size_limit;
                                                                                              options.stop     = stop;
-                                                                                             return la::answer_set_solver {la::ground(p, options)};
+                                                                                             la::ground_program g {la::ground(p, options)};
+                                                                                             release = g.atom_count() + g.rules().size() >= 256;
+                                                                                             return la::answer_set_solver {std::move(g)};
                                                                                            })};
-                                               return sb::class_wrap<asp_box>(asp_box {std::move(solver)});
+                                               return sb::class_wrap<asp_box>(asp_box {std::move(solver), release});
                                              });
                         });
     }
 
+    //! The conflicts one `next` runs between two looks at the outside world (Ctrl-C, `interrupt()`, the budget).
+    constexpr std::uint64_t conflicts_per_step {std::uint64_t {1} << 14U};
+
+    // On this thread, in steps: `next` carries on after an unknown answer, so no thread is started per answer set.
     PyObject* solver_next(asp_box&  self,
                           PyObject* max_conflicts)
     {
       return translated([&] {
-                          const exclusive   lock {self.busy, "the answer-set solver"};
-                          const std::uint64_t budget {read_conflict_budget(max_conflicts, "max_conflicts")};
-                          const ls::status answer {
-                            asp_checked([&] {
-                                          return interruptible(true, [&](logical::stop_flag stop) {
-                                                                 return self.solver.next(stop, budget);
-                                                               });
-                                        })};
+                          const exclusive lock {self.busy, "the answer-set solver"};
+                          std::uint64_t   left {read_conflict_budget(max_conflicts, "max_conflicts")};
+                          ls::status      answer {ls::status::unknown};
+                          while (true) {
+                            const std::uint64_t step {left == ls::unlimited ? conflicts_per_step : std::min(left, conflicts_per_step)};
+                            const std::uint64_t before {self.solver.sat_statistics().conflicts};
+                            answer = asp_checked([&] {
+                                                   return without_gil(self.release, [&] { return self.solver.next(&self.interrupted, step); });
+                                                 });
+                            if (answer != ls::status::unknown || self.interrupted.load(std::memory_order_acquire)) {
+                              break;
+                            }
+                            if (left != ls::unlimited) {
+                              const std::uint64_t spent {self.solver.sat_statistics().conflicts - before};
+                              left = spent >= left ? 0 : left - spent;
+                              if (left == 0) {
+                                break;
+                              }
+                            }
+                            if (PyErr_CheckSignals() != 0) {
+                              throw sb::error_already_set {}; // Ctrl-C: a later next() carries on the search
+                            }
+                          }
                           return new_uint(static_cast<unsigned long long>(answer)).release();
                         });
     }
@@ -185,10 +216,22 @@ namespace logical_binding {
                             asp_checked([&] {
                                           return interruptible(true, [&](logical::stop_flag stop) {
                                                                  return self.solver.minimise(stop, budget, how);
-                                                               });
+                                                               }, &self.interrupted);
                                         })};
                           return new_uint(static_cast<unsigned long long>(answer)).release();
                         });
+    }
+
+    PyObject* solver_interrupt(asp_box& self)
+    {
+      self.interrupted.store(true, std::memory_order_release);
+      Py_RETURN_NONE;
+    }
+
+    PyObject* solver_clear_interrupt(asp_box& self)
+    {
+      self.interrupted.store(false, std::memory_order_release);
+      Py_RETURN_NONE;
     }
 
     PyObject* solver_answer(asp_box& self)
@@ -248,6 +291,9 @@ namespace logical_binding {
                        "2 unknown.")
     .def<&solver_minimise>("minimise", "minimise(strategy, max_conflicts) -> int\nOptimises once: strategy 0 linear, "
                            "1 core-guided; 0 satisfiable, 1 unsatisfiable, 2 unknown.")
+    .def<&solver_interrupt>("interrupt", "interrupt()\nStops a search running in another thread (it answers unknown) "
+                            "and every later one, until clear_interrupt().")
+    .def<&solver_clear_interrupt>("clear_interrupt", "clear_interrupt()\nLets searches run again after interrupt().")
     .def<&solver_answer>("answer", "answer() -> list[str]\nThe shown atoms of the current answer set.")
     .def<&solver_costs>("costs", "costs() -> list[int]\nThe current answer set's costs, highest priority first.")
     .def<&solver_priorities>("priorities", "priorities() -> list[int]\nThe objective priorities, highest first.")

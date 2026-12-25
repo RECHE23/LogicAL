@@ -7,6 +7,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+## 2026.12.6 — 2026-12-25
+
 ### Added
 
 - **Parallel SAT portfolio** (`logical::sat::portfolio`, `logical::race`): several solvers decide the same clauses on

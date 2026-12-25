@@ -16,6 +16,9 @@
 #ifndef LOGICAL_ASP_SYNTAX_HPP
 #define LOGICAL_ASP_SYNTAX_HPP
 
+#include "../core/error.hpp"
+#include "../core/stop.hpp"
+#include "../core/text.hpp"
 #include "symbol.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -29,42 +32,13 @@
 
 namespace logical::asp {
 
-  /*!
-   * \brief A syntax error, with its place in the source.
-   */
-  class parse_error : public std::invalid_argument
+  //! \brief A syntax error in an ASP program, at a line and a column (see `logical::parse_error`, the base of every
+  //!        layer's).
+  class parse_error : public ::logical::parse_error
   {
   public:
 
-    /*!
-     * \brief An error at `line`, `column`.
-     * \param message What is wrong.
-     * \param line    The line, from 1.
-     * \param column  The column, from 1, in bytes.
-     */
-    parse_error(const std::string& message,
-                std::size_t        line,
-                std::size_t        column)
-      : std::invalid_argument("line " + std::to_string(line) + ", column " + std::to_string(column) + ": " + message),
-        line_ {line}, column_ {column}
-    {}
-
-    //! \brief The line of the error, from 1.
-    [[nodiscard]] std::size_t line() const noexcept
-    {
-      return line_;
-    }
-
-    //! \brief The column of the error, from 1.
-    [[nodiscard]] std::size_t column() const noexcept
-    {
-      return column_;
-    }
-
-  private:
-
-    std::size_t line_;
-    std::size_t column_;
+    using ::logical::parse_error::parse_error;
   };
 
   //! \brief The operation of a term node.
@@ -244,18 +218,26 @@ namespace logical::asp {
 
     /*!
      * \brief A program read from `source`.
+     * \param source The text.
+     * \param stop   A stop flag polled every 1024 statements, or nullptr.
      * \throws parse_error On a syntax error.
+     * \throws std::runtime_error When `stop` is raised (as a stopped grounding).
      */
-    constexpr explicit program(std::string_view source)
+    constexpr explicit program(std::string_view source,
+                               stop_flag        stop = nullptr)
     {
-      consult(source);
+      consult(source, stop);
     }
 
     /*!
      * \brief Adds the statements of `source`.
+     * \param source The text.
+     * \param stop   A stop flag polled every 1024 statements, or nullptr.
      * \throws parse_error On a syntax error, or a construct this reader does not know.
+     * \throws std::runtime_error When `stop` is raised (the statements read before it are kept).
      */
-    constexpr void consult(std::string_view source);
+    constexpr void consult(std::string_view source,
+                           stop_flag        stop = nullptr);
 
     /*!
      * \brief Sets the constant `name` to `value`, overriding any `#const` of the program (as `clingo -c`).
@@ -475,7 +457,7 @@ namespace logical::asp {
           }
           if (!found) {
             if (std::string_view {"(),;.:|{}[]@+-*/\\<>=!"}.find(c) == std::string_view::npos) {
-              fail(std::string {"unexpected character '"} + c + "'", t);
+              fail("unexpected character " + quoted_character(c), t);
             }
             ++at_;
           }
@@ -560,9 +542,12 @@ namespace logical::asp {
     }
 
     //! \brief Reads every statement.
-    constexpr void read_all()
+    constexpr void read_all(stop_flag stop)
     {
-      while (current_.kind != detail::token_kind::end) {
+      for (std::uint64_t statements {0}; current_.kind != detail::token_kind::end; ++statements) {
+        if ((statements & 1023U) == 1023U && stop_requested(stop)) {
+          throw std::runtime_error("logical::asp: parsing stopped");
+        }
         statement();
       }
     }
@@ -1580,10 +1565,11 @@ namespace logical::asp {
     symbol                                                                         pool_root_ {no_symbol};
   };
 
-  constexpr void program::consult(std::string_view source)
+  constexpr void program::consult(std::string_view source,
+                                  stop_flag        stop)
   {
     reader r {*this, source};
-    r.read_all();
+    r.read_all(stop);
   }
 
   constexpr void program::define(std::string_view name,

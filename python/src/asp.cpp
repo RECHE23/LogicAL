@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -77,7 +78,7 @@ namespace logical_binding {
       }
       catch (const la::parse_error& error) {
         const asp_types& t     {ready_types()};
-        const ref        value {checked(Py_BuildValue("(s(zKKz))", error.what(), nullptr,
+        const ref        value {checked(Py_BuildValue("(N(zKKz))", checked(message_text(error.what())).release(), nullptr,
                                                       static_cast<unsigned long long>(error.line()),
                                                       static_cast<unsigned long long>(error.column()), nullptr))};
         const ref        instance {checked(PyObject_CallObject(t.parse_error, value.get()))};
@@ -111,13 +112,14 @@ namespace logical_binding {
       return static_cast<std::uint64_t>(value);
     }
 
-    //! The optimisation strategy a Python caller names: 0 linear, 1 core-guided.
-    la::optimisation read_optimisation(PyObject* object)
+    //! The optimisation strategy a Python caller names: 0 linear, 1 core-guided, 2 both raced (`race`, no strategy).
+    std::optional<la::optimisation> read_optimisation(PyObject* object)
     {
       switch (read_integer(object, "strategy")) {
         case 0: return la::optimisation::linear;
         case 1: return la::optimisation::core_guided;
-        default: raise(PyExc_ValueError, "strategy must be 0 (linear) or 1 (core_guided)");
+        case 2: return std::nullopt;
+        default: raise(PyExc_ValueError, "strategy must be 0 (linear), 1 (core_guided) or 2 (race)");
       }
     }
 
@@ -156,7 +158,7 @@ namespace logical_binding {
                                                const std::string source {text};
                                                bool                  release {false};
                                                la::answer_set_solver solver {interruptible(true, [&](logical::stop_flag stop) {
-                                                                                             const la::program p {source};
+                                                                                             const la::program p {source, stop};
                                                                                              la::grounding_options options;
                                                                                              options.max_size = size_limit;
                                                                                              options.stop     = stop;
@@ -180,11 +182,14 @@ namespace logical_binding {
                           const exclusive lock {self.busy, "the answer-set solver"};
                           std::uint64_t   left {read_conflict_budget(max_conflicts, "max_conflicts")};
                           ls::status      answer {ls::status::unknown};
+                          bool            resumed {false}; // past one step, a search is long: let other threads run
                           while (true) {
                             const std::uint64_t step {left == ls::unlimited ? conflicts_per_step : std::min(left, conflicts_per_step)};
                             const std::uint64_t before {self.solver.sat_statistics().conflicts};
                             answer = asp_checked([&] {
-                                                   return without_gil(self.release, [&] { return self.solver.next(&self.interrupted, step); });
+                                                   return without_gil(self.release || resumed, [&] {
+                                                                        return self.solver.next(&self.interrupted, step);
+                                                                      });
                                                  });
                             if (answer != ls::status::unknown || self.interrupted.load(std::memory_order_acquire)) {
                               break;
@@ -196,6 +201,7 @@ namespace logical_binding {
                                 break;
                               }
                             }
+                            resumed = true;
                             if (PyErr_CheckSignals() != 0) {
                               throw sb::error_already_set {}; // Ctrl-C: a later next() carries on the search
                             }
@@ -210,12 +216,18 @@ namespace logical_binding {
     {
       return translated([&] {
                           const exclusive lock {self.busy, "the answer-set solver"};
-                          const la::optimisation how {read_optimisation(strategy)};
-                          const std::uint64_t    budget {read_conflict_budget(max_conflicts, "max_conflicts")};
+                          const std::optional<la::optimisation> how {read_optimisation(strategy)};
+                          const std::uint64_t                   budget {read_conflict_budget(max_conflicts, "max_conflicts")};
                           const ls::status answer {
                             asp_checked([&] {
                                           return interruptible(true, [&](logical::stop_flag stop) {
-                                                                 return self.solver.minimise(stop, budget, how);
+                                                                 if (how) {
+                                                                   return self.solver.minimise(stop, budget, *how);
+                                                                 }
+                                                                 // Both strategies on two threads: the reported search replaces this one.
+                                                                 la::raced_optimum best {la::minimise_race(self.solver, stop, budget)};
+                                                                 self.solver = std::move(best.solver);
+                                                                 return best.status;
                                                                }, &self.interrupted);
                                         })};
                           return new_uint(static_cast<unsigned long long>(answer)).release();
@@ -290,7 +302,7 @@ namespace logical_binding {
     .def<&solver_next>("next", "next(max_conflicts) -> int\nFinds the next answer set: 0 satisfiable, 1 unsatisfiable, "
                        "2 unknown.")
     .def<&solver_minimise>("minimise", "minimise(strategy, max_conflicts) -> int\nOptimises once: strategy 0 linear, "
-                           "1 core-guided; 0 satisfiable, 1 unsatisfiable, 2 unknown.")
+                           "1 core-guided, 2 both raced on two threads; 0 satisfiable, 1 unsatisfiable, 2 unknown.")
     .def<&solver_interrupt>("interrupt", "interrupt()\nStops a search running in another thread (it answers unknown) "
                             "and every later one, until clear_interrupt().")
     .def<&solver_clear_interrupt>("clear_interrupt", "clear_interrupt()\nLets searches run again after interrupt().")

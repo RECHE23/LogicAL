@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/hash.hpp"
 #include "encodings.hpp"
 #include "literal.hpp"
 #include "maxsat.hpp"
@@ -594,9 +595,9 @@ namespace logical::sat {
 
       [[nodiscard]] static constexpr std::size_t hash(const std::vector<literal>& lits) noexcept
       {
-        std::uint64_t h {14695981039346656037ULL};
+        std::uint64_t h {fnv1a_basis};
         for (const literal l : lits) {
-          h = (h ^ l.code) * 1099511628211ULL;
+          h = fnv1a_mix(h, l.code);
         }
         return static_cast<std::size_t>(h ^ (h >> 32U));
       }
@@ -1490,9 +1491,9 @@ namespace logical::sat {
   //! \brief Options of `pb_solver::minimise`.
   struct pb_minimise_options
   {
-    pb_strategy    strategy {pb_strategy::hybrid}; //!< The search.
-    std::uint64_t  budget   {1000};                //!< Conflicts of the first turns of the hybrid, or of each turn of the core-guided search alone.
-    maxsat_options maxsat   {};                    //!< Options of the core-guided search.
+    pb_strategy    strategy       {pb_strategy::hybrid}; //!< The search.
+    std::uint64_t  turn_conflicts {1000};                //!< Conflicts of the first turns of the hybrid, or of each turn of the core-guided search alone.
+    maxsat_options maxsat         {};                    //!< Options of the core-guided search.
   };
 
   /*!
@@ -1873,7 +1874,7 @@ namespace logical::sat {
       best_model_.clear();
       linear_       = options.strategy != pb_strategy::core_guided;
       core_         = options.strategy != pb_strategy::linear;
-      budget_       = options.strategy == pb_strategy::linear ? unlimited : options.budget;
+      budget_       = options.strategy == pb_strategy::linear ? unlimited : options.turn_conflicts;
       in_core_turn_ = true;
       oll_          = maxsat_solver {wcnf {formula_.num_vars}, options.maxsat};
       offset_       = core_ ? feed(oll_) : 0;

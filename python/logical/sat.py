@@ -13,9 +13,11 @@ written for one runs on the other::
         s.solve(assumptions=[-3])    # False
         s.core()                     # [-3]
 
-The solver is a conflict-driven clause-learning one in the line of MiniSat and Glucose (two watched literals, 1-UIP
-learning with minimisation, EVSIDS, phase saving, Glucose or Luby restarts, LBD-based reduction), with assumptions,
-failed-assumption cores, incremental clause addition, a conflict budget and DRAT proofs. A search runs without the GIL
+The solver is a conflict-driven clause-learning one in the line of CaDiCaL and Kissat: focused and stable modes
+alternating (Glucose restarts, then reluctant doubling with target phases and local-search rephasing), three tiers of
+learnt clauses, preprocessing (probing, equivalent-literal substitution, gate-aware variable elimination), vivification,
+and native cardinality and pseudo-Boolean constraints; with assumptions, failed-assumption cores, incremental clause addition, a
+conflict budget and DRAT proofs. A search runs without the GIL
 and answers Ctrl-C (and :meth:`Solver.interrupt` from another thread) within a few thousand conflicts.
 """
 import operator as _operator
@@ -51,12 +53,16 @@ def _encoding(encoding):
         raise ValueError(f"encoding must be one of {sorted(_ENCODINGS)}, got {encoding!r}") from None
 
 
-def _limit(conflict_limit):
-    if conflict_limit is None:
+def _limit(conflict_limit, max_conflicts=None):
+    # `max_conflicts` is the name of every layer (logical.asp too); `conflict_limit` stays as its alias.
+    if conflict_limit is not None and max_conflicts is not None:
+        raise TypeError("give max_conflicts or its alias conflict_limit, not both")
+    limit = max_conflicts if max_conflicts is not None else conflict_limit
+    if limit is None:
         return None
-    if isinstance(conflict_limit, bool):
-        raise TypeError("conflict_limit must be an int or None, got bool")
-    return conflict_limit
+    if isinstance(limit, bool):
+        raise TypeError("max_conflicts must be an int or None, got bool")
+    return limit
 
 
 class _Deleted:
@@ -156,19 +162,20 @@ class Solver:
 
     # -- solving ---------------------------------------------------------------------------------------------------
 
-    def solve(self, assumptions=(), conflict_limit=None):
+    def solve(self, assumptions=(), conflict_limit=None, *, max_conflicts=None):
         """Decide the clauses added so far, under `assumptions` (literals forced true for this call only).
 
         Args:
             assumptions: An iterable of literals.
-            conflict_limit: The most conflicts this call may spend (at least one is), or None for no limit.
+            conflict_limit: The older name of `max_conflicts`, kept as its alias.
+            max_conflicts: The most conflicts this call may spend (at least one is), or None for no limit.
 
         Returns:
             True if satisfiable (:meth:`model` holds a model), False if not (:meth:`core` names the assumptions to
             blame), None if the budget ran out or the search was interrupted. Learnt clauses are kept for the next
             call.
         """
-        return self._native.solve(assumptions, _limit(conflict_limit))
+        return self._native.solve(assumptions, _limit(conflict_limit, max_conflicts))
 
     def solve_limited(self, assumptions=(), expect_interrupt=False):
         """PySAT's :meth:`solve` under the budget :meth:`conf_budget` set (none by default).
@@ -335,9 +342,10 @@ class MaxSatSolver:
             raise TypeError(f"weight must be an int, got {type(weight).__name__}")
         self._native.add_soft(clause, weight)
 
-    def solve(self, conflict_limit=None):
-        """Solve, optionally with a total incremental-SAT conflict limit; return the status string."""
-        self._status = self._ANSWERS[self._native.solve(_limit(conflict_limit))]
+    def solve(self, conflict_limit=None, *, max_conflicts=None):
+        """Solve, optionally with a total incremental-SAT conflict limit (`max_conflicts`, or its alias
+        `conflict_limit`); return the status string."""
+        self._status = self._ANSWERS[self._native.solve(_limit(conflict_limit, max_conflicts))]
         return self._status
 
     def model(self):
@@ -374,8 +382,8 @@ class MaxSatSolver:
         self._native.clear_interrupt()
 
 
-def solve(clauses, assumptions=(), conflict_limit=None):
-    """Decide a formula in one call.
+def solve(clauses, assumptions=(), conflict_limit=None, *, max_conflicts=None):
+    """Decide a formula in one call, within `max_conflicts` (or its alias `conflict_limit`) when given.
 
     Returns:
         list[int] | None: A model (one literal per variable) if satisfiable, None if not.
@@ -384,9 +392,10 @@ def solve(clauses, assumptions=(), conflict_limit=None):
         BudgetExhausted: The conflict budget ran out first.
     """
     with Solver(bootstrap_with=clauses) as s:
-        answer = s.solve(assumptions, conflict_limit)
+        limit = _limit(conflict_limit, max_conflicts)
+        answer = s.solve(assumptions, max_conflicts=limit)
         if answer is None:
-            raise BudgetExhausted(f"no answer within {conflict_limit} conflicts")
+            raise BudgetExhausted(f"no answer within {limit} conflicts")
         return s.model() if answer else None
 
 

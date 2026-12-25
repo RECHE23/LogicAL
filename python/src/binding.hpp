@@ -85,6 +85,28 @@ namespace logical_binding {
   }
 
   /*!
+   * A C++ error message as a Python str: UTF-8 as it should be, a stray byte (a parser quoting one byte of a
+   * multi-byte character) written `\xNN` rather than refused, so that the error raised is never a UnicodeDecodeError.
+   * Null when even that fails (its error set).
+   */
+  inline PyObject* message_text(const char* message) noexcept
+  {
+    return PyUnicode_DecodeUTF8(message, static_cast<Py_ssize_t>(std::char_traits<char>::length(message)),
+                                "backslashreplace");
+  }
+
+  //! Sets the Python error `type(message)`, the message decoded by message_text.
+  inline void set_error(PyObject  * type,
+                        const char* message) noexcept
+  {
+    PyObject* text {message_text(message)};
+    if (text != nullptr) {
+      PyErr_SetObject(type, text);
+      Py_DECREF(text);
+    }
+  }
+
+  /*!
    * Sets the Python error of the in-flight C++ exception: a python_error as itself, a cast_error as TypeError,
    * bad_alloc as MemoryError, invalid_argument and length_error (a size past a limit) as ValueError, out_of_range as
    * IndexError, overflow_error as OverflowError, an error already set as it stands, anything else as logical.error.
@@ -99,25 +121,25 @@ namespace logical_binding {
       // The Python error stands.
     }
     catch (const python_error& raised) {
-      PyErr_SetString(raised.type, raised.what());
+      set_error(raised.type, raised.what());
     }
     catch (const sb::cast_error& refused) {
-      PyErr_SetString(PyExc_TypeError, refused.what());
+      set_error(PyExc_TypeError, refused.what());
     }
     catch (const std::bad_alloc&) {
       PyErr_NoMemory();
     }
     catch (const std::invalid_argument& refused) {
-      PyErr_SetString(PyExc_ValueError, refused.what());
+      set_error(PyExc_ValueError, refused.what());
     }
     catch (const std::length_error& refused) {
-      PyErr_SetString(PyExc_ValueError, refused.what());
+      set_error(PyExc_ValueError, refused.what());
     }
     catch (const std::out_of_range& refused) {
-      PyErr_SetString(PyExc_IndexError, refused.what());
+      set_error(PyExc_IndexError, refused.what());
     }
     catch (const std::overflow_error& refused) {
-      PyErr_SetString(PyExc_OverflowError, refused.what());
+      set_error(PyExc_OverflowError, refused.what());
     }
     catch (...) {
       sb::set_cpp_error(sciforge_module_error());

@@ -29,6 +29,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "../core/budget.hpp"
 #include "../core/random.hpp"
 #include "../core/stop.hpp"
 #include "domain.hpp"
@@ -79,8 +80,7 @@ namespace logical::csp {
     value_selection    values    {value_selection::min};           //!< How to branch on it.
   };
 
-  //! \brief No limit.
-  inline constexpr std::uint64_t unlimited {~std::uint64_t {0}};
+  using ::logical::unlimited; //!< No limit.
 
   //! \brief How to search, and how long.
   struct solve_options
@@ -140,19 +140,7 @@ namespace logical::csp {
 
   namespace detail {
 
-    //! \brief The `index`-th term (from 0) of the Luby sequence 1 1 2 1 1 2 4 1 1 2 …
-    [[nodiscard]] constexpr std::uint64_t luby(std::uint64_t index) noexcept
-    {
-      // Counted from 1, term i is 2^(k-1) when i = 2^k - 1, and term i - (2^(k-1) - 1) otherwise, 2^(k-1) = bit_floor(i).
-      std::uint64_t i {index + 1};
-      while (true) {
-        const std::uint64_t half {std::bit_floor(i)};
-        if (i == (2 * half) - 1) {
-          return half;
-        }
-        i -= half - 1;
-      }
-    }
+    using ::logical::detail::luby;
 
     //! \brief A decision: `x = value`, or `x <= value` when `split`.
     struct decision

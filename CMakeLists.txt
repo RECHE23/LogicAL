@@ -60,6 +60,9 @@ target_include_directories(logical INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_features(logical INTERFACE cxx_std_20)
+# The parallel SAT portfolio (logical/sat/portfolio.hpp) runs threads; everything else needs only the standard library.
+find_package(Threads REQUIRED)
+target_link_libraries(logical INTERFACE Threads::Threads)
 
 include(GNUInstallDirs)
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})

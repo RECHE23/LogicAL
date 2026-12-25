@@ -44,6 +44,9 @@
 #include <utility>
 #include <vector>
 
+#include "../core/budget.hpp"
+#include "../core/components.hpp"
+#include "../core/random.hpp"
 #include "../core/stop.hpp"
 #include "cnf.hpp"
 #include "literal.hpp"
@@ -115,6 +118,11 @@ namespace logical::sat {
                                                                //!< minimisation may scan per conflict; past it,
                                                                //!< literals implied by pseudo-Boolean constraints are
                                                                //!< kept (their explanations are long and re-read).
+    std::uint64_t  seed             {0};                       //!< Diversifies the search when non-zero: each new
+                                                               //!< variable starts with a small pseudo-random
+                                                               //!< activity and polarity drawn from the seed (a
+                                                               //!< portfolio's members differ by it); zero keeps the
+                                                               //!< deterministic default order.
   };
 
   //! \brief Counters of a solver's work since its construction.
@@ -153,106 +161,16 @@ namespace logical::sat {
     std::uint64_t vivified_clauses     {0}; //!< Clauses shortened or subsumed by vivification.
     std::uint64_t pb_propagations      {0}; //!< Literals implied by native pseudo-Boolean constraints.
     std::uint64_t pb_conflicts         {0}; //!< Conflicts on native pseudo-Boolean constraints.
+    std::uint64_t exported_clauses     {0}; //!< Learnt clauses passed to a `clause_exchange`.
+    std::uint64_t imported_clauses     {0}; //!< Clauses taken from a `clause_exchange` and added as lemmas.
   };
 
-  //! \brief The conflict budget meaning "no limit".
-  inline constexpr std::uint64_t unlimited {~std::uint64_t {0}};
+  using ::logical::unlimited; //!< The conflict budget meaning "no limit".
 
   namespace detail {
 
-    //! \brief Computes strongly connected components with an iterative Tarjan traversal.
-    [[nodiscard]] constexpr std::vector<std::uint32_t>
-    strongly_connected_components(const std::vector<std::vector<std::uint32_t>>& graph)
-    {
-      constexpr std::uint32_t unvisited {~std::uint32_t {0}};
-      struct frame
-      {
-        std::uint32_t vertex {0};
-        std::uint32_t edge   {0};
-      };
-      const auto                 n {static_cast<std::uint32_t>(graph.size())};
-      std::vector<std::uint32_t> index(n, unvisited);
-      std::vector<std::uint32_t> low(n, 0);
-      std::vector<std::uint32_t> component(n, unvisited);
-      std::vector<std::uint32_t> stack;
-      std::vector<std::uint8_t>  on_stack(n, 0);
-      std::vector<frame>         dfs;
-      std::uint32_t              next_index     {0};
-      std::uint32_t              next_component {0};
-      stack.reserve(n);
-      dfs.reserve(n);
-      for (std::uint32_t root {0}; root < n; ++root) {
-        if (index[root] != unvisited) {
-          continue;
-        }
-        index[root]    = next_index;
-        low[root]      = next_index;
-        ++next_index;
-        stack.push_back(root);
-        on_stack[root]               = 1;
-        dfs.push_back(frame {.vertex = root});
-        while (!dfs.empty()) {
-          frame&        current  {dfs.back()};
-          const auto    vertex   {current.vertex};
-          const auto&   edges    {graph[vertex]};
-          if (current.edge < edges.size()) {
-            const std::uint32_t next {edges[current.edge++]};
-            if (index[next] == unvisited) {
-              index[next]    = next_index;
-              low[next]      = next_index;
-              ++next_index;
-              stack.push_back(next);
-              on_stack[next]               = 1;
-              dfs.push_back(frame {.vertex = next});
-            }
-            else if (on_stack[next] != 0) {
-              low[vertex] = std::min(low[vertex], index[next]);
-            }
-            continue;
-          }
-          dfs.pop_back();
-          if (low[vertex] == index[vertex]) {
-            std::uint32_t member {stack.back()};
-            while (member != vertex) {
-              member            = stack.back();
-              stack.pop_back();
-              on_stack[member]  = 0;
-              component[member] = next_component;
-              member            = stack.back();
-            }
-            member = stack.back();
-            stack.pop_back();
-            on_stack[member]  = 0;
-            component[member] = next_component;
-            ++next_component;
-          }
-          if (!dfs.empty() && on_stack[vertex] != 0) {
-            const std::uint32_t parent {dfs.back().vertex};
-            low[parent] = std::min(low[parent], low[vertex]);
-          }
-        }
-      }
-      return component;
-    }
-
-    //! \brief The `index`-th term (from 0) of the Luby sequence 1 1 2 1 1 2 4 1 1 2 1 1 2 4 8 …
-    [[nodiscard]] constexpr std::uint64_t luby(std::uint64_t index) noexcept
-    {
-      // With i = index + 1 and 2^(k-1) <= i < 2^k: the term is 2^(k-1) when i = 2^k - 1, else that of
-      // i - 2^(k-1) + 1, an earlier copy of the sequence.
-      if (index == ~std::uint64_t {0}) {
-        return 1; // the 2^64-th term: i = 2^64 maps to the first term of a copy
-      }
-      std::uint64_t i {index + 1};
-      while (true) {
-        const auto          width {static_cast<std::uint32_t>(std::bit_width(i))};
-        const std::uint64_t half  {std::uint64_t {1} << (width - 1U)};
-        if (i == (2 * half) - 1) {
-          return half;
-        }
-        i -= half - 1;
-      }
-    }
+    using ::logical::detail::luby;
+    using ::logical::detail::strongly_connected_components;
 
     //! \brief Kissat's LOGN scaling used by random decision sequences: log10(count + 9).
     [[nodiscard]] constexpr double logn(std::uint64_t count) noexcept
@@ -334,6 +252,41 @@ namespace logical::sat {
 
     //! \brief Called when the trail shrinks to its first `size` literals (backtracking).
     constexpr virtual void backtrack(std::size_t size) = 0;
+  };
+
+  /*!
+   * \brief The clauses a solver shares with others deciding the same formula (a parallel portfolio's members).
+   *
+   *        A solver given an exchange (`solver::share`) sends it each clause it learns of LBD at most the share's
+   *        bound (units included), and at each restart receives the clauses the others sent and adds them as learnt
+   *        clauses. Every clause is over the formula's variables and implied by the formula (and by an external
+   *        propagator's theory, if the solvers have one): a received clause that mentions a variable the receiver
+   *        eliminated or does not know is skipped, so sharing never changes an answer.
+   */
+  class clause_exchange
+  {
+  public:
+
+    constexpr clause_exchange()                                  = default;
+    constexpr clause_exchange(const clause_exchange&)            = default;
+    constexpr clause_exchange(clause_exchange&&)                 = default;
+    constexpr clause_exchange& operator=(const clause_exchange&) = default;
+    constexpr clause_exchange& operator=(clause_exchange&&)      = default;
+    constexpr virtual ~clause_exchange()                         = default;
+
+    /*!
+     * \brief Called with each clause the solver learns of LBD at most the share's bound.
+     * \param clause The clause, valid for the call only.
+     * \param lbd    Its literal block distance (1 for a unit).
+     */
+    constexpr virtual void send(std::span<const literal> clause,
+                                std::uint32_t            lbd) = 0;
+
+    /*!
+     * \brief Called at each restart: appends the clauses learnt elsewhere since the last call.
+     * \param clauses Receives the clauses, empty on entry.
+     */
+    constexpr virtual void receive(std::vector<std::vector<literal>>& clauses) = 0;
   };
 
   /*!
@@ -448,6 +401,23 @@ namespace logical::sat {
       if (ok_ && eliminated_[active] != 0) {
         restore_variables(std::span<const std::uint32_t> {&active, 1});
       }
+    }
+
+    /*!
+     * \brief Shares learnt clauses through `exchange` from now on (see `clause_exchange`), or stops sharing.
+     * \param exchange The exchange, or nullptr; it is not owned and must outlive its use by `solve`.
+     * \param max_lbd  The largest LBD of a learnt clause sent (units are always sent).
+     * \throws std::logic_error If `exchange` is not nullptr while the solver records a DRAT proof (received clauses
+     *         are not in the proof).
+     */
+    constexpr void share(clause_exchange* exchange,
+                         std::uint32_t    max_lbd = 2)
+    {
+      if (exchange != nullptr && options_.record_proof) {
+        throw std::logic_error("logical::sat::solver::share: a DRAT proof cannot follow shared clauses");
+      }
+      exchange_  = exchange;
+      share_lbd_ = max_lbd;
     }
 
     /*!
@@ -1460,8 +1430,18 @@ namespace logical::sat {
         level_.push_back(0);
         reason_.push_back(no_clause);
         trail_pos_.push_back(0);
-        activity_.push_back(0.0);
-        phase_.push_back(0);
+        if (options_.seed == 0) {
+          activity_.push_back(0.0);
+          phase_.push_back(0);
+        }
+        else {
+          // A tie-breaking activity far below one bump, and a polarity, both a pure function of the seed and the
+          // variable.
+          splitmix64          draw {options_.seed ^ (std::uint64_t {fresh} *0x9E3779B97F4A7C15ULL)};
+          const std::uint64_t bits {draw.next()};
+          activity_.push_back(static_cast<double>(bits >> 11U) * 0x1.0p-73);
+          phase_.push_back(static_cast<std::uint8_t>(bits & 1U));
+        }
         best_phase_.push_back(0);
         target_phase_.push_back(0);
         seen_.push_back(0);
@@ -5498,6 +5478,62 @@ namespace logical::sat {
       return attach_lemma(lemma);
     }
 
+    // The clauses other solvers shared since the last restart, added as lemmas over this solver's active literals: a
+    // clause naming a variable unknown here or eliminated, a tautology after substitution or a clause satisfied at the
+    // root is skipped, literals false at the root are dropped. A conflict is returned as `propagate_external`'s.
+    constexpr std::uint32_t import_shared()
+    {
+      shared_.clear();
+      exchange_->receive(shared_);
+      for (std::vector<literal>& received : shared_) {
+        bool        keep      {!received.empty()};
+        std::size_t kept      {0};
+        literal     falsified {};
+        for (const literal l : received) {
+          if (l.var() >= num_vars()) {
+            keep = false;
+            break;
+          }
+          const literal     active {substitute_literal(l)};
+          const std::int8_t root   {level_[active.var()] == 0 ? values_[active.code] : std::int8_t {0}};
+          if (eliminated_[active.var()] != 0 || root > 0) {
+            keep = false;
+            break;
+          }
+          if (root < 0) {
+            falsified = active;
+            continue;
+          }
+          if (lit_marks_[active.code] != 0) {
+            continue;     // a duplicate
+          }
+          if (lit_marks_[(~active).code] != 0) {
+            keep = false; // a tautology
+            break;
+          }
+          lit_marks_[active.code]   = 1;
+          received[kept++]          = active;
+        }
+        for (std::size_t k {0}; k < kept; ++k) {
+          lit_marks_[received[k].code] = 0;
+        }
+        if (!keep) {
+          continue;
+        }
+        // Every literal false at the root: one of them, a unit `add_lemma` turns into the root conflict.
+        received.resize(std::max<std::size_t>(kept, 1U));
+        if (kept == 0) {
+          received[0] = falsified;
+        }
+        ++stats_.imported_clauses;
+        const std::uint32_t conflict {add_lemma(received)};
+        if (conflict != no_clause) {
+          return conflict;
+        }
+      }
+      return no_clause;
+    }
+
     constexpr std::uint32_t attach_lemma(const std::vector<literal>& lemma)
     {
       // Its size as its LBD: the levels of its unassigned literals mean nothing yet.
@@ -5521,6 +5557,10 @@ namespace logical::sat {
       bool model {false};
       while (!model) {
         std::uint32_t conflict {std::exchange(pending_conflict_, no_clause)};
+        if (conflict == no_clause && exchange_ != nullptr && stats_.restarts != imported_at_restart_) {
+          imported_at_restart_ = stats_.restarts;
+          conflict             = import_shared();
+        }
         if (conflict == no_clause) {
           conflict = propagate();
         }
@@ -5551,6 +5591,10 @@ namespace logical::sat {
           const std::uint32_t lbd       {block_distance(learnt_)};
           cancel_until(backtrack);
           log_addition(learnt_);
+          if (exchange_ != nullptr && (learnt_.size() == 1 || lbd <= share_lbd_)) {
+            ++stats_.exported_clauses;
+            exchange_->send(learnt_, learnt_.size() == 1 ? 1U : lbd);
+          }
           if (learnt_.size() == 1) {
             assign(learnt_[0], no_clause);
           }
@@ -5768,6 +5812,10 @@ namespace logical::sat {
     std::uint32_t                         pending_conflict_        {no_clause};
     bool                                  complete_                {false};
     std::vector<std::vector<literal>>     lemmas_;
+    clause_exchange*                      exchange_                {nullptr};
+    std::uint32_t                         share_lbd_               {2};
+    std::uint64_t                         imported_at_restart_     {0};
+    std::vector<std::vector<literal>>     shared_;
     bool                                  stable_mode_             {false};
     std::uint64_t                         mode_conflicts_start_    {0};
     std::uint64_t                         mode_interval_           {1024};

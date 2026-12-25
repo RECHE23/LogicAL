@@ -91,7 +91,7 @@ namespace logical_binding {
       }
       catch (const ll::parse_error& error) {
         const term_types& t     {ready_types()};
-        const ref         value {checked(Py_BuildValue("(s(zKKz))", error.what(), nullptr,
+        const ref         value {checked(Py_BuildValue("(N(zKKz))", checked(message_text(error.what())).release(), nullptr,
                                                        static_cast<unsigned long long>(error.line()),
                                                        static_cast<unsigned long long>(error.column()), nullptr))};
         const ref         instance {checked(PyObject_CallObject(t.parse_error, value.get()))};

@@ -100,7 +100,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the oracles
-        run: python -m pip install 'python-sat[pb]' 'pindakaas<0.7' networkx ortools z3-solver python-constraint hypothesis numpy clingo
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q swi-prolog-nox
+          python -m pip install 'python-sat[pb]' 'pindakaas<0.7' networkx ortools z3-solver python-constraint hypothesis numpy clingo
       # A campaign whose oracle is missing fails here instead of passing without having compared anything.
       - name: The comparative fuzzing
         env:

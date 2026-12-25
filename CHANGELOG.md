@@ -9,6 +9,25 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Added
 
+- **Parallel SAT portfolio** (`logical::sat::portfolio`, `logical::race`): several solvers decide the same clauses on
+  as many threads (`portfolio_options::threads`, the hardware's concurrency by default, at most 4), differing by seed, focused-mode
+  decisions, mode alternation and reduction tiers; they share learnt units and clauses of LBD at most 2 at their
+  restarts, and the first answer stops the others. `race` (`core/race.hpp`) is the generic engine: entrants polling one
+  stop flag, the caller's flag forwarded, the first failure rethrown. Both are run time only (threads), beside the
+  `constexpr` solvers they drive; `logical::logical` now links `Threads::Threads`. Under them, the solver gains
+  `clause_exchange` and `solver::share` (a clause received over an eliminated or unknown variable is skipped, so
+  sharing never changes an answer), the `solver_options::seed` diversification (a pseudo-random initial activity
+  and polarity per variable; 0, the default, keeps the search unchanged) and the statistics `exported_clauses` and
+  `imported_clauses`. `sat_runner --threads n` runs the portfolio. On the 30 SAT Competition instances (120 s, a
+  4-core box) 4 threads solve 29 against 27 for one solver, PAR-2 864 s against 1460 s, 0.72x the time on the 26
+  both solve, no answer differing (satcoin-genesis 1.2 s and combined-crypto1 4.4 s, both unsolved alone; PRP,
+  clique and the large miters slower, the members contending for memory). Each member copies the formula: memory
+  grows up to threefold.
+- **ASP optimisation race** (`logical::asp::minimise_race`; Python `optimum(strategy="race")`): the linear and the
+  core-guided search from copies of one solver on two threads, the first optimum stopping the other (or, when neither
+  finishes, the cheaper answer set reported). Neither strategy wins everywhere (CrossingMinimization in 0.02 s
+  core-guided against a timeout linear, MarkovNL the other way). The searches share no clauses: their auxiliary
+  variables differ. `fuzz/asp.py` checks the raced optimum against clingo too (`asp_driver --race`).
 - **Answer set programming** (`logical::asp`): a constexpr ASP-Core-2 grounder and stable-model solver covering
   integers, constants, strings, variables, function terms and tuples, checked 64-bit arithmetic, intervals, pools,
   normal and head-cycle-free disjunctive rules, comparisons, default and classical negation, positive recursion,
@@ -51,8 +70,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
     encoded, each bound is encoded anew;
   - core-guided search: OLL over the objective's terms with the constraints as native hard constraints
     (`maxsat_solver::add_hard_pb`);
-  - the default hybrid: linear until a first model, then both in turn with doubling conflict budgets, each offering
-    its models to the other (`maxsat_solver::offer_model`).
+  - the default hybrid: linear until a first model, then both in turn with doubling conflict budgets (the first of
+    `turn_conflicts`), each offering its models to the other (`maxsat_solver::offer_model`).
 
   `optimal()` tells a proven optimum; a callback reports each improving model, and a stop keeps the best one.
   `minimise` and `solve` may be called again, in any order: the bounds a minimisation set are withdrawn.
@@ -129,6 +148,14 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   pseudo-Boolean instances it was most of the time. On 73 PB25 DEC-LIN instances the two changes make solving 25%
   faster (geometric mean).
 
+- Shared foundations in `core`: one `logical::parse_error` base for the ASP, FlatZinc and Prolog/Datalog readers'
+  (`core/error.hpp`; each layer's `parse_error` derives from it), FNV-1a (`core/hash.hpp`), the `unlimited` budget and
+  the Luby sequence (`core/budget.hpp`, `sat::unlimited` and `csp::unlimited` naming it), and Tarjan's strongly
+  connected components (`core/components.hpp`, used by the SAT solver and Datalog's stratification).
+- `sat::pb_minimise_options::budget` is renamed `turn_conflicts`: it is the length of a turn, not a limit.
+  `logical.sat` takes `max_conflicts`, the name of every other layer, with `conflict_limit` kept as its alias;
+  docs/design.md tabulates the budget and status names of each layer.
+
 ### Fixed
 
 - `asp`: a trailing comma is read only in a tuple, as gringo does (`p(1,)` is a syntax error, `(1,)` a tuple), and
@@ -149,6 +176,17 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - `solver`: recursive minimisation of learnt clauses scans at most `solver_options::pb_minimise` terms (65536 by
   default) of pseudo-Boolean explanations per conflict, then keeps literals implied by pseudo-Boolean constraints.
   Unbounded, it could rebuild long explanations for seconds on each conflict.
+- A source holding a character past ASCII raised `UnicodeDecodeError` in `logical.logic` (`Program`, `Datalog`) and
+  `logical.asp` instead of `ParseError`: the readers quoted the offending byte alone, cutting a multi-byte character.
+  They now quote such a byte in hexadecimal (`unexpected character '\xc3'`, `logical::quoted_character`), and the
+  binding decodes every error message with `backslashreplace`.
+- `logical.asp`: a program of fewer than 256 atoms kept the GIL for its whole search, so `Solver.interrupt()` from
+  another thread waited for the search to end; only the first step keeps it now. Ctrl-C now also stops the reading of
+  the program (`asp::program` and `program::consult` take a stop flag), as the docstring said.
+- `logical.asp`: `optimum` with an unknown strategy or budget, and `answer_sets` with a bad limit, no longer use up
+  the solver: the arguments are checked before the solver commits to optimising or enumerating.
+- The comparative fuzzing in CI installs SWI-Prolog, and `fuzz/logic.py` fails without it when
+  `LOGICAL_REQUIRE_ORACLES` is set, instead of skipping the SLD comparison.
 
 ## 2026.12.5 — 2026-12-12
 

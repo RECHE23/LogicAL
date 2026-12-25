@@ -52,6 +52,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/components.hpp"
 #include "../core/stop.hpp"
 
 namespace logical::logic {
@@ -1122,62 +1123,15 @@ namespace logical::logic {
           }
         }
       }
-      // Tarjan's algorithm, iteratively; components come out heads first, and are reversed at the end.
-      std::vector<std::uint32_t>                         index(n, no_id);
-      std::vector<std::uint32_t>                         low(n, 0);
-      std::vector<bool>                                  on_stack(n, false);
-      std::vector<std::uint32_t>                         stack;
-      std::vector<std::pair<std::uint32_t, std::size_t>> calls;
-      std::vector<std::vector<std::uint32_t>>            components;
-      std::uint32_t                                      counter {0};
-      auto                                               open = [&](std::uint32_t v) {
-                                                                  index[v] = low[v] = counter++;
-                                                                  stack.push_back(v);
-                                                                  on_stack[v] = true;
-                                                                  calls.emplace_back(v, 0);
-                                                                };
-      for (std::uint32_t root {0}; root < n; ++root) {
-        if (index[root] != no_id) {
-          continue;
-        }
-        open(root);
-        while (!calls.empty()) {
-          auto& [v, edge] {calls.back()};
-          if (edge < successors[v].size()) {
-            const std::uint32_t w {successors[v][edge++]};
-            if (index[w] == no_id) {
-              open(w);
-            }
-            else if (on_stack[w]) {
-              low[v] = std::min(low[v], index[w]);
-            }
-            continue;
-          }
-          const std::uint32_t done {v};
-          calls.pop_back();
-          if (!calls.empty()) {
-            low[calls.back().first] = std::min(low[calls.back().first], low[done]);
-          }
-          if (low[done] == index[done]) {
-            std::vector<std::uint32_t> component;
-            bool                       closed {false};
-            while (!closed) {
-              const std::uint32_t w {stack.back()};
-              stack.pop_back();
-              on_stack[w] = false;
-              component.push_back(w);
-              closed = w == done;
-            }
-            components.push_back(std::move(component));
-          }
-        }
-      }
-      std::ranges::reverse(components);
-      std::vector<std::uint32_t> component_of(n, 0);
-      for (std::size_t c {0}; c < components.size(); ++c) {
-        for (const std::uint32_t r : components[c]) {
-          component_of[r] = static_cast<std::uint32_t>(c);
-        }
+      // Tarjan's algorithm closes the components heads first (`core/components.hpp`): numbered backwards, bodies come
+      // before heads.
+      const std::vector<std::uint32_t>        closed {::logical::detail::strongly_connected_components(successors)};
+      const std::uint32_t                     count {closed.empty() ? 0U : *std::ranges::max_element(closed) + 1U};
+      std::vector<std::vector<std::uint32_t>> components(count);
+      std::vector<std::uint32_t>              component_of(n, 0);
+      for (std::uint32_t r {0}; r < n; ++r) {
+        component_of[r] = count - 1U - closed[r];
+        components[component_of[r]].push_back(r);
       }
       for (const rule& r : rules_) {
         for (const literal& l : r.body) {

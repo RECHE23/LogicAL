@@ -524,6 +524,9 @@ namespace logical::asp {
     // avoided is assumed; a core of these assumptions costs at least its least weight, which each of its members
     // loses, and the members' penalties then get one more soft bound, at most one of them, raised by one whenever
     // that bound is in a core in turn. An answer set under all the assumptions is optimal.
+    // The same OLL as `sat::maxsat_solver` (sat/maxsat.hpp), which also trims, minimises and exhausts its cores; the
+    // two are apart because a core here comes from `search`, which checks stability, not from the SAT solver alone. A
+    // change to the relaxation in one belongs in the other.
     constexpr status minimise_cores(stop_flag      stop,
                                     std::uint64_t& budget)
     {

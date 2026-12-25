@@ -68,8 +68,12 @@ class TestOptimisation(unittest.TestCase):
         """
         linear = asp.optimum(text, strategy="linear")
         guided = asp.optimum(text, strategy="core_guided")
+        raced = asp.optimum(text, strategy="race")
         self.assertIsNotNone(linear)
         self.assertIsNotNone(guided)
+        self.assertIsNotNone(raced)
+        self.assertEqual(linear.costs, raced.costs)
+        self.assertTrue(raced.optimal)
         self.assertTrue(linear.answer in (frozenset({"a"}), frozenset({"b"})))
         self.assertEqual(linear.costs, guided.costs)
         self.assertEqual(linear.priorities, guided.priorities)
@@ -106,6 +110,12 @@ class TestErrors(unittest.TestCase):
         self.assertEqual(caught.exception.line, 2)
         self.assertEqual(caught.exception.lineno, 2)
         self.assertGreater(caught.exception.column, 1)
+
+    def test_parse_error_on_non_ascii(self):
+        with self.assertRaises(asp.ParseError) as caught:
+            asp.Solver("p(a) \u20ac q.")
+        self.assertEqual((caught.exception.line, caught.exception.column), (1, 6))
+        self.assertIn("\\xe2", str(caught.exception))
 
     def test_grounding_and_semantic_errors(self):
         with self.assertRaises(ValueError):
@@ -200,6 +210,33 @@ class TestStatusAndBudget(unittest.TestCase):
         self.assertIsNotNone(s.optimum(strategy="core_guided"))
         self.assertEqual(s.status, "satisfiable")
 
+    def test_race(self):
+        s = asp.Solver("{a}. #minimize { 1 : a }.")
+        best = s.optimum(strategy="race")
+        self.assertEqual(best.answer, frozenset())
+        self.assertEqual(best.costs, (0,))
+        self.assertEqual(s.status, "satisfiable")
+        self.assertGreaterEqual(s.stats.answers, 1)
+        self.assertIsNone(asp.optimum("a. :- a. #minimize { 1 : a }.", strategy="race"))
+        with self.assertRaises(asp.BudgetExhausted):
+            asp.optimum(_PIGEONS + "#minimize { 1,P,H : in(P,H) }.", strategy="race", max_conflicts=50)
+        with self.assertRaises(ValueError):
+            asp.optimum("a.", strategy="portfolio")
+        with self.assertRaises(ValueError):
+            asp.Solver("a.")._native.minimise(3, None)
+
+    def test_refused_arguments_leave_the_solver_unused(self):
+        s = asp.Solver("1 {a;b} 1. #minimize {1,a:a;2,b:b}.")
+        with self.assertRaises(ValueError):
+            s.optimum(strategy="lineer")
+        with self.assertRaises(ValueError):
+            s.optimum(max_conflicts=-2)
+        self.assertEqual(s.optimum(strategy="linear").costs, (1,))
+        s = asp.Solver("{a}.")
+        with self.assertRaises(ValueError):
+            list(s.answer_sets(limit=-3))
+        self.assertEqual(s.optimum().answer, frozenset())
+
     def test_many_answer_sets(self):
         atoms = ";".join(f"a{k}" for k in range(12))
         self.assertEqual(len(asp.answer_sets("{" + atoms + "}.")), 4096)
@@ -227,8 +264,20 @@ class TestInterruptAndSurface(unittest.TestCase):
         self.assertEqual(list(s.answer_sets(max_conflicts=100)), [])
         self.assertGreaterEqual(s.stats.conflicts - before, 100)
 
+    def test_interrupt_small_program(self):
+        # Below the size from which every search releases the GIL: the steps after the first release it.
+        s = asp.Solver("1 { in(P,H) : H=1..10 } 1 :- P=1..11. :- H=1..10, #count{ P : in(P,H) } >= 2.")
+        timer = self._interrupt_soon(s)
+        start = time.monotonic()
+        try:
+            self.assertEqual(list(s.answer_sets(limit=1)), [])
+        finally:
+            timer.cancel()
+        self.assertLess(time.monotonic() - start, 1.0)
+        self.assertEqual(s.status, "unknown")
+
     def test_interrupt_optimisation(self):
-        for strategy in ("linear", "core_guided"):
+        for strategy in ("linear", "core_guided", "race"):
             s = asp.Solver(_PIGEONS + "#minimize { 1,P,H : in(P,H) }.")
             timer = self._interrupt_soon(s)
             start = time.monotonic()

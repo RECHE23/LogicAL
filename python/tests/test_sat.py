@@ -278,6 +278,21 @@ class TestBudgetsAndInterrupts(unittest.TestCase):
         self.assertIsNone(s.model())
         self.assertIsNone(s.core())
 
+    def test_max_conflicts_and_its_alias(self):
+        s = self.hard()
+        self.assertIsNone(s.solve(max_conflicts=10))
+        self.assertEqual(s.stats["conflicts"], 10)
+        with self.assertRaises(TypeError):
+            s.solve(conflict_limit=1, max_conflicts=1)
+        with self.assertRaises(TypeError):
+            s.solve(max_conflicts=True)
+        m = sat.MaxSatSolver()
+        m.add_soft([1], 1)
+        self.assertEqual(m.solve(max_conflicts=100), "optimal")
+        self.assertEqual(sat.solve([[1], [-1, 2]], max_conflicts=10), [1, 2])
+        with self.assertRaisesRegex(sat.BudgetExhausted, "within 0 conflicts"):
+            sat.solve(sat.pigeonhole(11, 10)[1], max_conflicts=0)
+
     def test_limit_larger_than_a_step(self):
         s = self.hard()
         self.assertIsNone(s.solve(conflict_limit=40000))

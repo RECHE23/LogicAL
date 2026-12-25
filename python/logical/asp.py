@@ -25,7 +25,7 @@ from logical.sat import BudgetExhausted
 
 __all__ = ["ParseError", "GroundingError", "BudgetExhausted", "Stats", "Optimum", "Solver", "answer_sets", "optimum"]
 
-_STRATEGIES = {"linear": 0, "core_guided": 1}
+_STRATEGIES = {"linear": 0, "core_guided": 1, "race": 2}
 _STATUSES = ("satisfiable", "unsatisfiable", "unknown")
 
 
@@ -111,7 +111,7 @@ def _strategy(value):
     try:
         return _STRATEGIES[value]
     except (KeyError, TypeError):
-        raise ValueError(f"strategy must be 'linear' or 'core_guided', got {value!r}") from None
+        raise ValueError(f"strategy must be 'linear', 'core_guided' or 'race', got {value!r}") from None
 
 
 def _status(value):
@@ -153,10 +153,10 @@ class Solver:
                 ends the generator with :attr:`status` ``"unknown"``, as does :meth:`interrupt`; a new generator
                 carries on the search.
         """
-        self._enter_mode("enumerate")
         if limit is not None:
             limit = _count(limit, "limit")
         budget = _max_conflicts(max_conflicts)
+        self._enter_mode("enumerate")  # after the arguments: a refused call leaves the solver unused
         produced = 0
         while limit is None or produced < limit:
             self._status = status = _status(self._native.next(budget))
@@ -167,9 +167,14 @@ class Solver:
 
     def optimum(self, *, strategy="linear", max_conflicts=None):
         """The best answer set under the objective, or None when no answer set exists (:attr:`status`
-        ``"unsatisfiable"``) or none was found before the budget ran out or :meth:`interrupt` (``"unknown"``)."""
-        self._enter_mode("optimise")
-        self._status = status = _status(self._native.minimise(_strategy(strategy), _max_conflicts(max_conflicts)))
+        ``"unsatisfiable"``) or none was found before the budget ran out or :meth:`interrupt` (``"unknown"``).
+
+        `strategy` is ``"linear"`` (each answer set bounds the next), ``"core_guided"`` (unsatisfiable cores raise a
+        lower bound), or ``"race"``: both on two threads, the first optimum stopping the other (each search then has
+        `max_conflicts`); neither wins on every program."""
+        how, budget = _strategy(strategy), _max_conflicts(max_conflicts)
+        self._enter_mode("optimise")  # after the arguments: a refused call leaves the solver unused
+        self._status = status = _status(self._native.minimise(how, budget))
         if status == "unsatisfiable":
             return None
         if status == "unknown" and self.stats.answers == 0:

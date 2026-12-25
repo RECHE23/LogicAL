@@ -39,8 +39,9 @@ make check-release  # before a release: the above and the long fuzzing
 ## Adding to a layer
 
 - **Everything `constexpr`**, within the storage docs/design.md allows (`std::vector`, `std::array`,
-  `std::optional`, `dynamic_bitset`…), no `static` locals, no `reinterpret_cast`, no virtual dispatch. A search takes a
-  budget and reports *unknown* when it runs out.
+  `std::optional`, `dynamic_bitset`…), no `static` locals, no `reinterpret_cast`, no virtual dispatch outside the
+  three interfaces docs/design.md lists. A search takes a budget, named as docs/design.md's table does, and reports
+  *unknown* when it runs out. Threads only beside the algorithms, in the run-time portfolios (`core/race.hpp`).
 - **Tests** in `tests/test_<layer>_<topic>.cpp` (picked up by the build's glob): every line, function, region and
   branch of the headers, the errors included, and `static_assert`s that solve a non-trivial instance during
   compilation, sized for the compilers' default limits (`make constexpr-check` runs them under Clang and GCC at -O0).

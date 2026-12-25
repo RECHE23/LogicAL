@@ -1651,3 +1651,18 @@ TEST(inprocessing_vivification_subsumption_bve_and_proof_soundness)
     }
   }
 }
+
+TEST(failed_literal_probing_stops_at_its_propagation_budget)
+{
+  // A chain x0 -> x1 -> ... of 3000 implications: probing one variable propagates the rest of the chain, so a few
+  // probes spend the budget (eight propagations per clause) and probing stops before the last variable.
+  sat::solver   s;
+  std::uint32_t previous {s.new_var()};
+  for (int k {0}; k < 3000; ++k) {
+    const std::uint32_t next {s.new_var()};
+    EXPECT(s.add_clause({literal::negative(previous), literal::positive(next)}));
+    previous = next;
+  }
+  EXPECT(s.solve() == sat::status::satisfiable);
+  EXPECT(s.stats().propagations >= 24000U);
+}

@@ -1102,7 +1102,7 @@ TEST(pb_minimise_finds_and_proves_the_optimum)
         sat::pb_solver            solver {formula, sat::pb_encoding_options {.native = native}};
         std::vector<std::int64_t> costs;
         EXPECT(solver.minimise(nullptr, [&](std::int64_t cost) { costs.push_back(cost); },
-                               sat::pb_minimise_options {.strategy = strategy, .budget = budget}) == sat::status::satisfiable);
+                               sat::pb_minimise_options {.strategy = strategy, .turn_conflicts = budget}) == sat::status::satisfiable);
         EXPECT(solver.optimal());
         EXPECT_EQ(solver.best_cost(), 5);
         EXPECT_EQ(solver.objective_value(solver.model()), 5);
@@ -1212,7 +1212,7 @@ TEST(pb_minimise_strategies_agree_with_brute_force)
     }
     for (const sat::pb_strategy strategy : {sat::pb_strategy::linear, sat::pb_strategy::core_guided, sat::pb_strategy::hybrid}) {
       sat::pb_solver    solver {formula};
-      const sat::status answer {solver.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy, .budget = 1U + draw(3U)})};
+      const sat::status answer {solver.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy, .turn_conflicts = 1U + draw(3U)})};
       EXPECT_EQ(answer == sat::status::satisfiable, any);
       if (any) {
         EXPECT(solver.optimal());
@@ -1248,7 +1248,7 @@ TEST(pb_minimise_hybrid_turns_without_models)
   // The hybrid's linear turns run alone until a model exists; core-guided turns alone end without one.
   for (const sat::pb_strategy strategy : {sat::pb_strategy::hybrid, sat::pb_strategy::core_guided}) {
     sat::pb_solver solver {sat::parse_opb(text)};
-    EXPECT(solver.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy, .budget = 1U}) == sat::status::unsatisfiable);
+    EXPECT(solver.minimise(nullptr, sat::pb_minimise_options {.strategy = strategy, .turn_conflicts = 1U}) == sat::status::unsatisfiable);
     EXPECT(!solver.optimal());
   }
 }
@@ -1277,7 +1277,7 @@ TEST(pb_minimise_hybrid_core_turn_without_improvement)
     "+1 ~x12 +1 x32 >= 2 ;\n"
     "+1 ~x11 +1 x30 +1 ~x19 +1 x23 >= 2 ;\n"};
   sat::pb_solver solver {sat::parse_opb(text)};
-  EXPECT(solver.minimise(nullptr, sat::pb_minimise_options {.strategy = sat::pb_strategy::hybrid, .budget = 1U}) == sat::status::satisfiable);
+  EXPECT(solver.minimise(nullptr, sat::pb_minimise_options {.strategy = sat::pb_strategy::hybrid, .turn_conflicts = 1U}) == sat::status::satisfiable);
   EXPECT(solver.optimal());
   sat::pb_solver linear {sat::parse_opb(text)};
   EXPECT(linear.minimise(nullptr, sat::pb_minimise_options {.strategy = sat::pb_strategy::linear}) == sat::status::satisfiable);

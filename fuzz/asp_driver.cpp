@@ -1,6 +1,6 @@
 // The ASP fuzz driver: reads one program on standard input and prints its sorted answer sets, with --optimise the
-// costs of an optimal answer set (found by the core-guided search with --cores after it), or with --first the first
-// answer set found (for the benchmarks).
+// costs of an optimal answer set (found by the core-guided search with --cores after it, by both searches raced on two
+// threads with --race), or with --first the first answer set found (for the benchmarks).
 #include <algorithm>
 #include <cstdint>
 #include <exception>
@@ -20,9 +20,23 @@ int main(int    argc,
   const bool        optimise {argc > 1 && std::string_view {argv[1]} == "--optimise"};
   const bool        first    {argc > 1 && std::string_view {argv[1]} == "--first"};
   const bool        cores    {argc > 2 && std::string_view {argv[2]} == "--cores"};
+  const bool        raced    {argc > 2 && std::string_view {argv[2]} == "--race"};
   const std::string text     {std::istreambuf_iterator<char> {std::cin}, std::istreambuf_iterator<char> {}};
   try {
     logical::asp::answer_set_solver solver {logical::asp::ground(logical::asp::program {text})};
+    if (raced) {
+      const logical::asp::raced_optimum best {logical::asp::minimise_race(solver)};
+      if (best.status != logical::sat::status::satisfiable) {
+        std::cout << "UNSATISFIABLE 0\n";
+        return 0;
+      }
+      std::cout << "Optimization:";
+      for (const std::int64_t cost : best.solver.costs()) {
+        std::cout << ' ' << cost;
+      }
+      std::cout << "\nOPTIMUM FOUND\n";
+      return 0;
+    }
     if (optimise) {
       using logical::asp::optimisation;
       const optimisation strategy {cores ? optimisation::core_guided : optimisation::linear};

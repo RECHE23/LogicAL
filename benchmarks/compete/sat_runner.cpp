@@ -6,8 +6,10 @@
 //   sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>] [-t <ms>]
 //                        [--modes] [--no-modes] [--tiers] [--no-tiers] [--mode-interval <n>]
 //                        [--vmtf] [--no-vmtf] [--no-randec] [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify] [--no-walk]
+//                        [--threads <n>]   (n > 1: a parallel portfolio of n solvers sharing learnt clauses)
 #include "common.hpp"
 
+#include <logical/sat/portfolio.hpp>
 #include <logical/sat/sat.hpp>
 
 #include <atomic>
@@ -17,7 +19,9 @@
 #include <cstdio>
 #include <exception>
 #include <fstream>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -52,7 +56,8 @@ int main(int    argc,
     (void)std::fprintf(stderr,
                        "usage: sat_runner <file.cnf> [--model-out <path>] [--luby] [--simplify] [--instance <name>]\n"
                        "                  [--modes|--no-modes] [--tiers|--no-tiers] [--mode-interval <n>]\n"
-                       "                  [--vmtf] [--no-vmtf] [--no-randec] [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify] [--no-walk]\n");
+                       "                  [--vmtf] [--no-vmtf] [--no-randec] [--no-substitute] [--no-congruence] [--no-gates] [--no-vivify] [--no-walk]\n"
+                       "                  [--threads <n>]\n");
     return 2;
   }
   const std::string   cnf_path {argv[1]};
@@ -60,6 +65,7 @@ int main(int    argc,
   std::string         model_out;
   sat::solver_options options  {};
   std::uint64_t       limit_ms {0};
+  std::size_t         threads  {1};
 
   for (int i {2}; i < argc; ++i) {
     const std::string_view arg {argv[i]};
@@ -137,6 +143,9 @@ int main(int    argc,
     else if (arg == "--no-walk") {
       options.walk = false;
     }
+    else if (arg == "--threads" && i + 1 < argc) {
+      threads = std::stoull(argv[++i]);
+    }
     else {
       (void)std::fprintf(stderr, "sat_runner: unknown or incomplete option '%s'\n", argv[i]);
       return 2;
@@ -147,7 +156,18 @@ int main(int    argc,
     const auto                          t_start   {std::chrono::steady_clock::now()};
     const std::string                   text      {compete::read_file_text(cnf_path)};
     const sat::cnf                      formula   {sat::parse_dimacs(text)};
-    sat::solver                         solver    {formula, options};
+    // One solver, or with --threads n > 1 a portfolio whose answering member is reported.
+    std::optional<sat::solver>          single;
+    std::unique_ptr<sat::portfolio>     parallel;
+    if (threads > 1U) {
+      sat::portfolio_options portfolio_options {};
+      portfolio_options.threads = threads;
+      portfolio_options.base    = options;
+      parallel                  = std::make_unique<sat::portfolio>(formula, portfolio_options);
+    }
+    else {
+      single.emplace(formula, options);
+    }
     const auto                          t_solve_0 {std::chrono::steady_clock::now()};
     // With a time limit, a watchdog thread raises the stop flag at the deadline: the solver returns `unknown` and the
     // statistics of the interrupted run are still reported.
@@ -164,7 +184,15 @@ int main(int    argc,
                                 }
                               }};
     }
-    const sat::status status {solver.solve({}, sat::unlimited, &stop)};
+    const sat::status status    {parallel ? parallel->solve({}, sat::unlimited, &stop)
+                                       : single->solve({}, sat::unlimited, &stop)};
+    const sat::solver& solver   {parallel ? parallel->member(parallel->winner()) : *single};
+    std::uint64_t      exported {0};
+    std::uint64_t      imported {0};
+    for (std::size_t k {0}; parallel && k < parallel->size(); ++k) {
+      exported += parallel->member(k).stats().exported_clauses;
+      imported += parallel->member(k).stats().imported_clauses;
+    }
     if (watchdog.joinable()) {
       {
         const std::scoped_lock guard {lock};
@@ -223,6 +251,10 @@ int main(int    argc,
       {"walks", std::to_string(stats.walks)},
       {"walk_flips", std::to_string(stats.walk_flips)},
       {"walk_warmup_props", std::to_string(stats.walk_warmup_props)},
+      {"threads", std::to_string(parallel ? parallel->size() : std::size_t {1})},
+      {"winner", std::to_string(parallel ? parallel->winner() : std::size_t {0})},
+      {"exported_clauses", std::to_string(exported)},
+      {"imported_clauses", std::to_string(imported)},
     });
     return 0;
   } catch (const std::exception& err) {

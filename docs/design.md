@@ -73,8 +73,9 @@ Every algorithm is meant to run **during compilation** as well as at run time, f
   algorithms: none of them is usable in a C++20 constant expression. Associative lookups use sorted vectors, open
   addressing over a vector, or dense indices.
 - No `static` or `thread_local` variables, no `reinterpret_cast`, no `goto`, no uninitialised locals (C++20 constant
-  evaluation refuses them). Virtual dispatch (constexpr since C++20) only at the two interfaces a caller implements:
-  the SAT solver's external `sat::propagator` and the clause sink of the PB encoders.
+  evaluation refuses them). Virtual dispatch (constexpr since C++20) only at the three interfaces a caller implements:
+  the SAT solver's external `sat::propagator`, its `sat::clause_exchange` (learnt clauses shared between solvers) and
+  the clause sink of the PB encoders.
 - Randomness comes from `logical::splitmix64` with an explicit seed: every result is a pure function of the input and
   the seed, on every platform.
 - Errors are exceptions (`std::invalid_argument`, `std::out_of_range`, `std::length_error`) thrown from `constexpr`
@@ -82,11 +83,30 @@ Every algorithm is meant to run **during compilation** as well as at run time, f
 - Limits are explicit: a search takes a budget (conflicts, nodes, depth, inferences) and reports `unknown` when it
   runs out, never loops forever; a grounding, whose partial result would be a wrong program, throws
   `std::length_error` past its size limit.
+- One part is run time only: parallelism. `logical::race` (`core/race.hpp`) runs several searches on as many threads,
+  the first answer raising the stop flag the others poll, and `sat::portfolio` (`sat/portfolio.hpp`) races
+  differently seeded solvers that share learnt clauses through `solver::share`. They use threads, locks,
+  `std::function` and `std::unique_ptr`, so they stand beside the algorithms rather than in them: the solvers they
+  drive stay `constexpr`, and sequential.
 - Results that must survive into the program are frozen with `logical::freeze<[] { … }>()` into a `std::array`.
 - Each layer's tests hold `static_assert`s that solve a non-trivial instance at compile time (a pigeonhole formula,
   the strongly connected components of a graph, a small N-queens, an ancestor query), beside its run-time tests.
 
 ## Conventions
+
+Budgets and statuses, by layer; new code takes the name of its unit of work, prefixed `max_`, and answers with these
+statuses:
+
+| Layer | Budget | Statuses |
+|---|---|---|
+| `sat::solver`, `sat::portfolio` | `max_conflicts` (a parameter; `unlimited` for none) | `status`: satisfiable, unsatisfiable, unknown |
+| `sat::maxsat_solver`, `sat::pb_solver::minimise` | `max_conflicts`; `pb_minimise_options::turn_conflicts` is a turn's length, not a limit | `maxsat_status`: optimal, satisfiable, unsatisfiable, unknown |
+| `asp::answer_set_solver` | `max_conflicts` (a parameter) | `sat::status`, with `optimal()` after `minimise` |
+| `csp::solve` | `solve_options::max_nodes`, `max_fails` | `csp::status`: satisfiable, unsatisfiable, unknown, optimal |
+| `logic::sld_engine` | `sld_options::max_inferences` | `sld_status`: running, exhausted, solution_limit, inference_limit, error, paused |
+
+In Python the same names: `max_conflicts` (`logical.sat` keeps `conflict_limit` as its alias), `max_nodes`,
+`max_fails`, `max_inferences`, and the statuses as lower-case strings.
 
 SciForge's `CONVENTIONS.md` applies: include guards named from the path (`LOGICAL_SAT_SOLVER_HPP`), `lower_snake_case`
 everywhere, `CamelCase` template parameters, macros rare and `LOGICAL_`-prefixed, Doxygen on every public entity

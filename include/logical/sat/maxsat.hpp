@@ -239,6 +239,9 @@ namespace logical::sat {
    *        Formula additions are accepted until the first `solve` call. Search may resume after an interrupted
    *        or budget-limited `solve`; clauses cannot be added afterwards. `model()` contains one truth value for each
    *        original WCNF variable, not for selector and counter variables.
+   *
+   *        `asp::answer_set_solver::minimise` with `optimisation::core_guided` runs the same relaxation without the
+   *        core reduction (its cores come from the stability check): a change to the relaxation here belongs there too.
    */
   class maxsat_solver
   {

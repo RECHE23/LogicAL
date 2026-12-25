@@ -14,6 +14,8 @@
 #ifndef LOGICAL_LOGIC_PARSER_HPP
 #define LOGICAL_LOGIC_PARSER_HPP
 
+#include "../core/error.hpp"
+#include "../core/text.hpp"
 #include "term.hpp"
 
 #include <algorithm>
@@ -29,43 +31,13 @@
 
 namespace logical::logic {
 
-  /*!
-   * \brief A syntax error, with the position (from 1) of the offending character or token.
-   */
-  class parse_error : public std::invalid_argument
+  //! \brief A syntax error in a Prolog or Datalog text, at a line and a column (see `logical::parse_error`, the base of every
+  //!        layer's).
+  class parse_error : public ::logical::parse_error
   {
   public:
 
-    /*!
-     * \brief An error at `line`, `column`.
-     * \param message What is wrong.
-     * \param line The line, from 1.
-     * \param column The column, from 1, in bytes.
-     */
-    parse_error(const std::string& message,
-                std::size_t        line,
-                std::size_t        column)
-      : std::invalid_argument("line " + detail::integer_string(static_cast<std::int64_t>(line)) + ", column "
-                              + detail::integer_string(static_cast<std::int64_t>(column)) + ": " + message),
-        line_ {line}, column_ {column}
-    {}
-
-    //! \brief The line of the error, from 1.
-    [[nodiscard]] std::size_t line() const noexcept
-    {
-      return line_;
-    }
-
-    //! \brief The column of the error, from 1.
-    [[nodiscard]] std::size_t column() const noexcept
-    {
-      return column_;
-    }
-
-  private:
-
-    std::size_t line_;
-    std::size_t column_;
+    using ::logical::parse_error::parse_error;
   };
 
   //! \brief One clause or query read from a program text.
@@ -245,7 +217,7 @@ namespace logical::logic {
           advance();
         }
         else {
-          fail(std::string {"unexpected character '"} + c + "'", line_, column_);
+          fail("unexpected character " + quoted_character(c), line_, column_);
         }
         return t;
       }

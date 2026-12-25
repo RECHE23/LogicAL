@@ -142,6 +142,14 @@ TEST(logic_parser_errors)
   EXPECT_EQ(error_at("'-' a."), std::string {"1:5"});                   // a quoted atom is no operator
   EXPECT_EQ(error_at("x(- 9223372036854775808)."), std::string {"1:5"});
   EXPECT_EQ(error_at("ok."), std::string {"none"});
+  // A byte past ASCII (the first of a multi-byte character) is quoted in hexadecimal: the message stays UTF-8.
+  EXPECT_EQ(error_at("p(a) \xc3\xa9 q."), std::string {"1:6"});
+  try {
+    term_store bytes;
+    (void)parse_program(bytes, "p(a) \xc3\xa9 q.");
+  } catch (const parse_error& e) {
+    EXPECT(std::string_view {e.what()}.find("unexpected character '\\xc3'") != std::string_view::npos);
+  }
   term_store s;
   EXPECT_THROWS((void)parse_term(s, "a b"), parse_error);
   EXPECT_THROWS((void)parse_term(s, "a. b."), parse_error);

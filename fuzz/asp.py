@@ -285,8 +285,8 @@ def nonzero(costs):
     return tuple(int(c) for c in costs if int(c) != 0)
 
 
-def driver(program, executable, optimise=False, cores=False):
-    flags = (["--optimise"] if optimise else []) + (["--cores"] if cores else [])
+def driver(program, executable, optimise=False, cores=False, race=False):
+    flags = (["--optimise"] if optimise else []) + (["--cores"] if cores else []) + (["--race"] if race else [])
     try:
         result = subprocess.run([executable] + flags, input=program, text=True, capture_output=True, timeout=20)
     except subprocess.TimeoutExpired:
@@ -381,12 +381,17 @@ def main():
             best = oracle(program, python, optimise=True)
             mine, _ = driver(program, args.driver, optimise=True)
             cored, _ = driver(program, args.driver, optimise=True, cores=True)
+            raced, _ = driver(program, args.driver, optimise=True, race=True)
             if best is not None and mine != best:
                 print(f"seed {args.seed}, case {case}: optimum disagreement\n{program}\nours: {mine}\nclingo: {best}")
                 disagree += 1
                 break
             if best is not None and cored != best:
                 print(f"seed {args.seed}, case {case}: core-guided optimum disagreement\n{program}\nours: {cored}\nclingo: {best}")
+                disagree += 1
+                break
+            if best is not None and raced != best:
+                print(f"seed {args.seed}, case {case}: raced optimum disagreement\n{program}\nours: {raced}\nclingo: {best}")
                 disagree += 1
                 break
             optimised += 1

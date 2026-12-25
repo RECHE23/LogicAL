@@ -44,7 +44,10 @@ jobs:
           fi
           echo "ITERATIONS=$ITERATIONS_INPUT" >> "$GITHUB_ENV"
       - name: Install the oracles
-        run: python -m pip install 'python-sat[pb]' 'pindakaas<0.7' networkx ortools z3-solver python-constraint hypothesis numpy clingo
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q swi-prolog-nox
+          python -m pip install 'python-sat[pb]' 'pindakaas<0.7' networkx ortools z3-solver python-constraint hypothesis numpy clingo
       # A campaign whose oracle is missing fails here instead of passing without having compared anything.
       - name: The long comparative fuzzing, a fresh seed
         env:

@@ -210,6 +210,14 @@ class TestProgram(unittest.TestCase):
         self.assertGreater(caught.exception.column, 1)
         self.assertIsInstance(caught.exception, SyntaxError)
 
+    def test_parse_error_on_non_ascii(self):
+        # The parser quotes the first byte of a multi-byte character: still a ParseError, with its position.
+        for build in (Program, Datalog):
+            with self.assertRaises(logic.ParseError) as caught:
+                build("p(a) \u00e9 q.")
+            self.assertEqual((caught.exception.line, caught.exception.column), (1, 6))
+            self.assertIn("\\xc3", str(caught.exception))
+
     def test_stored_queries(self):
         p = Program("a(1). a(2).\n?- a(X).\n")
         self.assertEqual(p.queries, ["a(X)"])

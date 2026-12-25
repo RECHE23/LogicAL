@@ -34,7 +34,7 @@ import random
 import shutil
 import subprocess
 import sys
-from oracles import missing
+from oracles import missing, required
 import tempfile
 
 try:
@@ -1372,7 +1372,10 @@ def main():
     counts = {"unify": 0, "datalog": 0, "prop": 0, "sld": 0}
     sld_cases = []
     have_swipl = shutil.which("swipl") is not None and not args.no_sld
-    if not have_swipl:
+    if not have_swipl and not args.no_sld:
+        if required():  # the other comparisons need no oracle, so only this one fails the campaign
+            print("fuzz/logic.py: swipl is not on the path; LOGICAL_REQUIRE_ORACLES is set: failing")
+            sys.exit(1)
         print("fuzz/logic.py: swipl is not on the path; the SLD comparison is skipped")
 
     def report(k, case, why, fails):

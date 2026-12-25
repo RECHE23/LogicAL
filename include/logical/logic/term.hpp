@@ -25,6 +25,8 @@
 #include <utility>
 #include <vector>
 
+#include "../core/hash.hpp"
+
 namespace logical::logic {
 
   //! \brief The id of a term in a `term_store`: the index of its cell.
@@ -220,12 +222,7 @@ namespace logical::logic {
 
     [[nodiscard]] static constexpr std::uint64_t hash(std::string_view name) noexcept
     {
-      std::uint64_t h {0xCBF29CE484222325ULL};
-      for (const char c : name) {
-        h ^= static_cast<std::uint64_t>(static_cast<unsigned char>(c));
-        h *= 0x100000001B3ULL;
-      }
-      return h;
+      return fnv1a(name);
     }
 
     //! \brief The slot holding `name`, or the empty slot where it would go; the table is never full.

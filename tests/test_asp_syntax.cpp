@@ -1,8 +1,10 @@
 // Syntax, diagnostics, symbol order and printing for logical::asp.
 #include <array>
+#include <atomic>
 #include <compare>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -164,13 +166,14 @@ TEST(asp_lexer_and_reader_fail_messages)
     std::string_view source;
     std::string_view message;
   };
-  const std::array<failure, 18> failures {{
+  const std::array<failure, 19> failures {{
     {.source  = "__.", .message = "'__' is not a name"},
     {.source  = "_1.", .message = "a name starts with a letter"},
     {.source  = "p(\"x\n\").", .message = "unterminated string"},
     {.source  = "p(\"x", .message = "unterminated string"},
     {.source  = R"(p("\q").)", .message = "unknown escape in a string"},
     {.source  = "p($).", .message = "unexpected character '$'"},
+    {.source  = "p(a) \xe2\x82\xac q.", .message = "unexpected character '\\xe2'"}, // a byte past ASCII, in hexadecimal
     {.source  = "%* no end", .message = "unterminated comment"},
     {.source  = "p : q.", .message = "conditional literals in disjunctive heads are not supported yet"},
     {.source  = "p :- not 1 = 2.", .message = "'not' applies to atoms and aggregates only"},
@@ -216,4 +219,18 @@ TEST(asp_directive_term_and_pool_fail_messages)
     EXPECT(std::string_view {error.what()}.find("expected the end of the value") != std::string_view::npos);
   }
   EXPECT(caught);
+}
+
+TEST(asp_parsing_stops)
+{
+  std::string text;
+  for (int k {0}; k < 3000; ++k) {
+    text += "p(" + std::to_string(k) + "). ";
+  }
+  std::atomic<bool> stop {true};
+  EXPECT_THROWS(static_cast<void>(logical::asp::program(text, &stop)), std::runtime_error);
+  stop.store(false);
+  EXPECT_EQ(logical::asp::program(text, &stop).rules().size(), 3000U);
+  stop.store(true);
+  EXPECT_EQ(logical::asp::program("p(1). p(2).", &stop).rules().size(), 2U); // polled every 1024 statements only
 }

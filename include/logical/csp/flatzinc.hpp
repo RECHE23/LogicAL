@@ -36,6 +36,8 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
+#include "../core/hash.hpp"
 #include "domain.hpp"
 #include "model.hpp"
 #include "search.hpp"
@@ -69,58 +71,15 @@ namespace logical::csp {
         out += digits[count];
       }
     }
-
-    //! \brief Formats a FlatZinc error message with its 1-based line and column.
-    [[nodiscard]] constexpr std::string fzn_error_text(std::string_view message,
-                                                       std::size_t      line,
-                                                       std::size_t      column)
-    {
-      std::string out {"line "};
-      fzn_append_int(out, static_cast<std::int64_t>(line));
-      out += ", column ";
-      fzn_append_int(out, static_cast<std::int64_t>(column));
-      out += ": ";
-      out += message;
-      return out;
-    }
   } // namespace detail
 
-  /*!
-   * \brief A FlatZinc syntax, type, or unsupported-constraint error, carrying its 1-based line and column.
-   */
-  class parse_error : public std::invalid_argument
+  //! \brief A syntax error in a FlatZinc model, at a line and a column (see `logical::parse_error`, the base of every
+  //!        layer's).
+  class parse_error : public ::logical::parse_error
   {
   public:
 
-    /*!
-     * \brief Constructs an error at \p line, \p column.
-     * \param message Description of what failed.
-     * \param line    1-based line number.
-     * \param column  1-based column number in bytes.
-     */
-    parse_error(const std::string& message,
-                std::size_t        line,
-                std::size_t        column)
-      : std::invalid_argument(detail::fzn_error_text(message, line, column)),
-        line_ {line}, column_ {column}
-    {}
-
-    //! \brief The 1-based line number where the error occurred.
-    [[nodiscard]] std::size_t line() const noexcept
-    {
-      return line_;
-    }
-
-    //! \brief The 1-based column number where the error occurred.
-    [[nodiscard]] std::size_t column() const noexcept
-    {
-      return column_;
-    }
-
-  private:
-
-    std::size_t line_;
-    std::size_t column_;
+    using ::logical::parse_error::parse_error;
   };
 
   //! \brief One scalar element in a FlatZinc output item: either a model variable or a fixed constant.
@@ -252,12 +211,7 @@ namespace logical::csp {
 
       [[nodiscard]] static constexpr std::uint64_t hash_sv(std::string_view s) noexcept
       {
-        std::uint64_t h {14695981039346656037ULL};
-        for (const char ch : s) {
-          h ^= static_cast<std::uint64_t>(static_cast<unsigned char>(ch));
-          h *= 1099511628211ULL;
-        }
-        return h;
+        return fnv1a(s);
       }
 
       constexpr void grow()

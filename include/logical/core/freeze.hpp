@@ -7,6 +7,8 @@
  *        everything it allocates is freed before it ends. So the library's algorithms run unchanged at compile time,
  *        and `freeze` evaluates them twice, once for the size and once for the elements, leaving a fixed array that
  *        owns no heap memory.
+ *
+ *        AlgebraicAL holds a copy of this header: change both together (`make check-shared-core` compares their code).
  */
 #ifndef LOGICAL_CORE_FREEZE_HPP
 #define LOGICAL_CORE_FREEZE_HPP

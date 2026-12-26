@@ -23,6 +23,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - `answer_set_solver` takes a trailing stop flag, polled every 1024 rules of the translation to SAT; Python's
   `asp.Solver(text)` passes its own, so Ctrl-C now stops the translation too. The grounder polls its stop flag
   every 1024 facts of plain values as well.
+- `make check-shared-core` (`tools/check_shared_core.py`) and the weekly `Shared core` workflow: `core/random.hpp`
+  and `core/freeze.hpp` stay copied in AlgebraicAL, so neither library depends on the other, and the check fails as
+  soon as the code of the two copies differs (comments may differ).
 
 ### Fixed
 

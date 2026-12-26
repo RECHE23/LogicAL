@@ -42,7 +42,7 @@ export ASAN_OPTIONS ?= verify_asan_link_order=0
 .PHONY: help all build test test-gcc test-small-stack sanitize coverage coverage-build lint lint-gate misra format format-check doc doc-check \
         headers-alone constexpr-check python python-test fuzz fuzz-build fuzz-long bench bench-build bench-compare \
         compete compete-fetch compete-build compete-run \
-        check-pins version-check release-bump actionlint install uninstall clean always
+        check-pins check-shared-core version-check release-bump actionlint install uninstall clean always
 
 .DEFAULT_GOAL := help
 
@@ -73,6 +73,7 @@ help:
 	@echo "  make compete-build   Build the native head-to-head runners (benchmarks/compete/*_runner.cpp)"
 	@echo "  make compete         Fetch standard datasets, build native runners and run the head-to-head campaign"
 	@echo "  make check-pins      One SciForge version pinned everywhere"
+	@echo "  make check-shared-core  core/random.hpp and core/freeze.hpp agree with AlgebraicAL's copies"
 	@echo "  make version-check   pyproject = __init__ = CMake-derived version"
 	@echo "  make check-commit    Before each commit: format, headers, doc, coverage at 100 %"
 	@echo "  make check-push      Before each push: the above, both compilers, sanitizers, lint, MISRA, Python, fuzz"
@@ -343,6 +344,11 @@ compete: compete-fetch compete-build compete-run
 check-pins:
 	@if test -x $(SCIFORGE_TOOLS)/check-pins.sh; then $(SCIFORGE_TOOLS)/check-pins.sh .; \
 	 else echo "check-pins: WARN — $(SCIFORGE_TOOLS)/check-pins.sh absent, skipped"; fi
+
+# core/random.hpp and core/freeze.hpp are copied in AlgebraicAL, each project keeping its own: asserts the code (not the
+# comments) still agrees with AlgebraicAL's main branch, or with SHARED_CORE (its include/algebraical/core directory).
+check-shared-core:
+	@python3 tools/check_shared_core.py $(SHARED_CORE)
 
 # pyproject.toml is the single source of the version: `make release` bumps it and __init__.py, CMakeLists.txt and
 # setup.py derive it. Asserts the two literals agree and that CMake still derives (a literal there would go stale).

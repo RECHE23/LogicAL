@@ -5,6 +5,8 @@
  *
  *        Its one key idea: the stream is a pure function of the seed (SplitMix64), so a search is reproducible to the
  *        bit, at compile time as at run time, on every platform.
+ *
+ *        AlgebraicAL holds a copy of this header: change both together (`make check-shared-core` compares their code).
  */
 #ifndef LOGICAL_CORE_RANDOM_HPP
 #define LOGICAL_CORE_RANDOM_HPP

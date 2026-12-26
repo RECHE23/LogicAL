@@ -260,7 +260,7 @@ namespace logical::asp {
     }
 
     // The positive body atoms of `r`.
-    [[nodiscard]] constexpr const std::vector<std::uint32_t>& positive_of(const rule& r) const
+    [[nodiscard]] constexpr std::span<const std::uint32_t> positive_of(const rule& r) const
     {
       return program_.rules()[r.source].positive;
     }
@@ -338,8 +338,28 @@ namespace logical::asp {
       return value ? t : ~t;
     }
 
+    // The lists of a body, of a ground rule or of a `ground_body`.
+    struct body_view
+    {
+      std::span<const std::uint32_t> positive;
+      std::span<const std::uint32_t> negative;
+      std::span<const std::uint32_t> double_negative;
+      std::span<const std::uint32_t> aggregates;
+      std::span<const std::uint32_t> negated_aggregates;
+    };
+
     // The literals of a ground body (atoms and aggregates).
     constexpr std::vector<sat::literal> literals_of(const ground_body& b)
+    {
+      return literals_of(body_view {.positive           = b.positive,
+                                    .negative           = b.negative,
+                                    .double_negative    = b.double_negative,
+                                    .aggregates         = b.aggregates,
+                                    .negated_aggregates = b.negated_aggregates});
+    }
+
+    // The literals of a body's lists.
+    constexpr std::vector<sat::literal> literals_of(const body_view& b)
     {
       std::vector<sat::literal> out;
       out.reserve(b.positive.size() + b.double_negative.size() + b.negative.size() + b.aggregates.size() + b.negated_aggregates.size());
@@ -802,13 +822,12 @@ namespace logical::asp {
       through = std::vector<std::vector<std::uint32_t>> {}; // freed: the translation below is the memory peak
       // A rule `a :- a, ...` never supports `a`: it is left out of the atom's supports below.
       for (std::uint32_t k {0}; k < program_.rules().size(); ++k) {
-        const ground_rule&        r {program_.rules()[k]};
-        const ground_body         b {.positive           = r.positive,
-                                     .negative           = r.negative,
-                                     .double_negative    = r.double_negative,
-                                     .aggregates         = r.aggregates,
-                                     .negated_aggregates = r.negated_aggregates};
-        const std::vector<sat::literal> literals {literals_of(b)};
+        const ground_rule&              r        {program_.rules()[k]};
+        const std::vector<sat::literal> literals {literals_of(body_view {.positive           = r.positive,
+                                                                         .negative           = r.negative,
+                                                                         .double_negative    = r.double_negative,
+                                                                         .aggregates         = r.aggregates,
+                                                                         .negated_aggregates = r.negated_aggregates})};
         if (r.head.empty()) { // a constraint (the grounder leaves out choice rules without atoms): one clause
           std::vector<sat::literal> clause {literals};
           for (sat::literal& l : clause) {
@@ -849,8 +868,9 @@ namespace logical::asp {
       // Support: an atom needs one of its rules' bodies.
       std::vector<std::vector<sat::literal>> supports(n);
       for (std::uint32_t k {0}; k < rules_.size(); ++k) {
+        const std::span<const std::uint32_t> positive {positive_of(rules_[k])};
         for (const std::uint32_t h : heads_of(rules_[k])) {
-          if (std::ranges::find(positive_of(rules_[k]), h) == positive_of(rules_[k]).end()) {
+          if (std::ranges::find(positive, h) == positive.end()) {
             supports[h].push_back(rules_[k].body);
           }
         }

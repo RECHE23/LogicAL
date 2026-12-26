@@ -241,3 +241,27 @@ TEST(asp_ground_facts_of_plain_values)
   EXPECT(answers("-p(1). p(1).").empty()); // a fact and its classical negation: no answer set
   EXPECT(answers(R"(s("x y"). t(X) :- s(X).)") == std::vector<std::string> {R"(s("x y") t("x y"))"});
 }
+
+TEST(asp_ground_rules_are_views_into_one_array)
+{
+  // The choice grounds to one choice rule per atom, then c :- a, not b. Every list of a rule is a view.
+  const auto g     {ground(program {"{a; b}. c :- a, not b."})};
+  const auto rules {g.rules()};
+  EXPECT_EQ(rules.size(), 3U);
+  EXPECT(!rules.empty());
+  std::size_t heads   {0};
+  std::size_t choices {0};
+  for (const auto r : rules) {
+    heads   += r.head.size();
+    choices += r.choice ? 1U : 0U;
+  }
+  EXPECT_EQ(heads, 3U);
+  EXPECT_EQ(choices, 2U);
+  auto       it    {rules.begin()};
+  const auto first {it++};
+  EXPECT((*first).choice);
+  EXPECT((*++it).positive.size() == 1U && (*it).negative.size() == 1U);
+  EXPECT(++it == rules.end());
+  EXPECT(decltype(it) {} == rules.begin());
+  EXPECT_EQ(rules[2].head.size(), 1U);
+}

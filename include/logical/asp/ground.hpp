@@ -28,6 +28,7 @@
 #include "symbol.hpp"
 #include "syntax.hpp"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -49,16 +50,19 @@ namespace logical::asp {
     std::vector<std::uint32_t> negated_aggregates; //!< The aggregates under `not`.
   };
 
-  //! \brief A ground rule over the atoms of a `ground_program`, by index.
+  /*!
+   * \brief A ground rule over the atoms of a `ground_program`, by index: a view on the program's storage, valid while
+   *        the program lives unchanged.
+   */
   struct ground_rule
   {
-    bool                       choice {false};     //!< A choice rule `{h1; ...; hn} :- body` rather than a disjunction.
-    std::vector<std::uint32_t> head;               //!< The head atoms; none (and not a choice) for a constraint.
-    std::vector<std::uint32_t> positive;           //!< The atoms that must hold.
-    std::vector<std::uint32_t> negative;           //!< The atoms under `not`.
-    std::vector<std::uint32_t> double_negative;    //!< The atoms under `not not` (they must hold, without support).
-    std::vector<std::uint32_t> aggregates;         //!< The aggregates that must hold.
-    std::vector<std::uint32_t> negated_aggregates; //!< The aggregates under `not`.
+    bool                           choice {false};     //!< A choice rule `{h1; ...; hn} :- body` rather than a disjunction.
+    std::span<const std::uint32_t> head;               //!< The head atoms; none (and not a choice) for a constraint.
+    std::span<const std::uint32_t> positive;           //!< The atoms that must hold.
+    std::span<const std::uint32_t> negative;           //!< The atoms under `not`.
+    std::span<const std::uint32_t> double_negative;    //!< The atoms under `not not` (they must hold, without support).
+    std::span<const std::uint32_t> aggregates;         //!< The aggregates that must hold.
+    std::span<const std::uint32_t> negated_aggregates; //!< The aggregates under `not`.
   };
 
   //! \brief A tuple of a ground aggregate: its weight, and the conditions any of which makes it count.
@@ -136,10 +140,117 @@ namespace logical::asp {
       return shown_facts_;
     }
 
-    //! \brief The rules.
-    [[nodiscard]] constexpr const std::vector<ground_rule>& rules() const noexcept
+    //! \brief The rules, as views (see `ground_rule`), indexed from 0 and iterable.
+    class rule_list
     {
-      return rules_;
+    public:
+
+      //! \brief An iterator over the rules, yielding views.
+      class iterator
+      {
+      public:
+
+        using value_type      = ground_rule;        //!< The view.
+        using difference_type = std::ptrdiff_t;     //!< Signed distance.
+
+        constexpr iterator() = default;
+
+        //! \brief The rule `k` of `program`.
+        constexpr iterator(const ground_program* program,
+                           std::size_t           k) noexcept
+          : program_ {program}, k_ {k}
+        {}
+
+        //! \brief The rule here.
+        [[nodiscard]] constexpr ground_rule operator*() const
+        {
+          return program_->rule(k_);
+        }
+
+        //! \brief The next rule.
+        constexpr iterator& operator++() noexcept
+        {
+          ++k_;
+          return *this;
+        }
+
+        //! \brief The next rule, returning this one.
+        constexpr iterator operator++(int) noexcept
+        {
+          const iterator here {*this};
+          ++k_;
+          return here;
+        }
+
+        //! \brief Whether both stand at the same rule.
+        [[nodiscard]] constexpr bool operator==(const iterator& other) const noexcept
+        {
+          return k_ == other.k_;
+        }
+
+      private:
+
+        const ground_program* program_ {nullptr};
+        std::size_t           k_       {0};
+      };
+
+      //! \brief The rules of `program`.
+      constexpr explicit rule_list(const ground_program& program) noexcept : program_ {&program}
+      {}
+
+      //! \brief The number of rules.
+      [[nodiscard]] constexpr std::size_t size() const noexcept
+      {
+        return program_->extents_.size();
+      }
+
+      //! \brief Whether there is none.
+      [[nodiscard]] constexpr bool empty() const noexcept
+      {
+        return program_->extents_.empty();
+      }
+
+      //! \brief Rule `k` (from 0).
+      [[nodiscard]] constexpr ground_rule operator[](std::size_t k) const
+      {
+        return program_->rule(k);
+      }
+
+      //! \brief The first rule.
+      [[nodiscard]] constexpr iterator begin() const noexcept
+      {
+        return {program_, 0};
+      }
+
+      //! \brief Past the last rule.
+      [[nodiscard]] constexpr iterator end() const noexcept
+      {
+        return {program_, size()};
+      }
+
+    private:
+
+      const ground_program* program_;
+    };
+
+    //! \brief The rules.
+    [[nodiscard]] constexpr rule_list rules() const noexcept
+    {
+      return rule_list {*this};
+    }
+
+    //! \brief Rule `k` (from 0).
+    [[nodiscard]] constexpr ground_rule rule(std::size_t k) const
+    {
+      const extent&                        e   {extents_[k]};
+      const std::span<const std::uint32_t> all {rule_atoms_};
+      return {.choice             = e.choice,
+              .head               = all.subspan(e.start, e.ends[0] - e.start),
+              .positive           = all.subspan(e.ends[0], e.ends[1] - e.ends[0]),
+              .negative           = all.subspan(e.ends[1], e.ends[2] - e.ends[1]),
+              .double_negative    = all.subspan(e.ends[2], e.ends[3] - e.ends[2]),
+              .aggregates         = all.subspan(e.ends[3], e.ends[4] - e.ends[3]),
+              .negated_aggregates = all.subspan(e.ends[4], e.ends[5] - e.ends[4])};
     }
 
     //! \brief The aggregates the rule bodies and objective conditions refer to.
@@ -181,7 +292,32 @@ namespace logical::asp {
     std::vector<bool>             shown_;
     std::vector<symbol>           facts_;
     std::vector<symbol>           shown_facts_;
-    std::vector<ground_rule>      rules_;
+    // A rule's six lists, one after the other in `rule_atoms_` from `start`, each ending at its `ends`.
+    struct extent
+    {
+      std::uint32_t                start  {0};
+      std::array<std::uint32_t, 6> ends   {};
+      bool                         choice {false};
+    };
+
+    // Appends a rule: its head, then the lists of `body`.
+    constexpr void add_rule(bool                              choice,
+                            const std::vector<std::uint32_t>& head,
+                            const ground_body&                body)
+    {
+      extent      e {.start = static_cast<std::uint32_t>(rule_atoms_.size()), .ends = {}, .choice = choice};
+      std::size_t list {0};
+      for (const std::vector<std::uint32_t>* part : {&head, &body.positive, &body.negative, &body.double_negative,
+                                                     &body.aggregates, &body.negated_aggregates}) {
+        rule_atoms_.insert(rule_atoms_.end(), part->begin(), part->end());
+        e.ends[list] = static_cast<std::uint32_t>(rule_atoms_.size());
+        ++list;
+      }
+      extents_.push_back(e);
+    }
+
+    std::vector<std::uint32_t>    rule_atoms_; // the atoms and aggregates of every rule's lists
+    std::vector<extent>           extents_;
     std::vector<ground_aggregate> aggregates_;
     std::vector<ground_minimize>  objective_;
     bool                          inconsistent_ {false};
@@ -3011,41 +3147,41 @@ namespace logical::asp {
                                              x = aggregate_number[x];
                                            }
                                          };
+      std::vector<std::uint32_t> head; // the lists of the rule being output, reused
+      ground_body                lists;
       for (std::uint32_t k {0}; k < raw_.size() && !inconsistent; ++k) {
         const raw_rule& g {raw_[k]};
         if (!alive[k]) {
           continue;
         }
-        ground_rule rule {.choice = g.choice, .head = {}, .positive = {}, .negative = {}, .double_negative = {}, .aggregates = {}, .negated_aggregates = {}};
-        bool        satisfied {false};
+        head.clear();
+        bool satisfied {false};
         for (const std::uint32_t a : g.head) {
           if (atoms_[a].state == status::certain) {
             satisfied = satisfied || !g.choice;
           }
           else {
-            rule.head.push_back(id(a));
+            head.push_back(id(a));
           }
         }
-        if (satisfied || (g.choice && rule.head.empty())) {
+        if (satisfied || (g.choice && head.empty())) {
           continue;
         }
-        ground_body body;
-        if (!convert(g.body, body)) {
+        for (std::vector<std::uint32_t>* list : {&lists.positive, &lists.negative, &lists.double_negative, &lists.aggregates,
+                                                 &lists.negated_aggregates}) {
+          list->clear();
+        }
+        if (!convert(g.body, lists)) {
           continue;
         }
-        if (rule.head.empty() && body.positive.empty() && body.negative.empty() && body.double_negative.empty()
-            && body.aggregates.empty() && body.negated_aggregates.empty()) {
+        if (head.empty() && lists.positive.empty() && lists.negative.empty() && lists.double_negative.empty()
+            && lists.aggregates.empty() && lists.negated_aggregates.empty()) {
           inconsistent = true;
           break;
         }
-        remap(body.aggregates);
-        remap(body.negated_aggregates);
-        rule.positive           = std::move(body.positive);
-        rule.negative           = std::move(body.negative);
-        rule.double_negative    = std::move(body.double_negative);
-        rule.aggregates         = std::move(body.aggregates);
-        rule.negated_aggregates = std::move(body.negated_aggregates);
-        out.rules_.push_back(std::move(rule));
+        remap(lists.aggregates);
+        remap(lists.negated_aggregates);
+        out.add_rule(g.choice, head, lists);
       }
       for (const raw_minimize& m : raw_objective_) {
         ground_minimize term {.weight = m.weight, .priority = m.priority, .conditions = {}};
@@ -3089,7 +3225,8 @@ namespace logical::asp {
       if (inconsistent) {
         out.atoms_.clear();
         out.shown_.clear();
-        out.rules_.clear();
+        out.rule_atoms_.clear();
+        out.extents_.clear();
         out.aggregates_.clear();
         out.objective_.clear();
       }

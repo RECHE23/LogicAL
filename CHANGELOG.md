@@ -11,6 +11,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 - `asp::program::rules()` no longer holds the facts whose arguments are all plain values (`edge(1,2).`): they are in
   `program::facts()` (`fact_syntax`: predicate and first argument) with their arguments in `program::fact_arguments()`.
+- `asp::ground_rule` is a view (its lists are `std::span`s into the program's storage) and `ground_program::rules()`
+  a `rule_list` (size, index, iteration) instead of a `std::vector<ground_rule>`: a ground program keeps all its
+  rules' atoms in one array, about 40 bytes per rule instead of six vectors each.
 
 ### Changed
 
@@ -21,6 +24,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   refers to its ground rules instead of copying their heads and bodies, and frees its body table once built. On
   MaximalClique 112 (3.9 million facts) peak memory drops from 4.2 GB to 1.5 GB and the solver is ready in 8.9 s
   instead of 15.5 s; QualitativeSpatialReasoning 0103 from 3.7 GB to 2.7 GB, Nomistery 0029 from 2.9 GB to 2.3 GB.
+  With the ground rules in one array, a ground program takes half the memory (Nomistery 0029: 1.3 GB to 0.66 GB,
+  peak 1.8 GB; QualitativeSpatialReasoning 0103: 0.5 GB to 0.26 GB, peak 3.2 GB; MaximalClique 112: peak 1.3 GB).
 
 ## 2026.12.6 — 2026-12-25
 

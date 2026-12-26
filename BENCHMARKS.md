@@ -22,7 +22,7 @@ LogicAL's C++ against the reference native tools of each field, on standard inst
 further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) and three larger SNAP graphs
 (`--graph-group large`).
 
-- **Date:** 2026-12-05. **Machine:** Intel i7-9700T, 4 cores of an LXC container, 8 GB, Linux 7.0; GCC 15 `-O2`.
+- **Date:** 2026-12-05, unless a row gives its own. **Machine:** Intel i7-9700T, 4 cores of an LXC container, 8 GB, Linux 7.0; GCC 15 `-O2`.
 - **Method:** median of 3 runs, 60 s timeout (graphs 120 s). SAT and Datalog: wall clock of each process (parse, solve, output) for
   every tool. Graphs: the algorithm alone, the graph already loaded, for every tool. Prolog: the query alone, the
   program already consulted, for both. Soufflé is measured twice: interpreted, and compiled to C++ ahead of time
@@ -31,8 +31,15 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 
 | Domain | Instances | Competitors | LogicAL / best (geomean) | Disagreements |
 | --- | ---: | --- | ---: | ---: |
-| SAT: SATLIB uf250, flat200, logistics, bmc, pigeonhole, parity, sgen (2026-12-07, 120 s) | 55 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 1.19x | 0 |
-| SAT Competition 2022–2024 (opt-in group, 2026-12-07), 120 s timeout, 1 run | 30 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 17 solved (Kissat 22, CaDiCaL 20, MiniSat 11) | 0 |
+| SAT: SATLIB uf250, flat200, logistics, bmc, pigeonhole, parity, sgen (2026-12-26, 120 s, 1 run) | 55 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 0.99x | 0 |
+| SAT: 11 held-out SATLIB families (uf200, uuf200, flat150, ais, bw_large, qg, hanoi, ii, jnh, ssa, bf, dubois; 2026-12-26) | 37 | the same | 1.25x | 0 |
+| SAT Competition 2022–2024 (opt-in group, 2026-12-26), 120 s timeout, 1 run | 30 | the same | 27 solved (Kissat 22, CaDiCaL 20, MiniSat 11) | 0 |
+| SAT Competition, the same 30: 4-thread `sat::portfolio` against one LogicAL solver (2026-12-25) | 30 | LogicAL, 1 thread | 29 solved (27) | 0 |
+| MaxSAT Evaluation 2023 exact track, 249-instance sample, 60 s (2026-12-25) | 249 | RC2 (PySAT 1.9) | 161 optima (RC2 168); 0.84x on the 159 both prove | 0 |
+| Pseudo-Boolean Competition 2025 OPT-LIN, 60 s (2026-12-16) | 315 | RoundingSat | 67 optima (61); 0.58x on the 49 both prove | 0 |
+| Pseudo-Boolean Competition 2025 DEC-LIN, 60 s (2026-12-14) | 267 | RoundingSat | 101 solved (70); 0.29x on the 69 both solve | 0 |
+| ASP Competition 2015 and 2017: the 3 smallest instances of each family, 60 s (2026-12-26) | 87 | clingo 5.8.3 | 55 solved (clingo 57); 1.01x on the 53 both solve | 0 |
+| ASP Competition 2015 and 2017: the instances at 50, 75 and 95 % of each family's size order, 120 s (2026-12-26) | 87 | clingo 5.8.3 | 30 solved (clingo 25); 0.56x on the 23 both solve | 0 |
 | Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | Boost.Graph 1.90, LEMON 1.3.1, igraph 1.0, networkit 11.3, networkx 3.7 | 0.47x | 0 |
 | Graphs: SNAP roadNet-CA, web-Google, com-Youtube (opt-in group); 9 algorithms | 27 | the same | 0.43x | 0 |
 | Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 0.52x | 0 |
@@ -43,15 +50,42 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 
 Below 1 LogicAL is faster than the best competitor. What the numbers say:
 
-- **SAT:** since the focused/stable modes and tiered learnt clauses became the default (2026-12-07), 1.19x the
-  best solver's time on the main SATLIB suite (1.47x before, same run) and 1.03x on the held-out families (1.43x);
-  ahead of every solver on pigeonhole (hole10 1.3 s against Kissat's 6.0 s) and sgen UNSAT (6.0 s against 23 s),
-  behind on random 3-SAT, whose times vary widely from one instance to the next for every solver.
-- **SAT Competition:** the industrial instances show what is left. Selected beforehand as those Kissat solves in
-  1–60 s on the competition hardware, LogicAL solves 17 of 30 in 120 s (PAR-2 3476 s; 13 and 4437 s before the new
-  default), ahead of MiniSat (11, 5058 s) but behind Kissat (22, 2558 s) and CaDiCaL (20, 2843 s); it now solves
-  clique, mp1, FmlaEquivChain and two argumentation instances, and still times out on hardware miters, Brent
-  equations and production planning.
+- **SAT:** 0.99x the best solver's time on the main SATLIB suite (1.19x on 2026-12-07, 1.47x before the
+  focused/stable modes and tiered learnt clauses became the default): ahead of every solver on pigeonhole (hole10
+  1.7 s against Kissat's 6.1 s), sgen UNSAT and 15 of the 20 random uf250 formulas, behind on parity and on
+  satisfiable sgen, whose times vary widely from one solver to the next (sgen1-sat-120: MiniSat 10 ms, LogicAL
+  4.3 s). On the held-out families, each solved by LogicAL in under 0.4 s, 1.25x (1.03x on 2026-12-07): at these
+  millisecond times a single run is mostly noise, and the A/B runs of each change use the median of several.
+- **SAT Competition:** selected beforehand as instances Kissat solves in 1–60 s on the competition hardware.
+  LogicAL now solves 27 of 30 in 120 s (17 on 2026-12-07, 13 before), ahead of Kissat (22), CaDiCaL (20) and
+  MiniSat (11); PAR-2 1447 s against 2655 s, 2891 s and 5105 s; 0.90x the best time per instance. It is the fastest
+  of the four on the hardware miters (0.10–0.20x Kissat), clique and knights tour, and behind on production
+  planning (PRP_20_40, 15x CaDiCaL), two argumentation instances and automata synchronisation; it does not solve
+  satcoin-genesis (CaDiCaL 0.6 s) nor the Ascon instance (MiniSat 72 s). These 30 instances have guided the SAT
+  work since 2026-12-07, so they are no longer a held-out measure; the 2027 SAT Competition will be one. The 4-thread
+  portfolio (`sat::portfolio`, `sat_runner --threads 4`) solves 29 against 27 for one solver, PAR-2 864 s against
+  1460 s, 0.72x the time on the 26 both solve, at up to three times the memory (each member copies the formula).
+- **MaxSAT:** the core-guided OLL solver (`maxsat_solver`) proves 161 optima of the 249-instance sample against
+  RC2's 168, no cost differing, 0.84x RC2's time on the 159 both prove (most take under 0.1 s; 0.93x with times
+  floored at 0.1 s). It alone proves CircuitDebugging wb-debug and a metro instance; RC2 alone proves nine, among
+  them CircuitTraceCompaction (two), protein (three) and drmx geffe.
+- **Pseudo-Boolean:** on the linear optimisation instances of the 2025 competition, the hybrid search proves 67
+  optima against RoundingSat's 61, about 1.7x faster on those both prove, and finds a model for 205 against 183,
+  the better objective on 93 against 74; where both have a model, LogicAL's objective is still 1.26x RoundingSat's
+  in geometric mean. On the decision instances, native PB propagation solves 101 against 70, 0.29x the time on the
+  69 both solve, PAR-2 20 725 s against 24 269 s.
+- **ASP:** the grounder and solver of `logical::asp` against clingo on the 2015 and 2017 competition encodings,
+  each process capped at 4 GiB of address space (clingo 6 GiB on the smallest instances). On those, 55 solved
+  against clingo's 57, level in time (1.01x) on the 53 both solve (clingo's times measured on 2026-12-23, same
+  machine). On the medium and large ones, the better of the linear
+  and core-guided searches (the two that `minimise_race` and Python's `optimum(strategy="race")` run side by side;
+  27 for the linear one alone) solves 30 against clingo's 25, 0.56x clingo's time on the 23 both solve: ahead on
+  MaxSAT encodings, graph colouring, partner units and crossing minimisation, behind on combined configuration,
+  graceful graphs and Sokoban. Of the 13 it cannot attempt, 10 exceed the default grounding size (`max_size`,
+  raised by the caller), and three QualitativeSpatialReasoning instances run out of memory while solving (3.2 GB
+  peak; clingo solves two of them), the next target of the memory work. Since 2026-12-25, a leaner translation and
+  ground rules held in one array have removed the memory failures on Nomistery 0029 and a SteinerTree instance,
+  which now time out as they do in clingo.
 - **Graphs:** against the native C++ libraries too, LogicAL is faster on traversal, components, bridges and
   spanning trees (wcc 0.6x Boost, BFS 0.5x). Since 2026-12-06 (radix-sorted Kruskal, radix-heap Dijkstra), MST
   takes 0.12–0.27x the best of Boost and LEMON and Dijkstra 0.45–0.78x, on all six graphs (roadNet-CA: 107 ms and

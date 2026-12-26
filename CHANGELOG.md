@@ -37,6 +37,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   after `interrupt()` with an answer set in hand: the search that found one during the race is reported.
 - The 32-bit offsets into a ground program's rule array and into the facts' arguments throw `std::length_error`
   past 2^32 entries instead of wrapping.
+- The coverage build counts atomically (`-fprofile-update=atomic`): the portfolio tests run the solver on several
+  threads, whose lost counter updates left some branches at 0 (or wrapped below it) and failed `coverage-gate` at
+  random.
 - README: the deterministic results exclude the two races, parallel search is no longer a non-goal, `optimum`
   lists `"race"` and `solve` shows `max_conflicts`.
 

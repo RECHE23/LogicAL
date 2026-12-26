@@ -162,7 +162,9 @@ if(LOGICAL_BUILD_TESTS)
     logical_strict_warnings(logical_tests_bin)
     logical_instrument(logical_tests_bin)
     if(LOGICAL_COVERAGE)
-        target_compile_options(logical_tests_bin PRIVATE -fprofile-instr-generate -fcoverage-mapping -O0 -g)
+        # Atomic counters: the portfolio tests run the solver on several threads, and plain increments lose updates,
+        # so a branch count derived from two others can come out 0 (or wrap below it) and fail the gate at random.
+        target_compile_options(logical_tests_bin PRIVATE -fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic -O0 -g)
         target_link_options(logical_tests_bin PRIVATE -fprofile-instr-generate)
     endif()
     add_test(NAME run_tests COMMAND $<TARGET_FILE:logical_tests_bin>)

@@ -7,6 +7,21 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Breaking
+
+- `asp::program::rules()` no longer holds the facts whose arguments are all plain values (`edge(1,2).`): they are in
+  `program::facts()` (`fact_syntax`: predicate and first argument) with their arguments in `program::fact_arguments()`.
+
+### Changed
+
+- ASP memory: instance files are mostly facts of plain values, which the reader now keeps as a predicate and its
+  argument values instead of a rule with term nodes, and the grounder sets true at once instead of preparing and
+  instantiating a rule each. The translation to SAT writes an integrity constraint as one clause (no body variable),
+  gives each head of a shifted disjunction the body's variable and the other heads (not the body's literals again),
+  refers to its ground rules instead of copying their heads and bodies, and frees its body table once built. On
+  MaximalClique 112 (3.9 million facts) peak memory drops from 4.2 GB to 1.5 GB and the solver is ready in 8.9 s
+  instead of 15.5 s; QualitativeSpatialReasoning 0103 from 3.7 GB to 2.7 GB, Nomistery 0029 from 2.9 GB to 2.3 GB.
+
 ## 2026.12.6 — 2026-12-25
 
 ### Added

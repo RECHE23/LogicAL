@@ -242,13 +242,28 @@ namespace logical::asp {
   private:
 
     // A normal or choice rule after shifting: its head atoms, its body variable, its positive body atoms.
+    // A rule of the completion: a ground rule (`source`), or one head of a shifted disjunction, by reference.
     struct rule
     {
-      std::vector<std::uint32_t> head;
-      sat::literal               body;
-      std::vector<std::uint32_t> positive;
-      bool                       choice {false};
+      std::uint32_t source {0};         // its ground rule, whose positive body it has
+      std::uint32_t head   {no_symbol}; // its one head atom, or `no_symbol` for every head of `source` (a choice)
+      sat::literal  body   {};
     };
+
+    // The head atoms of `r`.
+    [[nodiscard]] constexpr std::span<const std::uint32_t> heads_of(const rule& r) const
+    {
+      if (r.head == no_symbol) {
+        return program_.rules()[r.source].head;
+      }
+      return {&r.head, 1};
+    }
+
+    // The positive body atoms of `r`.
+    [[nodiscard]] constexpr const std::vector<std::uint32_t>& positive_of(const rule& r) const
+    {
+      return program_.rules()[r.source].positive;
+    }
 
     // A (rule, head atom) pair of a cyclic atom: a possible source of the atom.
     struct entry
@@ -762,7 +777,7 @@ namespace logical::asp {
           }
         }
       }
-      const graph::digraph       g   {n, arcs};
+      const graph::digraph       g   {n, std::move(arcs)};
       const graph::components    scc {graph::strongly_connected_components(g)};
       std::vector<std::uint32_t> size(scc.count, 0);
       for (std::uint32_t a {0}; a < n; ++a) {
@@ -784,20 +799,26 @@ namespace logical::asp {
           }
         }
       }
+      through = std::vector<std::vector<std::uint32_t>> {}; // freed: the translation below is the memory peak
       // A rule `a :- a, ...` never supports `a`: it is left out of the atom's supports below.
-      for (const ground_rule& r : program_.rules()) {
+      for (std::uint32_t k {0}; k < program_.rules().size(); ++k) {
+        const ground_rule&        r {program_.rules()[k]};
         const ground_body         b {.positive           = r.positive,
                                      .negative           = r.negative,
                                      .double_negative    = r.double_negative,
                                      .aggregates         = r.aggregates,
                                      .negated_aggregates = r.negated_aggregates};
         const std::vector<sat::literal> literals {literals_of(b)};
-        if (r.head.empty()) { // a constraint (the grounder leaves out choice rules without atoms)
-          sat_.add_clause(negated(body_literal(literals)));
+        if (r.head.empty()) { // a constraint (the grounder leaves out choice rules without atoms): one clause
+          std::vector<sat::literal> clause {literals};
+          for (sat::literal& l : clause) {
+            l = ~l;
+          }
+          sat_.add_clause(clause);
           continue;
         }
         if (r.choice || r.head.size() == 1) {
-          add_rule(r.head, literals, r.positive, r.choice);
+          add_rule(k, r.choice ? no_symbol : r.head.front(), literals, r.choice);
           continue;
         }
         // Disjunction: refuse if not head-cycle-free, else shift.
@@ -808,26 +829,28 @@ namespace logical::asp {
             }
           }
         }
-        std::vector<sat::literal> clause {~body_literal(literals)};
+        const sat::literal        body   {body_literal(literals)};
+        std::vector<sat::literal> clause {~body};
         for (const std::uint32_t h : r.head) {
           clause.push_back(sat::literal::positive(h));
         }
         sat_.add_clause(clause);
+        // Each head's shifted body is the body's literal and the other heads false: not the body's literals again.
         for (const std::uint32_t h : r.head) {
-          std::vector<sat::literal> shifted {literals};
+          std::vector<sat::literal> shifted {body};
           for (const std::uint32_t o : r.head) {
             if (o != h) {
               shifted.push_back(sat::literal::negative(o));
             }
           }
-          add_rule({h}, shifted, r.positive, false, false);
+          add_rule(k, h, shifted, false, false);
         }
       }
       // Support: an atom needs one of its rules' bodies.
       std::vector<std::vector<sat::literal>> supports(n);
       for (std::uint32_t k {0}; k < rules_.size(); ++k) {
-        for (const std::uint32_t h : rules_[k].head) {
-          if (std::ranges::find(rules_[k].positive, h) == rules_[k].positive.end()) {
+        for (const std::uint32_t h : heads_of(rules_[k])) {
+          if (std::ranges::find(positive_of(rules_[k]), h) == positive_of(rules_[k]).end()) {
             supports[h].push_back(rules_[k].body);
           }
         }
@@ -838,6 +861,7 @@ namespace logical::asp {
         sat_.add_clause(clause);
         sat_.freeze(a); // blocking clauses and loop nogoods name atoms
       }
+      supports = std::vector<std::vector<sat::literal>> {};
       // The objective: one literal per term, its priority's rank (highest first) as level.
       for (const ground_minimize& m : program_.objective()) {
         levels_.push_back(m.priority);
@@ -862,14 +886,14 @@ namespace logical::asp {
       watches_.assign(n, {});
       for (std::uint32_t k {0}; k < rules_.size(); ++k) {
         const rule& r {rules_[k]};
-        for (const std::uint32_t h : r.head) {
+        for (const std::uint32_t h : heads_of(r)) {
           if (component_[h] == no_symbol) {
             continue;
           }
           sat_.observe(r.body.var());
           const auto          id    {static_cast<std::uint32_t>(entries_.size())};
           const auto          begin {static_cast<std::uint32_t>(internal_.size())};
-          for (const std::uint32_t p : r.positive) {
+          for (const std::uint32_t p : positive_of(r)) {
             if (component_[p] == component_[h]) {
               watches_[p].push_back(id);
               internal_.push_back(p);
@@ -907,6 +931,10 @@ namespace logical::asp {
         }
         rescan_ = true;
       }
+      // Shared bodies are looked up while translating only: a body met later gets a variable of its own.
+      bodies_     = std::vector<std::vector<sat::literal>> {};
+      body_vars_  = std::vector<sat::literal> {};
+      body_table_ = detail::id_table {};
     }
 
     // The unfounded set propagator over the SAT search: a thin view on the solver, made for each call.
@@ -1075,7 +1103,7 @@ namespace logical::asp {
           if (is_false(entries_[e].body)) {
             continue;
           }
-          for (const std::uint32_t p : rules_[entries_[e].rule].positive) {
+          for (const std::uint32_t p : positive_of(rules_[entries_[e].rule])) {
             if (local[p] != no_symbol) {
               arcs.emplace_back(local[p], local[a]);
             }
@@ -1105,7 +1133,7 @@ namespace logical::asp {
         external.clear();
         for (const std::uint32_t a : members[piece]) {
           for (const std::uint32_t r : by_head_[a]) {
-            if (std::ranges::none_of(rules_[r].positive, [&](std::uint32_t p) { return local[p] == piece; })) {
+            if (std::ranges::none_of(positive_of(rules_[r]), [&](std::uint32_t p) { return local[p] == piece; })) {
               external.push_back(rules_[r].body);
             }
           }
@@ -1121,22 +1149,19 @@ namespace logical::asp {
       }
     }
 
-    static constexpr std::vector<sat::literal> negated(sat::literal l)
-    {
-      return {~l};
-    }
-
-    constexpr void add_rule(const std::vector<std::uint32_t>& head,
-                            std::vector<sat::literal>         literals,
-                            const std::vector<std::uint32_t>& positive,
-                            bool                              choice,
-                            bool                              implies = true)
+    // Adds rule `source` (its head `head`, or all its heads when `no_symbol`) with body `literals`; a rule but a
+    // choice implies its head unless `implies` is false (a shifted head, which the disjunction's clause implies).
+    constexpr void add_rule(std::uint32_t             source,
+                            std::uint32_t             head,
+                            std::vector<sat::literal> literals,
+                            bool                      choice,
+                            bool                      implies = true)
     {
       const sat::literal b {body_literal(std::move(literals))};
       if (!choice && implies) {
-        sat_.add_clause({~b, sat::literal::positive(head.front())});
+        sat_.add_clause({~b, sat::literal::positive(head)});
       }
-      rules_.push_back({.head = head, .body = b, .positive = positive, .choice = choice});
+      rules_.push_back({.source = source, .head = head, .body = b});
     }
 
     // Excludes the answer set found last.

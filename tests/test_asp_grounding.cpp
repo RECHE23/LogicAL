@@ -232,3 +232,12 @@ TEST(asp_ground_simplifies_certain_possible_and_absent)
   )"})};
   EXPECT_EQ(indexes.facts().size(), 768U);
 }
+
+TEST(asp_ground_facts_of_plain_values)
+{
+  // Facts of plain values skip the rules: constants resolved (in chain), negated and nullary facts, duplicates.
+  EXPECT(answers("#const n = m. #const m = 3. p(n). p(n). q(X) :- p(X). #show q/1.") == std::vector<std::string> {"q(3)"});
+  EXPECT(answers("a. -b(1). c :- a, -b(1). #show c/0.") == std::vector<std::string> {"c"});
+  EXPECT(answers("-p(1). p(1).").empty()); // a fact and its classical negation: no answer set
+  EXPECT(answers(R"(s("x y"). t(X) :- s(X).)") == std::vector<std::string> {R"(s("x y") t("x y"))"});
+}

@@ -133,7 +133,10 @@ TEST(asp_syntax_structure_directives_and_comments)
   p.consult("% line\r\n%* block\ncomment *%\np(1..3). q(1,2).");
   p.consult("#show -p/1.\n#show q/2.\n#const c = 3.\n#const c = 4.");
   p.consult(R"(escaped("\n").)");
-  EXPECT_EQ(p.rules().size(), 3U);
+  EXPECT_EQ(p.rules().size(), 1U); // p(1..3); q(1,2) and escaped("\n") are facts of plain values
+  EXPECT_EQ(p.facts().size(), 2U);
+  EXPECT_EQ(p.fact_arguments().size(), 3U);
+  EXPECT_EQ(p.symbols().to_string(p.fact_arguments()[2]), R"("\n")");
   EXPECT_EQ(p.predicates().size(), 4U);
   EXPECT(p.show_selected());
   EXPECT_EQ(p.shown().size(), 2U);
@@ -230,7 +233,7 @@ TEST(asp_parsing_stops)
   std::atomic<bool> stop {true};
   EXPECT_THROWS(static_cast<void>(logical::asp::program(text, &stop)), std::runtime_error);
   stop.store(false);
-  EXPECT_EQ(logical::asp::program(text, &stop).rules().size(), 3000U);
+  EXPECT_EQ(logical::asp::program(text, &stop).facts().size(), 3000U);
   stop.store(true);
-  EXPECT_EQ(logical::asp::program("p(1). p(2).", &stop).rules().size(), 2U); // polled every 1024 statements only
+  EXPECT_EQ(logical::asp::program("p(1). p(2).", &stop).facts().size(), 2U); // polled every 1024 statements only
 }

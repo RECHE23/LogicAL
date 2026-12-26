@@ -213,16 +213,23 @@ namespace logical::asp {
         show_selected_ {p.show_selected()}
     {
       for (term_node& t : terms_) {
-        if (t.op == term_op::value && symbols_.kind(t.value) == symbol_kind::constant) {
-          for (const auto& [name, value] : constants_) {
-            if (symbols_.name(t.value) == name) {
-              t.value = value;
-            }
-          }
+        if (t.op == term_op::value) {
+          t.value = resolved(t.value);
         }
       }
       for (const rule_syntax& r : p.rules()) {
         prepare(r);
+      }
+      // The facts of plain values are atoms true from the start, a constant argument resolved as in terms.
+      pred_data_.resize(predicates_.size());
+      std::vector<symbol> args;
+      for (const fact_syntax& f : p.facts()) {
+        const auto first {p.fact_arguments().begin() + f.first};
+        args.assign(first, first + predicates_[f.predicate].arity);
+        for (symbol& a : args) {
+          a = resolved(a);
+        }
+        derive(atom_id(f.predicate, atom_term(f.predicate, args)), true);
       }
       for (const minimize_syntax& m : p.objective()) {
         objective_syntax_.push_back(m);
@@ -265,6 +272,19 @@ namespace logical::asp {
     }
 
   private:
+
+    // `value`, or the value of the `#const` it names (a later `#const` applying to that value in turn).
+    [[nodiscard]] constexpr symbol resolved(symbol value) const
+    {
+      if (symbols_.kind(value) == symbol_kind::constant) {
+        for (const auto& [name, defined] : constants_) {
+          if (symbols_.kind(value) == symbol_kind::constant && symbols_.name(value) == name) {
+            value = defined;
+          }
+        }
+      }
+      return value;
+    }
 
     enum class status : std::uint8_t
     {

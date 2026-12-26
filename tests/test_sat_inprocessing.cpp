@@ -1666,3 +1666,28 @@ TEST(failed_literal_probing_stops_at_its_propagation_budget)
   EXPECT(s.solve() == sat::status::satisfiable);
   EXPECT(s.stats().propagations >= 24000U);
 }
+
+TEST(variable_elimination_drops_literals_a_unit_resolvent_falsified)
+{
+  // Eliminating x: (x | a) and (~x | a) resolve to the unit a, assigned at once, so the later resolvent of
+  // (x | ~a | c) and (~x | d) keeps only c | d. Probing would find a first: it is off, and a, c, d are frozen.
+  sat::solver_options options {};
+  options.probe      = false;
+  options.congruence = false;
+  options.substitute = false;
+  sat::solver         s {options};
+  const literal       x {literal::positive(0)};
+  const literal       a {literal::positive(1)};
+  const literal       c {literal::positive(2)};
+  const literal       d {literal::positive(3)};
+  EXPECT(s.add_clause({x, a}));
+  EXPECT(s.add_clause({~x, a}));
+  EXPECT(s.add_clause({x, ~a, c}));
+  EXPECT(s.add_clause({~x, d}));
+  s.freeze(1);
+  s.freeze(2);
+  s.freeze(3);
+  EXPECT(s.solve() == sat::status::satisfiable);
+  const std::vector<bool>& m {s.model()};
+  EXPECT(m[1] && (m[0] || m[2]) && (!m[0] || m[3]));
+}

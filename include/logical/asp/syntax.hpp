@@ -191,6 +191,17 @@ namespace logical::asp {
   };
 
   /*!
+   * \brief A fact whose arguments are all plain values (`edge(1,2).`, `color(red).`), kept apart from the rules: its
+   *        predicate and the position of its arguments in `program::fact_arguments()`, as many as the predicate's
+   *        arity. Instance files are mostly such facts, which take no term nodes and no rule here.
+   */
+  struct fact_syntax
+  {
+    std::uint32_t predicate {0}; //!< Index into `program::predicates()`.
+    std::uint32_t first     {0}; //!< Its first argument in `program::fact_arguments()`.
+  };
+
+  /*!
    * \brief One term of an objective: `w@p, t1, ..., tn : C` of a `#minimize` or `#maximize` statement, or a weak
    *        constraint `:~ C. [w@p, t1, ..., tn]`. Each distinct `(w, p, t1, ..., tn)` whose condition holds adds `w`
    *        to the cost at priority `p` (`#maximize` negates `w`).
@@ -246,10 +257,22 @@ namespace logical::asp {
     constexpr void define(std::string_view name,
                           std::string_view value);
 
-    //! \brief The rules.
+    //! \brief The rules, but for the facts of plain values (see `facts()`).
     [[nodiscard]] constexpr const std::vector<rule_syntax>& rules() const noexcept
     {
       return rules_;
+    }
+
+    //! \brief The facts whose arguments are all plain values (constants, integers, strings), in reading order.
+    [[nodiscard]] constexpr const std::vector<fact_syntax>& facts() const noexcept
+    {
+      return facts_;
+    }
+
+    //! \brief The arguments of `facts()`, one after the other (a constant may still name a `#const`).
+    [[nodiscard]] constexpr const std::vector<symbol>& fact_arguments() const noexcept
+    {
+      return fact_arguments_;
     }
 
     //! \brief The objective terms of `#minimize`, `#maximize` and weak constraints.
@@ -320,6 +343,8 @@ namespace logical::asp {
     friend class reader;
 
     std::vector<rule_syntax>                    rules_;
+    std::vector<fact_syntax>                    facts_;
+    std::vector<symbol>                         fact_arguments_;
     std::vector<minimize_syntax>                objective_;
     std::vector<predicate>                      predicates_;
     std::vector<term_node>                      terms_;
@@ -605,7 +630,8 @@ namespace logical::asp {
     constexpr void begin_rule()
     {
       names_.clear();
-      line_ = current_.line;
+      line_            = current_.line;
+      statement_terms_ = program_.terms_.size();
     }
 
     constexpr void statement()
@@ -635,7 +661,9 @@ namespace logical::asp {
         head = head_part();
         if (is(".")) {
           advance();
-          add_rules(head, {});
+          if (!add_fact(head)) {
+            add_rules(head, {});
+          }
           return;
         }
         expect(":-");
@@ -1048,6 +1076,30 @@ namespace logical::asp {
         child      = child - terms[child].size + 1;
       }
       return out;
+    }
+
+    // Keeps a fact of plain values (one atom, no pool, no variable) apart, its term nodes dropped; false otherwise.
+    constexpr bool add_fact(const head_syntax& parts)
+    {
+      if (pool_root_ != no_symbol || parts.choice || parts.atoms.size() != 1 || parts.atoms.front().alternatives.size() != 1
+          || !names_.empty()) {
+        return false;
+      }
+      std::vector<term_node>&           terms {program_.terms_};
+      const std::vector<std::uint32_t>& args  {parts.atoms.front().alternatives.front()};
+      for (const std::uint32_t a : args) {
+        if (terms[a].op != term_op::value) {
+          return false;
+        }
+      }
+      program_.facts_.push_back({.predicate = parts.atoms.front().predicate,
+                                 .first     = static_cast<std::uint32_t>(program_.fact_arguments_.size())});
+      for (const std::uint32_t a : args) {
+        program_.fact_arguments_.push_back(terms[a].value);
+      }
+      terms.resize(statement_terms_); // the statement's nodes: none is referred to any more
+      pools_.clear();
+      return true;
     }
 
     constexpr void add_rules(const head_syntax&                 parts,
@@ -1560,9 +1612,10 @@ namespace logical::asp {
     detail::lexer                                                                  lexer_;
     detail::token                                                                  current_;
     std::vector<std::string>                                                       names_;
-    std::size_t                                                                    line_      {1};
+    std::size_t                                                                    line_            {1};
+    std::size_t                                                                    statement_terms_ {0}; // term nodes before the statement
     std::vector<std::pair<std::uint32_t, std::vector<std::vector<std::uint32_t>>>> pools_;
-    symbol                                                                         pool_root_ {no_symbol};
+    symbol                                                                         pool_root_       {no_symbol};
   };
 
   constexpr void program::consult(std::string_view source,

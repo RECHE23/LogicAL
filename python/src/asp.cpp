@@ -164,7 +164,7 @@ namespace logical_binding {
                                                                                              options.stop     = stop;
                                                                                              la::ground_program g {la::ground(p, options)};
                                                                                              release = g.atom_count() + g.rules().size() >= 256;
-                                                                                             return la::answer_set_solver {std::move(g)};
+                                                                                             return la::answer_set_solver {std::move(g), la::answer_set_options(), stop};
                                                                                            })};
                                                return sb::class_wrap<asp_box>(asp_box {std::move(solver), release});
                                              });

@@ -5,8 +5,9 @@
  *
  *        Its one key idea: the members' searches diverge (seeds, decision heuristics, restart modes) yet every clause
  *        any of them learns is implied by the common formula, so the units and glue clauses one finds prune the others'
- *        searches. This header is the library's one run-time-only part: threads cannot run in a constant expression,
- *        so it stands beside the `constexpr` solver, which it drives through `solver::share` and a stop flag.
+ *        searches. This header, with `core/race.hpp` and `asp/portfolio.hpp`, is the library's run-time-only part:
+ *        threads cannot run in a constant expression, so it stands beside the `constexpr` solver, which it drives
+ *        through `solver::share` and a stop flag. Which model or core comes back can vary from run to run.
  */
 #ifndef LOGICAL_SAT_PORTFOLIO_HPP
 #define LOGICAL_SAT_PORTFOLIO_HPP

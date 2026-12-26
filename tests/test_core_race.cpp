@@ -1,12 +1,14 @@
 // Tests of `race`: several searches on as many threads, the first answer stopping the others.
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <stdexcept>
 #include <thread>
 #include <vector>
 
 #include <sciforge/test/framework.hpp>
-#include <logical/core/core.hpp>
+#include <logical/core/race.hpp>
+#include <system_error>
 
 namespace {
   // Waits until `flag` is raised, then gives up.
@@ -84,4 +86,31 @@ TEST(core_race_failures)
                                                   return false;
                                                 })), std::runtime_error);
   EXPECT_EQ(stopped.load(), 2);
+}
+
+TEST(core_race_goes_on_when_a_thread_is_refused)
+{
+  // The second thread is refused: the race runs with the first entrant alone.
+  const auto refuse_second = [](std::vector<std::thread>& threads, const std::function<void(std::size_t)>& run, std::size_t k) {
+                               if (k == 1) {
+                                 throw std::system_error {std::make_error_code(std::errc::resource_unavailable_try_again)};
+                               }
+                               threads.emplace_back(run, k);
+                             };
+  std::atomic<int>           ran {0};
+  const logical::race_result one {logical::detail::race_with(3, [&](std::size_t k, logical::stop_flag /*flag*/) {
+                                                               ++ran;
+                                                               return k == 0;
+                                                             }, nullptr, refuse_second)};
+  EXPECT(one.answered);
+  EXPECT_EQ(one.winner, 0U);
+  EXPECT_EQ(ran.load(), 1);
+
+  // The first thread refused: nothing ran, and the error reaches the caller.
+  const auto refuse_all = [](std::vector<std::thread>& /*threads*/, const std::function<void(std::size_t)>& /*run*/, std::size_t /*k*/) {
+                            throw std::system_error {std::make_error_code(std::errc::resource_unavailable_try_again)};
+                          };
+  EXPECT_THROWS(static_cast<void>(logical::detail::race_with(2, [](std::size_t /*k*/, logical::stop_flag /*flag*/) { return true; },
+                                                             nullptr, refuse_all)),
+                std::system_error);
 }

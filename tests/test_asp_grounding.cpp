@@ -1,5 +1,6 @@
 // Grounding, safety, arithmetic, intervals, pools and simplification for logical::asp.
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -260,8 +261,55 @@ TEST(asp_ground_rules_are_views_into_one_array)
   auto       it    {rules.begin()};
   const auto first {it++};
   EXPECT((*first).choice);
-  EXPECT((*++it).positive.size() == 1U && (*it).negative.size() == 1U);
+  ++it;
+  EXPECT_EQ((*it).positive.size(), 1U);
+  EXPECT_EQ((*it).negative.size(), 1U);
   EXPECT(++it == rules.end());
   EXPECT(decltype(it) {} == rules.begin());
   EXPECT_EQ(rules[2].head.size(), 1U);
+}
+
+TEST(asp_ground_constants_resolve_in_any_order)
+{
+  // A `#const` naming another resolves whatever their order (as clingo), in facts and in rules.
+  EXPECT(answers("#const m = 3. #const n = m. p(n).") == std::vector<std::string> {"p(3)"});
+  EXPECT(answers("#const n = m. #const m = 3. p(n).") == std::vector<std::string> {"p(3)"});
+  EXPECT(answers("#const a = 1. #const b = a. #const c = b. p(c). q(X) :- X = c.")
+         == std::vector<std::string> {"p(1) q(1)"});
+  EXPECT(answers("#const c = b. #const a = 1. #const b = a. q(X) :- X = c.") == std::vector<std::string> {"q(1)"});
+  EXPECT(answers("#const n = m. #const m = foo. p(n).") == std::vector<std::string> {"p(foo)"}); // ends on a plain name
+  // A definition from outside (as `clingo -c`) overrides the program's, and the chains through it follow.
+  program p;
+  p.define("m", "7");
+  p.consult("#const m = 3. #const n = m. p(n). q(X) :- X = n.");
+  answer_set_solver s {ground(p)};
+  EXPECT(s.next() == logical::sat::status::satisfiable);
+  EXPECT((s.answer() == std::vector<std::string> {"p(7)", "q(7)"}));
+  // A cycle is refused, a definition naming itself too.
+  expect_ground_error("#const a = b. #const b = a. p(a).", "cyclic constant definition");
+  expect_ground_error("#const a = a. p.", "cyclic constant definition");
+}
+
+TEST(asp_ground_and_translation_stop)
+{
+  std::string facts;
+  for (int k {0}; k < 3000; ++k) {
+    facts += "e(" + std::to_string(k) + "). ";
+  }
+  std::atomic<bool>                  raised {true};
+  logical::asp::grounding_options    options;
+  options.stop = &raised;
+  EXPECT_THROWS(static_cast<void>(ground(program {facts}, options)), std::runtime_error);
+  // The translation to SAT polls the flag over the rules.
+  const auto g {ground(program {facts + "{p(X)} :- e(X)."})};
+  EXPECT_THROWS(static_cast<void>(answer_set_solver(g, logical::asp::answer_set_options(), &raised)), std::runtime_error);
+  raised = false;
+  answer_set_solver s {g, logical::asp::answer_set_options(), &raised};
+  EXPECT(s.next() == logical::sat::status::satisfiable);
+}
+
+TEST(asp_offsets_fit_32_bits)
+{
+  EXPECT_EQ(logical::asp::detail::offset(std::size_t {0xFFFFFFFFU}, "x"), 0xFFFFFFFFU);
+  EXPECT_THROWS(static_cast<void>(logical::asp::detail::offset(std::size_t {0xFFFFFFFFU} + 1U, "x")), std::length_error);
 }

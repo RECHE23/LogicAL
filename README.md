@@ -43,16 +43,20 @@ carry calendar versions and are published to PyPI as `scilang-logical`. The tabl
 between releases (see [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md)).
 
 A layer includes only the layers it is linked to below it. Each has one umbrella header, `<logical/<layer>/<layer>.hpp>`;
-`<logical/logical.hpp>` includes them all.
+`<logical/logical.hpp>` includes them all. Only the `sat` and `asp` umbrellas reach `<thread>`, through their
+portfolios; the others do not.
 
 ## Scope and non-goals
 
 - **In scope:** exact, complete algorithms over finite structures, with explicit budgets (conflicts, nodes, depth)
   where a search can run long: a search that runs out answers *unknown*, never loops forever.
 - **Deterministic:** randomness (restarts, tie-breaking) comes from `splitmix64` with an explicit seed, so a result
-  is a pure function of the input and the seed, on every platform and at compile time alike.
+  is a pure function of the input and the seed, on every platform and at compile time alike. The exception is the
+  two parallel races, `sat::portfolio` and `asp::minimise_race` (Python's `optimum(strategy="race")`): which
+  model, core or optimal answer set comes back depends on which thread answers first, and can vary between runs.
 - **Non-goals:** numerical optimisation (NumericAL's), symbolic algebra, theorem proving beyond first-order
-  resolution, SMT theories, parallel search, and any surface language.
+  resolution, SMT theories, distributed search, and any surface language. Parallel search is limited to the two
+  races above, the only run-time-only part (threads cannot run in a constant expression).
 
 ## Install
 
@@ -164,7 +168,7 @@ asp.answer_sets("a :- not b. b :- not a.")         # [frozenset({'a'}), frozense
 ```
 
 - **`logical.sat`**: `Solver` (`add_clause`, `add_clauses`/`append_formula`, `new_var`, `solve(assumptions,
-  conflict_limit)` → `True`/`False`/`None`, `model`, `core`, `value`, `proof` (DRAT), `enum_models`, `stats`,
+  max_conflicts=)` → `True`/`False`/`None`, `model`, `core`, `value`, `proof` (DRAT), `enum_models`, `stats`,
   `interrupt`, the cardinality constraints, PySAT's `get_model`/`get_core`/`solve_limited`/`conf_budget`…, a context
   manager); `solve(clauses)`; `read_dimacs`/`to_dimacs`; `at_most_one`, `exactly_one`, `at_most_k`, `at_least_k`,
   `exactly_k`; `pigeonhole`, `random_k_cnf`; `check_proof`. A search runs without the GIL and stops on Ctrl-C.
@@ -191,7 +195,7 @@ asp.answer_sets("a :- not b. b :- not a.")         # [frozenset({'a'}), frozense
   `truth_table`, `satisfiable`, `tautology`, `equivalent`, `nnf`, `simplify`, `to_cnf`, `tseitin` → a `CNF` that
   `logical.sat.Solver` takes as is). A syntax error raises `ParseError` (a `SyntaxError` with line and column).
 - **`logical.asp`**: `Solver(text, max_size=...)` (parse + ground once), `answer_sets()` as a generator of shown
-  atoms, and `optimum(strategy="linear"|"core_guided")` (best answer set plus costs, priorities and an optimality
+  atoms, and `optimum(strategy="linear"|"core_guided"|"race")` (best answer set plus costs, priorities and an optimality
   flag); conveniences `answer_sets(text, ...)` and `optimum(text, ...)`; `Stats` counters. Parse errors are
   `ParseError`, grounding over `max_size` is `GroundingError`, and Ctrl-C stops parsing, grounding and solving.
 

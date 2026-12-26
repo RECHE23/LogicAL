@@ -57,3 +57,18 @@ TEST(asp_race_reports_the_cheaper_unfinished_search)
   EXPECT(cored.strategy == asp::optimisation::core_guided);
   EXPECT(cored.solver.costs() == std::vector<std::int64_t> {9});
 }
+
+TEST(asp_race_reports_the_search_holding_an_answer_set)
+{
+  // After `stop`, one search may hold an answer set and the other none: the one holding it is reported, whichever.
+  using logical::asp::detail::unanswered_report;
+  const std::vector<std::int64_t> none  {};
+  const std::vector<std::int64_t> five  {5};
+  const std::vector<std::int64_t> three {3};
+  EXPECT_EQ(unanswered_report(true, false, five, none), 0U);
+  EXPECT_EQ(unanswered_report(false, true, none, five), 1U);
+  EXPECT_EQ(unanswered_report(false, false, none, none), 0U);
+  EXPECT_EQ(unanswered_report(true, true, five, three), 1U);
+  EXPECT_EQ(unanswered_report(true, true, three, five), 0U);
+  EXPECT_EQ(unanswered_report(true, true, five, five), 0U);
+}

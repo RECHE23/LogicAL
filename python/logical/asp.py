@@ -171,7 +171,8 @@ class Solver:
 
         `strategy` is ``"linear"`` (each answer set bounds the next), ``"core_guided"`` (unsatisfiable cores raise a
         lower bound), or ``"race"``: both on two threads, the first optimum stopping the other (each search then has
-        `max_conflicts`); neither wins on every program."""
+        `max_conflicts`); neither wins on every program. With ``"race"``, which optimal answer set comes back (when
+        several are optimal) can vary from run to run."""
         how, budget = _strategy(strategy), _max_conflicts(max_conflicts)
         self._enter_mode("optimise")  # after the arguments: a refused call leaves the solver unused
         self._status = status = _status(self._native.minimise(how, budget))

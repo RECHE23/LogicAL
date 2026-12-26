@@ -14,6 +14,31 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 - `asp::ground_rule` is a view (its lists are `std::span`s into the program's storage) and `ground_program::rules()`
   a `rule_list` (size, index, iteration) instead of a `std::vector<ground_rule>`: a ground program keeps all its
   rules' atoms in one array, about 40 bytes per rule instead of six vectors each.
+- `core/core.hpp` no longer includes `core/race.hpp`: the umbrella headers of `graph`, `sets`, `csp` and `logic` no
+  longer reach `<thread>`. Include `<logical/core/race.hpp>` to call `race` directly; the `sat` and `asp` umbrellas
+  still include their portfolios, and so `race`.
+
+### Added
+
+- `answer_set_solver` takes a trailing stop flag, polled every 1024 rules of the translation to SAT; Python's
+  `asp.Solver(text)` passes its own, so Ctrl-C now stops the translation too. The grounder polls its stop flag
+  every 1024 facts of plain values as well.
+
+### Fixed
+
+- ASP: a `#const` defined from an earlier `#const` (`#const m = 3. #const n = m. p(n).`) was left unresolved
+  (`p(m)`; 2026.12.6 too): definitions now resolve among themselves in any order, as clingo, and a cycle
+  (`#const a = b. #const b = a.`) is refused with `std::invalid_argument`.
+- `race`, and so `sat::portfolio`, `asp::minimise_race` and Python's `optimum(strategy="race")`, ended the process
+  (`std::terminate`) when the system refused a thread after the first: the race now goes on with the entrants
+  started, and a refused first thread throws `std::system_error`.
+- `asp::minimise_race` stopped by its flag before either search answered could report the search that had found no
+  answer set (an empty cost vector compares below any other), so Python's `optimum(strategy="race")` returned None
+  after `interrupt()` with an answer set in hand: the search that found one during the race is reported.
+- The 32-bit offsets into a ground program's rule array and into the facts' arguments throw `std::length_error`
+  past 2^32 entries instead of wrapping.
+- README: the deterministic results exclude the two races, parallel search is no longer a non-goal, `optimum`
+  lists `"race"` and `solve` shows `max_conflicts`.
 
 ### Changed
 

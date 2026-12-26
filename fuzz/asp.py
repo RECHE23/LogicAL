@@ -121,8 +121,11 @@ def generate(rng):
         lines.append(f"p(({rng.randint(-2, 1)}..{rng.randint(0, 2)}) {op} ({rng.randint(-1, 0)}..{rng.randint(0, 2)})).")
     if rng.random() < 0.1:
         lines.append(rng.choice(("q(-(1..2)).", "q(|(-2..1)|).", "q(-(f(1..2))).", "q((1..2) + a).")))
-    if rng.random() < 0.35:
-        lines.append("#const k = 2.")
+    if rng.random() < 0.35:  # k = 2, possibly through a chain of constants defined in any order
+        chain = ["k"] + [f"k{i}" for i in range(rng.randint(0, 2))]
+        definitions = [f"#const {a} = {b}." for a, b in zip(chain, chain[1:] + ["2"])]
+        rng.shuffle(definitions)
+        lines.extend(definitions)
     if rng.random() < 0.45:
         lines.append("#show.")
         names = rng.sample(tuple(PREDICATES), rng.randint(1, len(PREDICATES)))

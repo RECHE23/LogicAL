@@ -305,12 +305,12 @@ namespace logical::asp {
                             const std::vector<std::uint32_t>& head,
                             const ground_body&                body)
     {
-      extent      e {.start = static_cast<std::uint32_t>(rule_atoms_.size()), .ends = {}, .choice = choice};
+      extent      e {.start = detail::offset(rule_atoms_.size(), "logical::asp: too many atoms in the ground rules"), .ends = {}, .choice = choice};
       std::size_t list {0};
       for (const std::vector<std::uint32_t>* part : {&head, &body.positive, &body.negative, &body.double_negative,
                                                      &body.aggregates, &body.negated_aggregates}) {
         rule_atoms_.insert(rule_atoms_.end(), part->begin(), part->end());
-        e.ends[list] = static_cast<std::uint32_t>(rule_atoms_.size());
+        e.ends[list] = detail::offset(rule_atoms_.size(), "logical::asp: too many atoms in the ground rules");
         ++list;
       }
       extents_.push_back(e);
@@ -341,13 +341,29 @@ namespace logical::asp {
      * \brief A grounder of `p`, within the limits of `options`.
      * \throws std::invalid_argument On an unsafe rule (a variable that no positive literal, `X = t`, interval or
      *         assignment aggregate binds), an interval outside a head or an `X = a..b`, anonymous variables outside
-     *         atoms, or a recursive aggregate or condition.
+     *         atoms, a recursive aggregate or condition, or a cyclic `#const` definition (`#const a = b. #const b = a.`).
+     * \throws std::length_error When the facts exceed `options.max_size`.
+     * \throws std::runtime_error When `options.stop` is raised while the facts are loaded.
      */
     constexpr explicit grounder(const program&           p,
                                 const grounding_options& options = {})
       : options_ {options}, symbols_ {p.symbols()}, terms_ {p.terms()}, predicates_ {p.predicates()}, constants_ {p.constants()},
         show_selected_ {p.show_selected()}
     {
+      // The `#const` definitions resolved among themselves, in any order (as clingo): each to the end of its chain.
+      for (auto& [name, defined] : constants_) {
+        std::size_t steps {0};
+        while (symbols_.kind(defined) == symbol_kind::constant) {
+          const auto next {std::ranges::find_if(constants_, [&](const auto& c) { return symbols_.name(defined) == c.first; })};
+          if (next == constants_.end()) {
+            break;
+          }
+          if (++steps > constants_.size()) {
+            throw std::invalid_argument("logical::asp: cyclic constant definition: " + name);
+          }
+          defined = next->second;
+        }
+      }
       for (term_node& t : terms_) {
         if (t.op == term_op::value) {
           t.value = resolved(t.value);
@@ -359,7 +375,11 @@ namespace logical::asp {
       // The facts of plain values are atoms true from the start, a constant argument resolved as in terms.
       pred_data_.resize(predicates_.size());
       std::vector<symbol> args;
+      std::size_t         loaded {0};
       for (const fact_syntax& f : p.facts()) {
+        if ((++loaded & 1023U) == 0U && stop_requested(options_.stop)) {
+          throw std::runtime_error("logical::asp: grounding stopped");
+        }
         const auto first {p.fact_arguments().begin() + f.first};
         args.assign(first, first + predicates_[f.predicate].arity);
         for (symbol& a : args) {
@@ -409,13 +429,13 @@ namespace logical::asp {
 
   private:
 
-    // `value`, or the value of the `#const` it names (a later `#const` applying to that value in turn).
+    // `value`, or the value of the `#const` it names (the definitions already resolved among themselves).
     [[nodiscard]] constexpr symbol resolved(symbol value) const
     {
       if (symbols_.kind(value) == symbol_kind::constant) {
         for (const auto& [name, defined] : constants_) {
-          if (symbols_.kind(value) == symbol_kind::constant && symbols_.name(value) == name) {
-            value = defined;
+          if (symbols_.name(value) == name) {
+            return defined;
           }
         }
       }

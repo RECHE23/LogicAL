@@ -41,6 +41,19 @@ namespace logical::asp {
     using ::logical::parse_error::parse_error;
   };
 
+  namespace detail {
+    //! \brief \p size as a 32-bit offset into a flat array of the program or the grounding.
+    //! \throws std::length_error Naming \p what when \p size does not fit.
+    [[nodiscard]] constexpr std::uint32_t offset(std::size_t size,
+                                                 const char* what)
+    {
+      if (size > std::numeric_limits<std::uint32_t>::max()) {
+        throw std::length_error(what);
+      }
+      return static_cast<std::uint32_t>(size);
+    }
+  } // namespace detail
+
   //! \brief The operation of a term node.
   enum class term_op : std::uint8_t
   {
@@ -1093,7 +1106,7 @@ namespace logical::asp {
         }
       }
       program_.facts_.push_back({.predicate = parts.atoms.front().predicate,
-                                 .first     = static_cast<std::uint32_t>(program_.fact_arguments_.size())});
+                                 .first     = detail::offset(program_.fact_arguments_.size(), "logical::asp: too many fact arguments")});
       for (const std::uint32_t a : args) {
         program_.fact_arguments_.push_back(terms[a].value);
       }

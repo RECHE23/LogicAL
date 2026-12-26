@@ -86,14 +86,17 @@ namespace logical::asp {
      * \brief A solver of `program`.
      * \param program The ground program (copied).
      * \param options The options of the underlying SAT solver.
+     * \param stop    A pointer to an atomic<bool> stop flag polled during the translation to SAT, or nullptr.
      * \throws std::invalid_argument When a disjunctive rule is not head-cycle-free (two of its head atoms depend
      *         positively on each other), which this solver does not handle yet.
+     * \throws std::runtime_error When `stop` is raised during the translation.
      */
     constexpr explicit answer_set_solver(ground_program             program,
-                                         const sat::solver_options& options = answer_set_options())
+                                         const sat::solver_options& options = answer_set_options(),
+                                         stop_flag                  stop    = nullptr)
       : program_ {std::move(program)}, sat_ {options}
     {
-      build();
+      build(stop);
       if (cyclic_count_ != 0) {
         static_cast<void>(resource(unsourced_, nullptr));
       }
@@ -759,7 +762,16 @@ namespace logical::asp {
       return b;
     }
 
-    constexpr void build()
+    // Throws once `stop` is raised, looked at every 1024 rules of the translation.
+    static constexpr void poll(stop_flag     stop,
+                               std::uint32_t k)
+    {
+      if ((k & 1023U) == 1023U && stop_requested(stop)) {
+        throw std::runtime_error("logical::asp: translation stopped");
+      }
+    }
+
+    constexpr void build(stop_flag stop)
     {
       const std::uint32_t n {static_cast<std::uint32_t>(program_.atom_count())};
       if (program_.inconsistent()) {
@@ -776,6 +788,7 @@ namespace logical::asp {
       // where L is false: its L, negative there, supports the rule, and every atom of it counts.
       std::vector<std::vector<std::uint32_t>> through(program_.rules().size());
       for (std::uint32_t k {0}; k < program_.rules().size(); ++k) {
+        poll(stop, k);
         const ground_rule& r {program_.rules()[k]};
         for (const std::uint32_t x : r.aggregates) {
           for (const ground_element& e : program_.aggregates()[x].elements) {
@@ -811,6 +824,7 @@ namespace logical::asp {
         }
       }
       for (std::uint32_t k {0}; k < program_.rules().size(); ++k) {
+        poll(stop, k);
         for (const std::uint32_t h : program_.rules()[k].head) {
           for (const std::uint32_t p : through[k]) {
             if (p == h || (component_[h] != no_symbol && component_[h] == component_[p])) {
@@ -822,6 +836,7 @@ namespace logical::asp {
       through = std::vector<std::vector<std::uint32_t>> {}; // freed: the translation below is the memory peak
       // A rule `a :- a, ...` never supports `a`: it is left out of the atom's supports below.
       for (std::uint32_t k {0}; k < program_.rules().size(); ++k) {
+        poll(stop, k);
         const ground_rule&              r        {program_.rules()[k]};
         const std::vector<sat::literal> literals {literals_of(body_view {.positive           = r.positive,
                                                                          .negative           = r.negative,

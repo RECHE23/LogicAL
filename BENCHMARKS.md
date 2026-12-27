@@ -39,7 +39,7 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 | Pseudo-Boolean Competition 2025 OPT-LIN, 60 s (2026-12-16) | 315 | RoundingSat | 67 optima (61); 0.58x on the 49 both prove | 0 |
 | Pseudo-Boolean Competition 2025 DEC-LIN, 60 s (2026-12-14) | 267 | RoundingSat | 101 solved (70); 0.29x on the 69 both solve | 0 |
 | ASP Competition 2015 and 2017: the 3 smallest instances of each family, 60 s (2026-12-26) | 87 | clingo 5.8.3 | 55 solved (clingo 57); 1.01x on the 53 both solve | 0 |
-| ASP Competition 2015 and 2017: the instances at 50, 75 and 95 % of each family's size order, 120 s (2026-12-26) | 87 | clingo 5.8.3 | 30 solved (clingo 25); 0.56x on the 23 both solve | 0 |
+| ASP Competition 2015 and 2017: the instances at 50, 75 and 95 % of each family's size order, 120 s (2026-12-27) | 87 | clingo 5.8.3 | 33 solved (clingo 25); 0.57x on the 25 both solve | 0 |
 | Graphs: SNAP ca-GrQc, soc-Epinions1, web-Stanford; 10 algorithms | 28 | Boost.Graph 1.90, LEMON 1.3.1, igraph 1.0, networkit 11.3, networkx 3.7 | 0.47x | 0 |
 | Graphs: SNAP roadNet-CA, web-Google, com-Youtube (opt-in group); 9 algorithms | 27 | the same | 0.43x | 0 |
 | Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 0.52x | 0 |
@@ -79,13 +79,14 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
   against clingo's 57, level in time (1.01x) on the 53 both solve (clingo's times measured on 2026-12-23, same
   machine). On the medium and large ones, the better of the linear
   and core-guided searches (the two that `minimise_race` and Python's `optimum(strategy="race")` run side by side;
-  27 for the linear one alone) solves 30 against clingo's 25, 0.56x clingo's time on the 23 both solve: ahead on
+  30 for the linear one alone) solves 33 against clingo's 25, 0.57x clingo's time on the 25 both solve: ahead on
   MaxSAT encodings, graph colouring, partner units and crossing minimisation, behind on combined configuration,
-  graceful graphs and Sokoban. Of the 13 it cannot attempt, 10 exceed the default grounding size (`max_size`,
-  raised by the caller), and three QualitativeSpatialReasoning instances run out of memory while solving (3.2 GB
-  peak; clingo solves two of them), the next target of the memory work. Since 2026-12-25, a leaner translation and
-  ground rules held in one array have removed the memory failures on Nomistery 0029 and a SteinerTree instance,
-  which now time out as they do in clingo.
+  graceful graphs and Sokoban. The 10 it cannot attempt exceed the default grounding size (`max_size`, raised by
+  the caller). Since 2026-12-25, a leaner translation and ground rules held in one array have removed the memory
+  failures on Nomistery 0029 and a SteinerTree instance, which now time out as they do in clingo; since
+  2026-12-27, disjunctions with the same heads share one shifting, as in clasp, and the three
+  QualitativeSpatialReasoning instances that ran out of memory solve (0103 in 16 s against clingo's 42 s, 0125 in
+  34 s against 26 s, 0154 in 55 s where clingo times out), at a third of the former peak.
 - **Graphs:** against the native C++ libraries too, LogicAL is faster on traversal, components, bridges and
   spanning trees (wcc 0.6x Boost, BFS 0.5x). Since 2026-12-06 (radix-sorted Kruskal, radix-heap Dijkstra), MST
   takes 0.12–0.27x the best of Boost and LEMON and Dijkstra 0.45–0.78x, on all six graphs (roadNet-CA: 107 ms and

@@ -72,7 +72,7 @@ _VarHeuristic = Literal["first_fail", "dom_wdeg", "input_order"]
 _ValueHeuristic = Literal["min", "max", "split", "random"]
 
 def solve(model: Model, *, var_heuristic: _VarHeuristic = "first_fail", value_heuristic: _ValueHeuristic = "min",
-          restarts: bool | int = False, seed: int = 0, max_nodes: int | None = None,
+          restarts: bool | int = False, seed: int = 0, lns: bool | int = False, max_nodes: int | None = None,
           max_fails: int | None = None) -> Result: ...
 def solve_all(model: Model, limit: int | None = None, *, var_heuristic: _VarHeuristic = "first_fail",
               value_heuristic: _ValueHeuristic = "min", seed: int = 0, max_nodes: int | None = None,

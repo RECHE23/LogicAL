@@ -294,6 +294,22 @@ class TestSearch(unittest.TestCase):
                     cols = [r[x] for x in q]
                     self.assertEqual(len({c - i for i, c in enumerate(cols)}), 10)
 
+    def test_lns(self):
+        # A knapsack: dives (stats["dives"]) find solutions, the complete search proves the same optimum.
+        m = Model()
+        items = [m.bool_var() for _ in range(26)]
+        weights = [20 + (7 * i * i + 3 * i) % 60 for i in range(26)]
+        values = [10 + (11 * i * i + 5 * i) % 90 for i in range(26)]
+        m.add(sum(w * x for w, x in zip(weights, items)) <= 400)
+        m.maximize(sum(v * x for v, x in zip(values, items)))
+        plain = csp.solve(m, var_heuristic="dom_wdeg")
+        self.assertEqual(plain.stats["dives"], 0)
+        for lns in (True, 6):
+            r = csp.solve(m, var_heuristic="dom_wdeg", lns=lns, seed=3)
+            self.assertEqual(r.status, "optimal")
+            self.assertEqual(r.objective, plain.objective)
+            self.assertGreater(r.stats["dives"], 0)
+
     def test_budgets(self):
         m = Model()
         m.all_different(m.int_vars(12, 0, 10), "value")
@@ -439,7 +455,8 @@ class TestErrors(unittest.TestCase):
         for kwargs, error in (({"var_heuristic": "random"}, ValueError), ({"value_heuristic": "median"}, ValueError),
                               ({"seed": 1.0}, TypeError), ({"max_nodes": -1}, ValueError),
                               ({"max_fails": "x"}, TypeError), ({"restarts": 0}, ValueError),
-                              ({"restarts": "yes"}, TypeError), ({"max_nodes": 10**30}, ValueError)):
+                              ({"restarts": "yes"}, TypeError), ({"max_nodes": 10**30}, ValueError),
+                              ({"lns": 0}, ValueError), ({"lns": "yes"}, TypeError)):
             with self.assertRaises(error):
                 csp.solve(m, **kwargs)
         with self.assertRaises(TypeError):
@@ -469,11 +486,11 @@ class TestErrors(unittest.TestCase):
         with self.assertRaises(TypeError):
             native.linear(1, [x], [1], 0, 0, None)
         with self.assertRaises(ValueError):
-            _logical.csp_solve(native, 9, 0, 0, False, 100, None, None)
+            _logical.csp_solve(native, 9, 0, 0, False, 100, None, None, None)
         with self.assertRaises(ValueError):
-            _logical.csp_solve(native, 0, 9, 0, False, 100, None, None)
+            _logical.csp_solve(native, 0, 9, 0, False, 100, None, None, None)
         with self.assertRaises(TypeError):
-            _logical.csp_solve(object(), 0, 0, 0, False, 100, None, None)
+            _logical.csp_solve(object(), 0, 0, 0, False, 100, None, None, None)
         with self.assertRaises(TypeError):
             _logical.CspModel()
         with self.assertRaises(TypeError):

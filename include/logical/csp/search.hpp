@@ -22,6 +22,7 @@
 #ifndef LOGICAL_CSP_SEARCH_HPP
 #define LOGICAL_CSP_SEARCH_HPP
 
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -94,6 +95,8 @@ namespace logical::csp {
     std::uint64_t             max_fails     {unlimited};                      //!< The budget of failures.
     std::uint64_t             max_solutions {unlimited};                      //!< The number of solutions `solve_all` stops at.
     std::vector<branch_group> branch_groups;                                  //!< Ordered branching groups tried before remaining free variables.
+    bool                      lns           {false};                          //!< Large neighbourhood search once a solution is found (optimisation with restarts).
+    std::uint64_t             lns_fails     {300};                            //!< The failures of one neighbourhood dive.
   };
 
   //! \brief What a search did.
@@ -105,6 +108,7 @@ namespace logical::csp {
     std::uint64_t solutions    {0}; //!< Solutions found (improving ones, when optimising).
     std::uint64_t restarts     {0}; //!< Restarts.
     std::uint64_t max_depth    {0}; //!< The deepest stack of decisions.
+    std::uint64_t dives        {0}; //!< Neighbourhood dives of the large neighbourhood search.
   };
 
   //! \brief The answer of `solve`.
@@ -187,10 +191,14 @@ namespace logical::csp {
                             const solve_options& options,
                             bool                 may_restart)
         : engine_ {m}, options_ {options}, random_ {options.seed}, restarts_ {may_restart && options.restarts},
-          learning_ {may_restart && !std::is_constant_evaluated()}
+          learning_ {may_restart && !std::is_constant_evaluated()},
+          lns_ {options.lns && learning_ && restarts_} // a dive leaves the complete search its nogoods only
       {
         if (options.restart_scale == 0) {
           throw std::invalid_argument("logical::csp: restart_scale must be positive");
+        }
+        if (options.lns_fails == 0) {
+          throw std::invalid_argument("logical::csp: lns_fails must be positive");
         }
         const std::size_t n_vars {engine_.domains().var_count()};
         uses_activity_ = options_.variables == variable_selection::dom_wdeg;
@@ -305,24 +313,35 @@ namespace logical::csp {
               return step::paused;
             }
           }
-          if (restarts_ && since_restart_ >= options_.restart_scale * luby(stats_.restarts)) {
+          if (diving_ && (stats_.fails >= dive_end_ || frames_.size() < dive_fixed_)) {
+            end_dive(frames_.size() < dive_fixed_);
+          }
+          else if (!diving_ && restarts_ && since_restart_ >= options_.restart_scale * luby(stats_.restarts)) {
             restart();
+            begin_segment();
           }
           value_selection     val_sel   {options_.values};
           bool                use_phase {false};
-          const std::uint32_t x         {select(val_sel, use_phase)};
-          if (x == no_prop) {
-            save_solution_phases();
-            at_solution_ = true;
-            return step::solution;
+          decision            d         {};
+          const bool          fixing    {next_fixing(d)};
+          if (!fixing) {
+            const std::uint32_t x {select(val_sel, use_phase)};
+            if (x == no_prop) {
+              save_solution_phases();
+              at_solution_ = true;
+              return step::solution;
+            }
+            d = choose(x, val_sel, use_phase);
           }
-          decision d {choose(x, val_sel, use_phase)};
           d.mark         = engine_.mark();
           d.prop_mark    = engine_.prop_trail_mark();
           d.active_end   = active_end_;
           d.active_group = active_group_;
           d.group_pos    = group_pos_;
           frames_.push_back(d);
+          if (fixing) {
+            dive_fixed_ = frames_.size(); // the fixings are the frames from the root up to this one
+          }
           ++stats_.nodes;
           stats_.max_depth = frames_.size() > stats_.max_depth ? frames_.size() : stats_.max_depth;
           if (learning_) {
@@ -506,8 +525,80 @@ namespace logical::csp {
         (void)engine_.propagate();
       }
 
-      constexpr void save_solution_phases() noexcept
+      // Large neighbourhood search. Once a solution is known, a quarter of the failures goes to dives, the rest to the
+      // complete search (Luby restarts, which alone can prove optimality): from the root, a dive first fixes a random
+      // part of the decision variables (those of the branching groups, else all) to their values in the best solution,
+      // as decisions, then searches on for `lns_fails` failures. Its nogoods are learnt under those decisions, so they
+      // hold everywhere; a proof still needs a conflict at the root. The part fixed adapts: more when a dive runs out of
+      // failures (its neighbourhood is too large to search), less when a nogood refutes its fixings (the neighbourhood
+      // is exhausted).
+      constexpr void begin_segment()
       {
+        if (!lns_ || incumbent_.empty() || 3U * dive_spent_ > stats_.fails - dive_spent_) {
+          return;
+        }
+        diving_     = true;
+        luby_since_ = since_restart_;
+        dive_start_ = stats_.fails;
+        dive_end_   = stats_.fails + options_.lns_fails;
+        dive_fixed_ = 0;
+        dive_pos_   = 0;
+        dive_vars_.clear();
+        const domain_store& d    {engine_.domains()};
+        const auto          pick {[&](std::uint32_t x) {
+                                    if (!d.fixed(x) && random_.below(1024) < fix_rate_) {
+                                      dive_vars_.push_back(x);
+                                    }
+                                  }};
+        for (const compiled_group& g : groups_) { // the branching groups name the decision variables
+          for (const std::uint32_t x : g.vars) {
+            pick(x);
+          }
+        }
+        if (groups_.empty()) {
+          for (const std::uint32_t x : active_vars_) {
+            pick(x);
+          }
+        }
+        ++stats_.dives;
+      }
+
+      // Ends the dive (`refuted` when a nogood undid one of its fixings), back to the root.
+      constexpr void end_dive(bool refuted)
+      {
+        diving_      = false;
+        dive_spent_ += stats_.fails - dive_start_;
+        fix_rate_    = refuted ? std::max<std::uint64_t>(fix_rate_, 192U) - 64U : std::min<std::uint64_t>(fix_rate_ + 32U, 960U);
+        undo_to_level(0); // not a restart: the Luby sequence goes on where the dive found it
+        (void)engine_.propagate();
+        since_restart_ = luby_since_;
+        begin_segment();
+      }
+
+      // The next fixing of a dive, as decision `d`: the first variable left to fix whose domain still holds its value
+      // in the best solution; false once none is left.
+      constexpr bool next_fixing(decision& d)
+      {
+        if (!diving_) {
+          return false;
+        }
+        const domain_store& dom {engine_.domains()};
+        while (dive_pos_ < dive_vars_.size()) {
+          const std::uint32_t x {dive_vars_[dive_pos_++]};
+          if (!dom.fixed(x) && dom.contains(x, incumbent_[x])) {
+            d.var   = x;
+            d.value = incumbent_[x];
+            return true;
+          }
+        }
+        return false;
+      }
+
+      constexpr void save_solution_phases()
+      {
+        if (lns_) {
+          incumbent_ = values();
+        }
         if (!uses_activity_) {
           return;
         }
@@ -727,6 +818,17 @@ namespace logical::csp {
       bool                        learning_      {false};
       bool                        started_       {false};
       bool                        at_solution_   {false};
+      bool                        lns_           {false};
+      bool                        diving_        {false};
+      std::vector<std::int64_t>   incumbent_;                   // the values of the best solution, by variable
+      std::vector<std::uint32_t>  dive_vars_;                   // the variables the dive fixes, in order
+      std::size_t                 dive_pos_      {0};           // the next of them to fix
+      std::size_t                 dive_fixed_    {0};           // the frames that are fixings
+      std::uint64_t               luby_since_    {0};           // `since_restart_` when the dive began
+      std::uint64_t               dive_start_    {0};           // the failures when the dive began
+      std::uint64_t               dive_end_      {0};           // and when it ends
+      std::uint64_t               dive_spent_    {0};           // the failures spent in dives
+      std::uint64_t               fix_rate_      {512};         // the part of the variables a dive fixes, in 1/1024
     };
 
     //! \brief The former name of `tree_search`; new code uses the public `logical::csp::searcher`.

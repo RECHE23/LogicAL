@@ -186,7 +186,7 @@ asp.answer_sets("a :- not b. b :- not a.")         # [frozenset({'a'}), frozense
   linear expressions and constraints with `+ - * <= >= < > == !=`; `add`, `reify`, `imply`, `all_different`
   (Régin's filtering or value elimination, with offsets), `element`, `table`, `clause`, `minimum`, `maximum`, `abs`,
   `times`, `count`, `minimize`/`maximize`; `solve` (first-fail, dom/wdeg or input order; min, max, split or random
-  values; Luby restarts; node and failure budgets) returning a `Result` (`status`, `values`, `objective`, `stats`,
+  values; Luby restarts; large neighbourhood search; node and failure budgets) returning a `Result` (`status`, `values`, `objective`, `stats`,
   `result[x]`), `solve_all` (an iterator), `propagate` (the root domains). A search runs without the GIL and answers
   Ctrl-C and `Model.interrupt()`.
 - **`logical.logic`**: `Program` (Prolog: `consult`, `query` as a lazy iterator of answer dicts, `solve_all`, an

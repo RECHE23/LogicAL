@@ -20,6 +20,15 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Added
 
+- CSP: large neighbourhood search, `solve_options::lns` (`lns_fails` failures per dive, 300 by default; Python's
+  `csp.solve(lns=True)` or the failures per dive; `--lns` in `csp_runner`). Once an optimisation has a solution, a
+  quarter of the failures go to dives: from the root, a dive fixes a random part of the decision variables (those
+  of the branching groups) to their values in the best solution, then searches on; the part fixed grows when a dive
+  runs out of failures and shrinks when a nogood refutes its fixings. Its nogoods hold everywhere, so the complete
+  search, with the other three quarters, still proves optimality. On the 16 MiniZinc instances that time out at
+  60 s or whose proof it slows, over 3 seeds: `cable-tree-wiring` A022 5.15 M in 2 of 3 runs (7.23 M without),
+  `carpet-cutting` 1290-1370 (1550), `cgt` -181 k (-164 k), `accap` 129 (131); `evm-super-compilation` loses its
+  proof at 60 s. Off by default. `statistics::dives` counts the dives.
 - `answer_set_solver` takes a trailing stop flag, polled every 1024 rules of the translation to SAT; Python's
   `asp.Solver(text)` passes its own, so Ctrl-C now stops the translation too. The grounder polls its stop flag
   every 1024 facts of plain values as well.

@@ -11,6 +11,9 @@
 //   --instance <name>            Override instance name in stderr JSON
 //   --heuristic <name>           Variable selection: first_fail | dom_wdeg | input_order (default: dom_wdeg)
 //   --no-restarts                Disable Luby restarts
+//   --lns                        Large neighbourhood search once a solution is found (optimisation)
+//   --lns-fails <n>              Failures of one neighbourhood dive (default: 300)
+//   --seed <n>                   Seed of the random choices: neighbourhoods, random values (default: 0)
 //   --restart-scale <n>          Failures per unit of the Luby sequence (default: 1000 following the model's
 //                                search annotations, 100 in free search)
 #include "common.hpp"
@@ -117,6 +120,15 @@ int main(int    argc,
       }
       else if (arg == "--no-restarts") {
         options.restarts = false;
+      }
+      else if (arg == "--lns") {
+        options.lns = true;
+      }
+      else if (arg == "--lns-fails" && i + 1 < argc) {
+        options.lns_fails = compete::parse_u64(argv[++i]);
+      }
+      else if (arg == "--seed" && i + 1 < argc) {
+        options.seed = compete::parse_u64(argv[++i]);
       }
       else if (arg == "--restart-scale" && i + 1 < argc) {
         options.restart_scale = compete::parse_u64(argv[++i]);
@@ -279,6 +291,7 @@ int main(int    argc,
       {"nodes", std::to_string(stats.nodes)},
       {"fails", std::to_string(stats.fails)},
       {"propagations", std::to_string(stats.propagations)},
+      {"dives", std::to_string(stats.dives)},
     });
     return 0;
   } catch (const std::exception& err) {

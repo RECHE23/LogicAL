@@ -383,6 +383,7 @@ namespace logical_binding {
                                    PyObject* seed,
                                    PyObject* restarts,
                                    PyObject* restart_scale,
+                                   PyObject* lns_fails,
                                    PyObject* max_nodes,
                                    PyObject* max_fails)
     {
@@ -405,6 +406,13 @@ namespace logical_binding {
       o.restart_scale = read_count(restart_scale, "restart_scale", largest_count);
       if (o.restart_scale == 0) {
         raise(PyExc_ValueError, "restart_scale must be positive");
+      }
+      o.lns = lns_fails != Py_None;
+      if (o.lns) {
+        o.lns_fails = read_count(lns_fails, "lns", largest_count);
+        if (o.lns_fails == 0) {
+          raise(PyExc_ValueError, "lns must be positive");
+        }
       }
       o.max_nodes = read_budget(max_nodes, "max_nodes");
       o.max_fails = read_budget(max_fails, "max_fails");
@@ -446,6 +454,7 @@ namespace logical_binding {
       put("propagations", new_uint(s.propagations));
       put("solutions", new_uint(s.solutions));
       put("restarts", new_uint(s.restarts));
+      put("dives", new_uint(s.dives));
       put("max_depth", new_uint(s.max_depth));
       put("runs", new_uint(runs));
       put("interrupted", new_bool(interrupted));
@@ -479,13 +488,14 @@ namespace logical_binding {
                         PyObject* seed,
                         PyObject* restarts,
                         PyObject* restart_scale,
+                        PyObject* lns,
                         PyObject* max_nodes,
                         PyObject* max_fails)
     {
       return translated([&] {
                           model_box&              box {model_of(model)};
-                          lc::solve_options       options {read_options(variables, values, seed, restarts, restart_scale, max_nodes,
-                                                                        max_fails)};
+                          lc::solve_options       options {read_options(variables, values, seed, restarts, restart_scale, lns,
+                                                                        max_nodes, max_fails)};
                           const lc::model         m {snapshot(box)};
                           box.interrupted.store(false, std::memory_order_release);
                           const bool              release {releases_gil_searching(m)};
@@ -572,8 +582,8 @@ namespace logical_binding {
       return translated([&] {
                           model_box&              box {model_of(model)};
                           const ref               scale {new_int(100)};
-                          const lc::solve_options options {read_options(variables, values, seed, Py_False, scale.get(), max_nodes,
-                                                                        max_fails)};
+                          const lc::solve_options options {read_options(variables, values, seed, Py_False, scale.get(), Py_None,
+                                                                        max_nodes, max_fails)};
                           box.interrupted.store(false, std::memory_order_release);
                           return enumeration_box {model, snapshot(box), options};
                         });
@@ -656,10 +666,11 @@ namespace logical_binding {
     .def<&enumeration_exhausted>("exhausted", "exhausted() -> bool\nWhether every solution was listed.")
     .def<&enumeration_stats>("stats", "stats() -> dict[str, int]\nWhat the search did so far.");
     m.def<&csp_solve>("csp_solve",
-                      "csp_solve(model, var_heuristic, value_heuristic, seed, restarts, restart_scale, max_nodes, "
+                      "csp_solve(model, var_heuristic, value_heuristic, seed, restarts, restart_scale, lns, max_nodes, "
                       "max_fails) -> (status, values, objective, stats)",
                       sb::arg("model"), sb::arg("var_heuristic"), sb::arg("value_heuristic"), sb::arg("seed"),
-                      sb::arg("restarts"), sb::arg("restart_scale"), sb::arg("max_nodes"), sb::arg("max_fails"));
+                      sb::arg("restarts"), sb::arg("restart_scale"), sb::arg("lns"), sb::arg("max_nodes"),
+                      sb::arg("max_fails"));
     m.def<&new_model>("csp_model", "csp_model() -> CspModel\nA new, empty model.");
     m.def<&csp_propagate>("csp_propagate", "csp_propagate(model) -> list[list[int]] | None\nThe root domains.",
                           sb::arg("model"));

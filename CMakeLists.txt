@@ -121,7 +121,7 @@ if(LOGICAL_BUILD_TESTS OR LOGICAL_BUILD_BENCHMARKS)
         CACHE PATH "Path to SciForge's include directory (the sibling checkout by default)")
     set(SCIFORGE_REPO "https://github.com/RECHE23/sciforge"
         CACHE STRING "SciForge git repository (path or URL) when fetching")
-    set(SCIFORGE_TAG "v2026.10.7" CACHE STRING "SciForge git tag when fetching")
+    set(SCIFORGE_TAG "v2026.12.0" CACHE STRING "SciForge git tag when fetching")
     if(LOGICAL_FETCH_SCIFORGE)
         logical_fetch_source(sciforge "${SCIFORGE_REPO}" "${SCIFORGE_TAG}")
         set(SCIFORGE_INCLUDE_DIR "${sciforge_SOURCE_DIR}/include")

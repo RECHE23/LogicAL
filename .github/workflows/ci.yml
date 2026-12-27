@@ -29,29 +29,29 @@ jobs:
   # Format (Uncrustify) and MISRA (clang-tidy) through SciForge's reusable lint spine, against its shared lint/.
   # LogicAL is a leaf: no dependency siblings.
   lint:
-    uses: RECHE23/sciforge/.github/workflows/lint-cpp.yml@v2026.10.7
+    uses: RECHE23/sciforge/.github/workflows/lint-cpp.yml@v2026.12.0
     with:
       deps: '[]'
-      sciforge-ref: v2026.10.7
+      sciforge-ref: v2026.12.0
       runner-mode: hosted
 
   # The Makefile under g++-14 and clang++ with the sanitizers, and CMake's configure, build, test, install and
   # find_package smoke (cmake/smoke) on Linux x86-64, Windows/MSVC and native arm64.
   build:
-    uses: RECHE23/sciforge/.github/workflows/build-cpp.yml@v2026.10.7
+    uses: RECHE23/sciforge/.github/workflows/build-cpp.yml@v2026.12.0
     with:
       deps: '[]'
-      sciforge-ref: v2026.10.7
+      sciforge-ref: v2026.12.0
       runner-mode: hosted
       enable-windows-msvc: true
       enable-arm: true
 
   # The abi3 binding and its unittest suite on {Linux, Windows} x {3.11, 3.14, 3.14t, 3.15}; 3.14t is free-threaded.
   python:
-    uses: RECHE23/sciforge/.github/workflows/python-cpp.yml@v2026.10.7
+    uses: RECHE23/sciforge/.github/workflows/python-cpp.yml@v2026.12.0
     with:
       python-versions: '["3.11","3.14","3.14t","3.15"]'
-      sciforge-ref: v2026.10.7
+      sciforge-ref: v2026.12.0
       deps: '[]'
       runner-mode: hosted
       enable-windows: true
@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: RECHE23/sciforge
-          ref: v2026.10.7
+          ref: v2026.12.0
           path: sciforge
       - name: Install Clang 21 (apt.llvm.org) and GCC 14
         run: |
@@ -122,7 +122,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: RECHE23/sciforge
-          ref: v2026.10.7
+          ref: v2026.12.0
           path: sciforge
       - uses: actions/setup-python@v6
         with:

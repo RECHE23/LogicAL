@@ -1,8 +1,10 @@
 // logical::csp's lazy clause generation, propagator explanations, clause minimization and database management,
 // compile-time equivalence merging, and domain-filtering edge cases for linear_eq_domain, var_element, times_bool,
 // reified linear, sparse tables, and aliased all_different.
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <tuple>
 #include <vector>
 
 #include <sciforge/test/framework.hpp>
@@ -2438,5 +2440,50 @@ TEST(csp_learning_remaining_engine_branches)
     m.times(x, x, y);
     m.add(y == 2);
     EXPECT(csp::solve(m).status == csp::status::unsatisfiable);
+  }
+}
+
+TEST(csp_learning_times_explains_skipped_holes)
+{
+  // z = x·y, explained by bounds: a scan for a supported factor that skipped a hole of x left by search (here by
+  // b1 = 1, x != -1) could learn a nogood that cut off x = -1, so a worse optimum came out as optimal.
+  csp::model m;
+  const var  x  {m.int_var(-3, 1)};
+  const var  y  {m.int_var(-1, 2)};
+  const var  z  {m.int_var(-3, -1)};
+  const var  b1 {m.bool_var()};
+  const var  b2 {m.bool_var()};
+  m.times(z, x, y);
+  m.reify(b1, x != -1);
+  m.reify(b2, y != -1);
+  m.minimize(-3 * x - 3 * y + 2 * z - b1 - 2 * b2);
+  csp::solve_options opts;
+  opts.variables = csp::variable_selection::dom_wdeg;
+  opts.values    = csp::value_selection::max;
+  const csp::result r {csp::solve(m, opts)};
+  EXPECT(r.status == csp::status::optimal);
+  EXPECT_EQ(r.objective, -9);
+
+  // The scans themselves, against brute force: a hole that may hold a support stops the scan from either bound.
+  for (const auto& [lo, hi, holes, z_lo, z_hi] : {std::tuple {1, 3, values {2}, 4, 4}, std::tuple {1, 5, values {3}, 4, 5},
+                                                  std::tuple {-5, -1, values {-3}, -5, -4}, std::tuple {1, 3, values {2}, 5, 6},
+                                                  std::tuple {-3, 3, values {1, 2}, -6, -5}}) {
+    csp::model h;
+    const var  hx {h.int_var(lo, hi)};
+    const var  hy {h.int_var(0, 2)};
+    const var  hz {h.int_var(z_lo, z_hi)};
+    h.times(hz, hx, hy);
+    for (const std::int64_t v : holes) {
+      h.add(hx != v);
+    }
+    std::uint64_t brute {0};
+    for (std::int64_t xv {lo}; xv <= hi; ++xv) {
+      for (std::int64_t yv {0}; yv <= 2; ++yv) {
+        if (std::ranges::find(holes, xv) == holes.end() && xv * yv >= z_lo && xv * yv <= z_hi) {
+          ++brute;
+        }
+      }
+    }
+    EXPECT_EQ(csp::solve_all(h).solutions.size(), brute);
   }
 }

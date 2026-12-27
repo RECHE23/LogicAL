@@ -29,6 +29,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Fixed
 
+- CSP: `times` (`z = x·y`) could learn a nogood that cut off solutions, so `solve` could report a worse optimum as
+  optimal or a satisfiable model as unsatisfiable (2026.12.6 too). Its search for the lowest and highest supported
+  factor skipped the holes of the factor's domain, while its explanation names only bounds: a hole left by search
+  that held a support was forbidden with the rest. A hole is now skipped only if the bounds of its products with
+  the other factor miss `z`'s. Found by LNS dives (2023 MiniZinc Challenge, `pennies-opt` n7: 6 proven instead of 7)
+  and a brute-force comparison (2 wrong optima in 80 000 small models before, none after).
 - ASP: a `#const` defined from an earlier `#const` (`#const m = 3. #const n = m. p(n).`) was left unresolved
   (`p(m)`; 2026.12.6 too): definitions now resolve among themselves in any order, as clingo, and a cycle
   (`#const a = b. #const b = a.`) is refused with `std::invalid_argument`.

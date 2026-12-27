@@ -4001,20 +4001,47 @@ namespace logical::csp::detail {
           return false;
         }
       }
-      std::int64_t lo {store_.min(x)};
-      while (lo <= store_.max(x) && !product_support(lo, y, z)) {
-        lo = store_.next(x, lo);
+      // The explanations name the bounds of x, y and z only, so a scan may skip a hole of x only if no value in it has
+      // a support either: else the nogood would forbid that value too. A hole whose product with y's bounds may meet
+      // z's stops the scan at its first value; the bound then lands past the hole, which the store's trail explains.
+      const std::int64_t x_lo {store_.min(x)};
+      const std::int64_t x_hi {store_.max(x)};
+      std::int64_t       lo   {x_lo};
+      while (!product_support(lo, y, z)) {
+        if (lo == x_hi) {
+          return false;
+        }
+        const std::int64_t next {store_.next(x, lo)};
+        if (next > lo + 1 && product_gap_support(lo + 1, next - 1, y, z)) {
+          ++lo;
+          break;
+        }
+        lo = next;
       }
-      if (lo > store_.max(x)) {
-        return false;
+      std::int64_t hi {x_hi};
+      while (hi > lo && !product_support(hi, y, z)) {
+        const std::int64_t prev {store_.prev(x, hi)};
+        if (prev < hi - 1 && product_gap_support(prev + 1, hi - 1, y, z)) {
+          --hi;
+          break;
+        }
+        hi = prev;
       }
-      std::int64_t hi {store_.max(x)};
-      while (!product_support(hi, y, z)) {
-        hi = store_.prev(x, hi);
-      }
-      (void)restrict_min(x, lo, 0);
-      (void)restrict_max(x, hi, 0);
-      return true;
+      (void)restrict_min(x, lo, 0); // x keeps a value from lo: at worst the one past the hole
+      return restrict_max(x, hi, 0);
+    }
+
+    // Whether some value in [lo, hi] may have a support: the bounds of the products of [lo, hi] and y's bounds meet z's.
+    [[nodiscard]] constexpr bool product_gap_support(std::int64_t  lo,
+                                                     std::int64_t  hi,
+                                                     std::uint32_t y,
+                                                     std::uint32_t z) const noexcept
+    {
+      const std::int64_t a {sat_mul(lo, store_.min(y))};
+      const std::int64_t b {sat_mul(lo, store_.max(y))};
+      const std::int64_t c {sat_mul(hi, store_.min(y))};
+      const std::int64_t d {sat_mul(hi, store_.max(y))};
+      return std::min({a, b, c, d}) <= store_.max(z) && std::max({a, b, c, d}) >= store_.min(z);
     }
 
     constexpr bool times_bool(std::uint32_t z,

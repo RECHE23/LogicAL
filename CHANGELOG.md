@@ -48,8 +48,7 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Changed
 
-- SciForge v2026.12.0 (from v2026.10.7) in the workflows and CMake's fetch; pyproject's `sciforge-build` floor
-  stays at 2026.10.7 until that version is on PyPI.
+- SciForge v2026.12.0 (from v2026.10.7): the workflows, CMake's fetch and pyproject's `sciforge-build` floor.
 - ASP memory: instance files are mostly facts of plain values, which the reader now keeps as a predicate and its
   argument values instead of a rule with term nodes, and the grounder sets true at once instead of preparing and
   instantiating a rule each. The translation to SAT writes an integrity constraint as one clause (no body variable),

@@ -2,7 +2,7 @@
 # C++ headers in include/ beside the binding in python/. The C++ library itself is header-only and needs none of
 # this: see the Makefile and CMakeLists.txt for the C++ workflows.
 [build-system]
-requires = ["setuptools>=77", "sciforge-build>=2026.10.7"]
+requires = ["setuptools>=77", "sciforge-build>=2026.12.0"]
 build-backend = "setuptools.build_meta"
 
 [project]

@@ -212,7 +212,7 @@ def generate_aggregates(rng):
         if kind < 0.12:
             lines.append(":- "+b+".")
         elif kind < 0.22:
-            lines.append(hatom()+" ; "+hatom()+" :- "+b+".")
+            lines.append(" ; ".join(hatom() for _ in range(rng.choice((2, 2, 3))))+" :- "+b+".")
         elif kind < 0.42:
             elems = []
             for _ in range(rng.randint(1,2)):

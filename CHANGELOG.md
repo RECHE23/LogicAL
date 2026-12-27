@@ -57,6 +57,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   instead of 15.5 s; QualitativeSpatialReasoning 0103 from 3.7 GB to 2.7 GB, Nomistery 0029 from 2.9 GB to 2.3 GB.
   With the ground rules in one array, a ground program takes half the memory (Nomistery 0029: 1.3 GB to 0.66 GB,
   peak 1.8 GB; QualitativeSpatialReasoning 0103: 0.5 GB to 0.26 GB, peak 3.2 GB; MaximalClique 112: peak 1.3 GB).
+- ASP translation: disjunctions with the same heads, none of them cyclic, share one shifting, as in clasp:
+  `H :- B1. H :- B2.` becomes `H :- d.` with `d` the disjunction of the bodies, so each head gets one shifted body
+  per distinct set of heads instead of one per rule. A QualitativeSpatialReasoning instance of the 2015 competition
+  (711 360 disjunctions, 10 374 distinct) goes from 4.8 million variables and 26.9 million clauses to 1.8 and
+  7.0 million, its solver from a 3.2 GB peak to 1.2 GB and 8.8 s to 4.0 s; the three instances of the family that
+  ran out of memory under 4 GiB now solve (0103 in 13 s, 0154 in 42 s, 0125 in 27 s; clingo: 39 s, over 120 s, 26 s).
 
 ## 2026.12.6 — 2026-12-25
 

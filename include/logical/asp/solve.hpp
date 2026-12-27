@@ -834,6 +834,8 @@ namespace logical::asp {
         }
       }
       through = std::vector<std::vector<std::uint32_t>> {}; // freed: the translation below is the memory peak
+      // Disjunctions without a cyclic head (nor a head in their positive body), with the body variable of each.
+      std::vector<std::pair<std::uint32_t, sat::literal>> grouped;
       // A rule `a :- a, ...` never supports `a`: it is left out of the atom's supports below.
       for (std::uint32_t k {0}; k < program_.rules().size(); ++k) {
         poll(stop, k);
@@ -855,7 +857,14 @@ namespace logical::asp {
           add_rule(k, r.choice ? no_symbol : r.head.front(), literals, r.choice);
           continue;
         }
-        // Disjunction: refuse if not head-cycle-free, else shift.
+        // Disjunction. Without a cyclic head, which no loop nogood names, it shares its shifting with the
+        // disjunctions of the same heads, below. Otherwise: refuse if not head-cycle-free, else shift.
+        if (std::ranges::none_of(r.head, [&](std::uint32_t h) {
+                                   return component_[h] != no_symbol || std::ranges::find(r.positive, h) != r.positive.end();
+                                 })) {
+          grouped.emplace_back(k, body_literal(literals));
+          continue;
+        }
         for (std::size_t i {0}; i < r.head.size(); ++i) {
           for (std::size_t j {i + 1}; j < r.head.size(); ++j) {
             if (component_[r.head[i]] != no_symbol && component_[r.head[i]] == component_[r.head[j]]) {
@@ -880,6 +889,8 @@ namespace logical::asp {
           add_rule(k, h, shifted, false, false);
         }
       }
+      shift_grouped(grouped, stop);
+      grouped = std::vector<std::pair<std::uint32_t, sat::literal>> {};
       // Support: an atom needs one of its rules' bodies.
       std::vector<std::vector<sat::literal>> supports(n);
       for (std::uint32_t k {0}; k < rules_.size(); ++k) {
@@ -1186,6 +1197,64 @@ namespace logical::asp {
 
     // Adds rule `source` (its head `head`, or all its heads when `no_symbol`) with body `literals`; a rule but a
     // choice implies its head unless `implies` is false (a shifted head, which the disjunction's clause implies).
+    // Shifts the disjunctions of `grouped` (rule, body literal), none with a cyclic head, once per distinct set of
+    // heads, as clasp does: `H :- B1. H :- B2.` is `H :- d.` with `d` the disjunction of the bodies, so each head atom
+    // of `H` gets one shifted body, `d` and the other heads false, whatever the number of rules (711 360
+    // disjunctions, 10 374 distinct, in a QualitativeSpatialReasoning instance of the 2015 competition).
+    constexpr void shift_grouped(const std::vector<std::pair<std::uint32_t, sat::literal>>& grouped,
+                                 stop_flag                                                  stop)
+    {
+      std::vector<std::uint32_t> keys; // the sorted distinct heads of each disjunction, one after the other
+      std::vector<std::uint32_t> ends; // where those of each end in `keys`
+      ends.reserve(grouped.size());
+      for (const auto& [k, body] : grouped) {
+        const std::span<const std::uint32_t> heads {program_.rules()[k].head};
+        const auto                           start {static_cast<std::ptrdiff_t>(keys.size())};
+        keys.insert(keys.end(), heads.begin(), heads.end());
+        std::ranges::sort(keys.begin() + start, keys.end());
+        keys.erase(std::ranges::unique(keys.begin() + start, keys.end()).begin(), keys.end());
+        ends.push_back(static_cast<std::uint32_t>(keys.size())); // at most the program's head atoms: 32 bits
+      }
+      const auto key = [&](std::uint32_t g) {
+                         const std::uint32_t start {g == 0 ? 0U : ends[g - 1]};
+                         return std::span<const std::uint32_t> {keys.data() + start, ends[g] - start};
+                       };
+      std::vector<std::uint32_t> order(grouped.size());
+      for (std::uint32_t g {0}; g < order.size(); ++g) {
+        order[g] = g;
+      }
+      std::ranges::sort(order, [&](std::uint32_t a, std::uint32_t b) {
+                          return std::ranges::lexicographical_compare(key(a), key(b));
+                        });
+      std::vector<sat::literal> bodies;
+      std::uint32_t             groups {0};
+      for (std::size_t i {0}; i < order.size(); ++groups) {
+        poll(stop, groups);
+        const std::span<const std::uint32_t> heads {key(order[i])};
+        bodies.clear();
+        std::size_t j                              {i};
+        for (; j < order.size() && std::ranges::equal(key(order[j]), heads); ++j) {
+          bodies.push_back(grouped[order[j]].second);
+        }
+        const sat::literal        d      {bodies.size() == 1 ? bodies.front() : any_of(bodies)};
+        std::vector<sat::literal> clause {~d};
+        for (const std::uint32_t h : heads) {
+          clause.push_back(sat::literal::positive(h));
+        }
+        sat_.add_clause(clause);
+        for (const std::uint32_t h : heads) {
+          std::vector<sat::literal> shifted {d};
+          for (const std::uint32_t o : heads) {
+            if (o != h) {
+              shifted.push_back(sat::literal::negative(o));
+            }
+          }
+          add_rule(grouped[order[i]].first, h, shifted, false, false);
+        }
+        i = j;
+      }
+    }
+
     constexpr void add_rule(std::uint32_t             source,
                             std::uint32_t             head,
                             std::vector<sat::literal> literals,

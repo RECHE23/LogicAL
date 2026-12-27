@@ -1,4 +1,5 @@
 // Answer-set enumeration, stopping, holds, completion and loop nogoods for logical::asp.
+#include <algorithm>
 #include <atomic>
 #include <stdexcept>
 #include <string>
@@ -92,6 +93,81 @@ TEST(asp_solver_head_cycle_free_disjunction)
   }
   EXPECT_EQ(count, 4U);
   EXPECT(solver.stats().models >= solver.stats().answers);
+}
+
+// Disjunctions of the same heads, in any order or repeated, share one shifting; one with a head in its positive
+// body (p) or a cyclic head (x) keeps its own. The 46 answer sets are clingo's.
+TEST(asp_solver_disjunctions_sharing_heads)
+{
+  answer_set_solver solver {ground(program {R"(
+    {c; d; e; p}.
+    a ; b :- c.
+    b ; a :- d.
+    a ; b ; b :- e, not c.
+    p ; q :- p, d.
+    x ; z :- c. x :- y. y :- x, d.
+  )"})};
+  EXPECT(!solver.tight());
+  std::vector<std::string> found;
+  while (solver.next() == status::satisfiable) {
+    std::vector<std::string> atoms {solver.answer()};
+    std::ranges::sort(atoms);
+    std::string line;
+    for (const std::string& atom : atoms) {
+      line += (line.empty() ? "" : " ") + atom;
+    }
+    found.push_back(line);
+  }
+  std::ranges::sort(found);
+  const std::vector<std::string> expected {
+    "",
+    "a c d e p x y",
+    "a c d e p z",
+    "a c d e x y",
+    "a c d e z",
+    "a c d p x y",
+    "a c d p z",
+    "a c d x y",
+    "a c d z",
+    "a c e p x",
+    "a c e p z",
+    "a c e x",
+    "a c e z",
+    "a c p x",
+    "a c p z",
+    "a c x",
+    "a c z",
+    "a d",
+    "a d e",
+    "a d e p",
+    "a d p",
+    "a e",
+    "a e p",
+    "b c d e p x y",
+    "b c d e p z",
+    "b c d e x y",
+    "b c d e z",
+    "b c d p x y",
+    "b c d p z",
+    "b c d x y",
+    "b c d z",
+    "b c e p x",
+    "b c e p z",
+    "b c e x",
+    "b c e z",
+    "b c p x",
+    "b c p z",
+    "b c x",
+    "b c z",
+    "b d",
+    "b d e",
+    "b d e p",
+    "b d p",
+    "b e",
+    "b e p",
+    "p",
+  };
+  EXPECT(found == expected);
 }
 
 TEST(asp_solver_loop_nogoods_in_multiple_components)

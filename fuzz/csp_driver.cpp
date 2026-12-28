@@ -16,7 +16,9 @@
 //   abs <y> <x> | times <z> <x> <y>
 //   count <n> <value> <k> <x1> …       n = |{i : x_i = value}|
 //   minimize <k> <a1> <x1> … [<c>] | maximize <k> <a1> <x1> … [<c>]   (c: the constant, 0 by default)
-//   search <input_order|first_fail|dom_wdeg> <min|max|split|random> <seed> <restarts 0|1> [<max_nodes>]
+//   search <input_order|first_fail|dom_wdeg> <min|max|split|random|median> <seed> <restarts 0|1|2> [<max_nodes>]
+//     (restarts 2: a restart at every failure with large neighbourhood search and dives of 2 failures, so that
+//     small models dive at all; tests/test_csp_lns.cpp checks dives on larger ones)
 //   mode <solve|all <limit>|root>       default solve
 //   slice <n>                           run the search in slices of n decisions (csp::searcher), as a caller that
 //                                       polls between slices does; the answers must not change
@@ -254,9 +256,16 @@ namespace {
       p.options.values    = values == "max"      ? csp::value_selection::max
                             : values == "split"  ? csp::value_selection::split
                             : values == "random" ? csp::value_selection::random
+                            : values == "median" ? csp::value_selection::median
                                                  : csp::value_selection::min;
       p.options.seed      = static_cast<std::uint64_t>(read_int(in));
-      p.options.restarts  = read_int(in) != 0;
+      const std::int64_t restarts {read_int(in)};
+      p.options.restarts  = restarts != 0;
+      if (restarts == 2) {
+        p.options.lns           = true;
+        p.options.lns_fails     = 2;
+        p.options.restart_scale = 1;
+      }
       std::int64_t nodes {0};
       if (in >> nodes) {
         p.options.max_nodes = static_cast<std::uint64_t>(nodes);

@@ -11,7 +11,8 @@
 //   --instance <name>            Override instance name in stderr JSON
 //   --heuristic <name>           Variable selection: first_fail | dom_wdeg | input_order (default: dom_wdeg)
 //   --no-restarts                Disable Luby restarts
-//   --lns                        Large neighbourhood search once a solution is found (optimisation)
+//   --no-lns                     No large neighbourhood search (by default an optimisation dives once it has a
+//                                solution, a quarter of its failures: see logical::csp::solve_options::lns)
 //   --lns-fails <n>              Failures of one neighbourhood dive (default: 300)
 //   --seed <n>                   Seed of the random choices: neighbourhoods, random values (default: 0)
 //   --restart-scale <n>          Failures per unit of the Luby sequence (default: 1000 following the model's
@@ -20,12 +21,17 @@
 
 #include <logical/csp/csp.hpp>
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <mutex>
 #include <string>
+#include <stop_token>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -85,6 +91,7 @@ int main(int    argc,
   options.variables     = csp::variable_selection::dom_wdeg;
   options.restarts      = true;
   options.restart_scale = 100;
+  options.lns           = true; // 5 better, 1 worse (a proof past 60 s) of the 41 MiniZinc instances, the rest equal
   bool scale_given {false};
 
   try {
@@ -121,8 +128,11 @@ int main(int    argc,
       else if (arg == "--no-restarts") {
         options.restarts = false;
       }
-      else if (arg == "--lns") {
+      else if (arg == "--lns") { // the default, accepted for older scripts
         options.lns = true;
+      }
+      else if (arg == "--no-lns") {
+        options.lns = false;
       }
       else if (arg == "--lns-fails" && i + 1 < argc) {
         options.lns_fails = compete::parse_u64(argv[++i]);
@@ -186,6 +196,22 @@ int main(int    argc,
       });
     }
     const auto             t_solve_0    {std::chrono::steady_clock::now()};
+    // With a time limit, a watchdog raises `timed_out` at the deadline. The search polls it at every node, so it
+    // stops within a node of the deadline rather than at the end of a slice (a slice of 1024 nodes took up to 5 s on
+    // aircraft-disassembly). Destroyed first (declared last), the watchdog stops waiting once the search is over.
+    std::atomic<bool>           timed_out {false};
+    std::mutex                  watch_lock;
+    std::condition_variable_any watch_wake;
+    std::jthread                watchdog;
+    if (has_timeout) {
+      watchdog = std::jthread {[&](const std::stop_token& token) {
+                                 std::unique_lock<std::mutex> guard {watch_lock};
+                                 (void)watch_wake.wait_until(guard, token, deadline, [] { return false; });
+                                 if (!token.stop_requested()) {
+                                   timed_out.store(true);
+                                 }
+                               }};
+    }
 
     constexpr std::uint64_t slice_nodes {1024};
     std::string_view        answer      {"UNKNOWN"};
@@ -197,7 +223,7 @@ int main(int    argc,
       csp::searcher s     {problem.model, options, csp::search_goal::enumerate};
       std::uint64_t count {0};
       while (!s.finished()) {
-        const csp::status st {s.next_solution(has_timeout ? slice_nodes : csp::unlimited)};
+        const csp::status st {s.next_solution(has_timeout ? slice_nodes : csp::unlimited, &timed_out)};
         if (st == csp::status::satisfiable) {
           ++count;
           write_stdout(csp::format_flatzinc_solution(problem, s.solution()));
@@ -234,7 +260,7 @@ int main(int    argc,
       }
       else {
         while (!s.finished()) {
-          (void)s.run(slice_nodes);
+          (void)s.run(slice_nodes, &timed_out);
           if (all_solutions && s.best().stats.solutions > printed_solutions) {
             write_stdout(csp::format_flatzinc_solution(problem, s.best().values));
             write_stdout("----------\n");

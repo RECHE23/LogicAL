@@ -74,7 +74,7 @@ help:
 	@echo "  make compete         Fetch standard datasets, build native runners and run the head-to-head campaign"
 	@echo "  make check-pins      One SciForge version pinned everywhere"
 	@echo "  make check-shared-core  core/random.hpp and core/freeze.hpp agree with AlgebraicAL's copies"
-	@echo "  make version-check   pyproject = __init__ = CMake-derived version"
+	@echo "  make version-check   pyproject = __init__ = logical.msc = CMake-derived version"
 	@echo "  make check-commit    Before each commit: format, headers, doc, coverage at 100 %"
 	@echo "  make check-push      Before each push: the above, both compilers, sanitizers, lint, MISRA, Python, fuzz"
 	@echo "  make check-release   Before each release: the above, the long fuzzing"
@@ -356,17 +356,20 @@ version-check:
 	@py=$$(sed -nE 's/^version = "([0-9][0-9.]*)"/\1/p' pyproject.toml); \
 	 ini=$$(sed -nE 's/^__version__ = "([0-9][0-9.]*)"/\1/p' python/logical/__init__.py); \
 	 lit=$$(sed -nE 's/^project\([A-Za-z_]+ VERSION ([0-9][0-9.]*).*/\1/p' CMakeLists.txt); \
+	 msc=$$(sed -nE 's/^  "version": "([0-9][0-9.]*)",/\1/p' share/minizinc/solvers/logical.msc); \
 	 if [ -z "$$py" ]; then echo "version-check: no version found in pyproject.toml"; exit 1; fi; \
 	 if [ "$$py" != "$$ini" ]; then echo "version-check: DRIFT pyproject=$$py vs __init__=$$ini"; exit 1; fi; \
+	 if [ "$$py" != "$$msc" ]; then echo "version-check: DRIFT pyproject=$$py vs logical.msc=$$msc"; exit 1; fi; \
 	 if [ -n "$$lit" ]; then echo "version-check: CMakeLists.txt hardcodes VERSION $$lit (must derive from pyproject.toml = $$py)"; exit 1; fi; \
 	 if ! grep -q 'file(READ.*pyproject\.toml' CMakeLists.txt; then echo "version-check: CMakeLists.txt must derive its version from pyproject.toml"; exit 1; fi; \
-	 echo "version-check: $$py (pyproject = __init__ = CMake-derived)"
+	 echo "version-check: $$py (pyproject = __init__ = logical.msc = CMake-derived)"
 
 # The version `make release` (SciForge's make/release.mk, below) writes.
 release-bump:
 	@test -n "$(VERSION)" || { echo "release-bump: VERSION= is required"; exit 1; }
 	@sed -i.bak -E "s/^version = \".*\"/version = \"$(VERSION)\"/" pyproject.toml && rm -f pyproject.toml.bak
 	@sed -i.bak -E "s/^__version__ = \".*\"/__version__ = \"$(VERSION)\"/" python/logical/__init__.py && rm -f python/logical/__init__.py.bak
+	@sed -i.bak -E "s/^  \"version\": \".*\",/  \"version\": \"$(VERSION)\",/" share/minizinc/solvers/logical.msc && rm -f share/minizinc/solvers/logical.msc.bak
 
 install:
 	$(PYTHON) -m pip install .

@@ -120,3 +120,110 @@ TEST(csp_lns_needs_restarts_and_learning)
   options.lns_fails = 0;
   EXPECT_THROWS((void)csp::solve(m, options), std::invalid_argument);
 }
+
+TEST(csp_lns_agrees_with_the_complete_search)
+{
+  // Random optimisation models that need search (linear <= and !=, all_different, times, abs, reified !=; some
+  // domains with holes), solved without large neighbourhood search and with dives after every restart (one failure
+  // per Luby unit), under three value orders. Both searches are complete, so they agree; most runs dive.
+  std::uint64_t runs_with_dives {0};
+  for (std::uint64_t seed {1}; seed <= 300; ++seed) {
+    logical::splitmix64 random {seed * 7919U};
+    const auto          draw {[&](int lo, int hi) {
+                                return lo + static_cast<int>(random.below(static_cast<std::uint64_t>(hi - lo) + 1U));
+                              }};
+    csp::model       m;
+    std::vector<var> xs;
+    const int        n {draw(8, 14)};
+    for (int i {0}; i < n; ++i) {
+      if (draw(0, 4) == 0) {
+        std::vector<std::int64_t> values;
+        for (int v {draw(-3, 0)}; v <= 9; v += draw(1, 3)) {
+          values.push_back(v);
+        }
+        xs.push_back(m.int_var(values));
+      }
+      else {
+        xs.push_back(m.int_var(draw(-3, 0), draw(3, 9)));
+      }
+    }
+    const auto pick        {[&] { return xs[static_cast<std::size_t>(draw(0, n - 1))]; }};
+    const int  constraints {draw(3, 9)};
+    for (int c {0}; c < constraints; ++c) {
+      const int kind {draw(0, 5)};
+      if (kind <= 1) {
+        csp::linear_expr e;
+        const int        terms {draw(2, 5)};
+        for (int k {0}; k < terms; ++k) {
+          e = e + draw(-4, 4) * pick();
+        }
+        if (kind == 0) {
+          m.add(e <= draw(-5, 15));
+        }
+        else {
+          m.add(e != draw(-5, 15));
+        }
+      }
+      else if (kind == 2) {
+        const var a {pick()};
+        const var b {pick()};
+        const var d {pick()};
+        if (a.id != b.id && b.id != d.id && a.id != d.id) {
+          m.all_different({a, b, d});
+        }
+      }
+      else if (kind == 3) {
+        const var z {pick()};
+        const var x {pick()};
+        const var y {pick()};
+        if (z.id != x.id && z.id != y.id) {
+          m.times(z, x, y);
+        }
+      }
+      else if (kind == 4) {
+        const var b {m.bool_var()};
+        m.reify(b, pick() != draw(0, 5));
+        xs.push_back(b);
+      }
+      else {
+        const var y {pick()};
+        const var x {pick()};
+        if (x.id != y.id) {
+          m.abs(y, x);
+        }
+      }
+    }
+    csp::linear_expr objective;
+    for (const var x : xs) {
+      objective = objective + draw(-5, 5) * x;
+    }
+    if (draw(0, 1) == 0) {
+      m.maximize(objective);
+    }
+    else {
+      m.minimize(objective);
+    }
+    csp::solve_options plain;
+    plain.variables = csp::variable_selection::dom_wdeg;
+    const csp::result complete {csp::solve(m, plain)};
+    for (const csp::value_selection order :
+         {csp::value_selection::min, csp::value_selection::random, csp::value_selection::median}) {
+      csp::solve_options options {plain};
+      options.values        = order;
+      options.restarts      = true;
+      options.restart_scale = 1;
+      options.lns           = true;
+      options.lns_fails     = static_cast<std::uint64_t>(draw(1, 8));
+      options.seed          = seed;
+      const csp::result r {csp::solve(m, options)};
+      EXPECT(r.status == complete.status);
+      if (complete.status == csp::status::optimal) {
+        EXPECT_EQ(r.objective, complete.objective);
+      }
+      if (r.stats.dives > 0U) {
+        ++runs_with_dives;
+      }
+    }
+  }
+  EXPECT(runs_with_dives > 300U);
+}

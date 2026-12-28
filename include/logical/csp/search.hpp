@@ -246,7 +246,7 @@ namespace logical::csp {
 
       //! \brief Searches on from where the last call stopped (from the root on the first call), until a solution,
       //!        the end of the search, a budget, `slice_end` nodes, or the stop flag, whichever comes first.
-      //!        Polls the stop flag every 256 nodes and every 256 propagations.
+      //!        Polls the stop flag at every node.
       constexpr step next(std::uint64_t slice_end          = unlimited,
                           stop_flag     stop               = nullptr)
       {
@@ -299,8 +299,6 @@ namespace logical::csp {
             return step::exhausted;
           }
         }
-        const std::uint64_t nodes_at_start {stats_.nodes};
-        const std::uint64_t props_at_start {engine_.propagations()};
         while (true) {
           if (stats_.nodes >= options_.max_nodes || stats_.fails >= options_.max_fails) {
             return step::limit;
@@ -308,10 +306,8 @@ namespace logical::csp {
           if (stats_.nodes >= slice_end) {
             return step::paused;
           }
-          if (((stats_.nodes - nodes_at_start) & 0xFFU) == 0 || ((engine_.propagations() - props_at_start) & 0xFFU) == 0) {
-            if (stop_requested(stop)) {
-              return step::paused;
-            }
+          if (stop_requested(stop)) { // at every node: one atomic load, next to a node's propagation (up to milliseconds)
+            return step::paused;
           }
           if (diving_ && (stats_.fails >= dive_end_ || frames_.size() < dive_fixed_)) {
             end_dive(frames_.size() < dive_fixed_);

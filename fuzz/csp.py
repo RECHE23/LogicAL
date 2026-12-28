@@ -21,10 +21,10 @@ A quarter of the constraints alias their variables (one variable in several posi
 result, repeated table columns, all_different, linear terms, minimum/maximum, abs, times and count), and some models
 have no variable at all or an objective without a term.
 
-Search heuristics, value orders, seeds and restarts are drawn at random. The driver (fuzz/csp_driver.cpp, built
-beforehand) reads the models on standard input. A disagreement prints the seed, the case number and a shrunk model
-(constraints removed while the disagreement persists), then the campaign exits non-zero. Without OR-Tools it skips
-with a message and exits 0.
+Search heuristics, value orders, seeds, restarts and large neighbourhood search are drawn at random. The driver
+(fuzz/csp_driver.cpp, built beforehand) reads the models on standard input. A disagreement prints the seed, the case
+number and a shrunk model (constraints removed while the disagreement persists), then the campaign exits non-zero.
+Without OR-Tools it skips with a message and exits 0.
 
     python3 fuzz/csp.py --driver build/fuzz/fuzz/csp_driver --seed 1 --iterations 5000
 """
@@ -642,8 +642,8 @@ def check(model, mode, answer, rng_case):
 
 
 def random_search(rng):
-    s = f"{rng.choice(['input_order', 'first_fail', 'dom_wdeg'])} {rng.choice(['min', 'max', 'split', 'random'])} " \
-        f"{rng.randint(0, 1000)} {rng.choice([0, 0, 1])}"
+    s = f"{rng.choice(['input_order', 'first_fail', 'dom_wdeg'])} " \
+        f"{rng.choice(['min', 'max', 'split', 'random', 'median'])} {rng.randint(0, 1000)} {rng.choice([0, 0, 1, 2])}"
     return s
 
 

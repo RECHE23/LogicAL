@@ -21,14 +21,16 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 ### Added
 
 - CSP: large neighbourhood search, `solve_options::lns` (`lns_fails` failures per dive, 300 by default; Python's
-  `csp.solve(lns=True)` or the failures per dive; `--lns` in `csp_runner`). Once an optimisation has a solution, a
-  quarter of the failures go to dives: from the root, a dive fixes a random part of the decision variables (those
-  of the branching groups) to their values in the best solution, then searches on; the part fixed grows when a dive
-  runs out of failures and shrinks when a nogood refutes its fixings. Its nogoods hold everywhere, so the complete
-  search, with the other three quarters, still proves optimality. On the 16 MiniZinc instances that time out at
-  60 s or whose proof it slows, over 3 seeds: `cable-tree-wiring` A022 5.15 M in 2 of 3 runs (7.23 M without),
-  `carpet-cutting` 1290-1370 (1550), `cgt` -181 k (-164 k), `accap` 129 (131); `evm-super-compilation` loses its
-  proof at 60 s. Off by default. `statistics::dives` counts the dives.
+  `csp.solve(lns=True)` or the failures per dive). Once an optimisation has a solution, a quarter of the failures go
+  to dives: from the root, a dive fixes a random part of the decision variables (those of the branching groups) to
+  their values in the best solution, then searches on; the part fixed grows when a dive runs out of failures and
+  shrinks when a nogood refutes its fixings. Its nogoods hold everywhere, so the complete search, with the other three
+  quarters, still proves optimality. On the 16 MiniZinc instances that time out at 60 s or whose proof it slows, over
+  3 seeds: `cable-tree-wiring` A022 5.15 M in 2 of 3 runs (7.23 M without), `carpet-cutting` 1290-1370 (1550), `cgt`
+  -181 k (-164 k), `accap` 129 (131); `evm-super-compilation` loses its proof at 60 s. Off by default in the library;
+  on by default in `csp_runner`, and so `minizinc --solver logical` (`--no-lns` turns it off): on the 41 MiniZinc
+  instances at 60 s, 5 better (those above and `aircraft-disassembly`), `evm-super-compilation` worse, the 35 others
+  equal, proofs as fast within noise. `statistics::dives` counts the dives.
 - `answer_set_solver` takes a trailing stop flag, polled every 1024 rules of the translation to SAT; Python's
   `asp.Solver(text)` passes its own, so Ctrl-C now stops the translation too. The grounder polls its stop flag
   every 1024 facts of plain values as well.
@@ -38,6 +40,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Fixed
 
+- `csp_runner`, and so `minizinc --solver logical`, could answer seconds past its time limit: it looked at the
+  clock between slices of 1024 nodes, and a slice took up to 5 s on `aircraft-disassembly` (67.6 s for 60). A
+  watchdog now raises the search's stop flag at the deadline, and `tree_search` polls that flag at every node
+  rather than every 256 or so: 20.01 s for 20 there, with or without `--lns`.
+- `share/minizinc/solvers/logical.msc` still said version 2026.12.0: `make release-bump` now writes it and
+  `make version-check` compares it with `pyproject.toml`.
 - CSP: `times` (`z = x·y`) could learn a nogood that cut off solutions, so `solve` could report a worse optimum as
   optimal or a satisfiable model as unsatisfiable (2026.12.6 too). Its search for the lowest and highest supported
   factor skipped the holes of the factor's domain, while its explanation names only bounds: a hole left by search

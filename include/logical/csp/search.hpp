@@ -88,7 +88,7 @@ namespace logical::csp {
   {
     variable_selection        variables     {variable_selection::first_fail}; //!< The variable heuristic.
     value_selection           values        {value_selection::min};           //!< The value heuristic.
-    std::uint64_t             seed          {0};                              //!< The seed of `value_selection::random`.
+    std::uint64_t             seed          {0};                              //!< The seed of `value_selection::random` and of the neighbourhoods of `lns`.
     bool                      restarts      {false};                          //!< Luby restarts (ignored when enumerating every solution).
     std::uint64_t             restart_scale {100};                            //!< Failures per unit of the Luby sequence.
     std::uint64_t             max_nodes     {unlimited};                      //!< The budget of decisions.
@@ -96,7 +96,7 @@ namespace logical::csp {
     std::uint64_t             max_solutions {unlimited};                      //!< The number of solutions `solve_all` stops at.
     std::vector<branch_group> branch_groups;                                  //!< Ordered branching groups tried before remaining free variables.
     bool                      lns           {false};                          //!< Large neighbourhood search once a solution is found (optimisation with restarts).
-    std::uint64_t             lns_fails     {300};                            //!< The failures of one neighbourhood dive.
+    std::uint64_t             lns_fails     {300};                            //!< The failures of one neighbourhood dive; positive, even when `lns` is false.
   };
 
   //! \brief What a search did.
@@ -185,7 +185,7 @@ namespace logical::csp {
       //! \brief A search of \p m under \p options; restarts only if \p may_restart and the options ask for them.
       //!        Conflict-driven learning goes with restarts, but not during constant evaluation, where its bookkeeping
       //!        would spend the compiler's evaluation-step budget (a compile-time search costs what it did before it).
-      //! \throws std::invalid_argument if `options.restart_scale` is zero.
+      //! \throws std::invalid_argument if `options.restart_scale` or `options.lns_fails` is zero.
       //! \throws std::out_of_range if a variable in `options.branch_groups` is not a variable of \p m.
       constexpr tree_search(const model&         m,
                             const solve_options& options,
@@ -538,7 +538,6 @@ namespace logical::csp {
           return;
         }
         diving_     = true;
-        luby_since_ = since_restart_;
         dive_start_ = stats_.fails;
         dive_end_   = stats_.fails + options_.lns_fails;
         dive_fixed_ = 0;
@@ -569,9 +568,9 @@ namespace logical::csp {
         diving_      = false;
         dive_spent_ += stats_.fails - dive_start_;
         fix_rate_    = refuted ? std::max<std::uint64_t>(fix_rate_, 192U) - 64U : std::min<std::uint64_t>(fix_rate_ + 32U, 960U);
-        undo_to_level(0); // not a restart: the Luby sequence goes on where the dive found it
+        undo_to_level(0); // not a restart: a dive begins right after one, so the Luby sequence goes on from there
         (void)engine_.propagate();
-        since_restart_ = luby_since_;
+        since_restart_ = 0;
         begin_segment();
       }
 
@@ -824,7 +823,6 @@ namespace logical::csp {
       std::vector<std::uint32_t>  dive_vars_;                   // the variables the dive fixes, in order
       std::size_t                 dive_pos_      {0};           // the next of them to fix
       std::size_t                 dive_fixed_    {0};           // the frames that are fixings
-      std::uint64_t               luby_since_    {0};           // `since_restart_` when the dive began
       std::uint64_t               dive_start_    {0};           // the failures when the dive began
       std::uint64_t               dive_end_      {0};           // and when it ends
       std::uint64_t               dive_spent_    {0};           // the failures spent in dives
@@ -874,7 +872,7 @@ namespace logical::csp {
 
     /*!
      * \brief A search of \p m under \p options, for \p goal.
-     * \throws std::invalid_argument if `options.restart_scale` is zero.
+     * \throws std::invalid_argument if `options.restart_scale` or `options.lns_fails` is zero.
      */
     constexpr explicit searcher(const model&         m,
                                 const solve_options& options = {},
@@ -1028,7 +1026,7 @@ namespace logical::csp {
    * \param m       The model.
    * \param options The heuristics and the budgets.
    * \return The status, the best solution found, its objective value and the statistics.
-   * \throws std::invalid_argument if `options.restart_scale` is zero.
+   * \throws std::invalid_argument if `options.restart_scale` or `options.lns_fails` is zero.
    */
   [[nodiscard]] constexpr result solve(const model&         m,
                                        const solve_options& options = {})
@@ -1046,7 +1044,7 @@ namespace logical::csp {
    * \param m       The model.
    * \param options The heuristics, the budgets and the number of solutions to stop at.
    * \return The solutions, whether the search space was exhausted, and the statistics.
-   * \throws std::invalid_argument if `options.restart_scale` is zero.
+   * \throws std::invalid_argument if `options.restart_scale` or `options.lns_fails` is zero.
    */
   [[nodiscard]] constexpr enumeration solve_all(const model&         m,
                                                 const solve_options& options = {})

@@ -1195,8 +1195,6 @@ namespace logical::asp {
       }
     }
 
-    // Adds rule `source` (its head `head`, or all its heads when `no_symbol`) with body `literals`; a rule but a
-    // choice implies its head unless `implies` is false (a shifted head, which the disjunction's clause implies).
     // Shifts the disjunctions of `grouped` (rule, body literal), none with a cyclic head, once per distinct set of
     // heads, as clasp does: `H :- B1. H :- B2.` is `H :- d.` with `d` the disjunction of the bodies, so each head atom
     // of `H` gets one shifted body, `d` and the other heads false, whatever the number of rules (711 360
@@ -1255,6 +1253,8 @@ namespace logical::asp {
       }
     }
 
+    // Adds rule `source` (its head `head`, or all its heads when `no_symbol`) with body `literals`; a rule but a
+    // choice implies its head unless `implies` is false (a shifted head, which the disjunction's clause implies).
     constexpr void add_rule(std::uint32_t             source,
                             std::uint32_t             head,
                             std::vector<sat::literal> literals,

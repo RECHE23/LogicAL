@@ -8,6 +8,8 @@
 //   -a, --all-solutions          Enumerate all solutions (satisfaction) or print improving solutions (optimisation)
 //   -t <ms>, --time-limit <ms>   Time limit in milliseconds (0 = unlimited)
 //   -f, --free-search            Ignore FlatZinc search annotations and use free conflict-driven search
+//   -p <n>, --parallel <n>       Solve with a portfolio of n searches on n threads, sharing the best objective
+//                                (logical::csp::portfolio; default 1). Enumerating every solution stays sequential.
 //   --instance <name>            Override instance name in stderr JSON
 //   --heuristic <name>           Variable selection: first_fail | dom_wdeg | input_order (default: dom_wdeg)
 //   --no-restarts                Disable Luby restarts
@@ -21,9 +23,11 @@
 
 #include <logical/csp/csp.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -87,6 +91,7 @@ int main(int    argc,
   bool               all_solutions {false};
   bool               free_search   {false};
   std::uint64_t      time_limit_ms {0};
+  std::size_t        threads       {1};
   csp::solve_options options       {};
   options.variables     = csp::variable_selection::dom_wdeg;
   options.restarts      = true;
@@ -102,6 +107,9 @@ int main(int    argc,
       }
       else if (arg == "-f" || arg == "--free-search") {
         free_search = true;
+      }
+      else if ((arg == "-p" || arg == "--parallel") && i + 1 < argc) {
+        threads = static_cast<std::size_t>(std::max<std::uint64_t>(compete::parse_u64(argv[++i]), 1U));
       }
       else if ((arg == "-t" || arg == "--time-limit" || arg == "-time") && i + 1 < argc) {
         time_limit_ms = compete::parse_u64(argv[++i]);
@@ -219,6 +227,36 @@ int main(int    argc,
     std::int64_t            obj_val     {0};
     csp::statistics         stats       {};
 
+    // The end of a solve: the best solution unless already printed, the final status line, the JSON's fields.
+    const auto finish {[&](const csp::result& r, bool printed) {
+                         stats = r.stats;
+                         if (r.status == csp::status::optimal || r.status == csp::status::satisfiable) {
+                           if (!printed) {
+                             write_stdout(csp::format_flatzinc_solution(problem, r.values));
+                             write_stdout("----------\n");
+                           }
+                           if (r.status == csp::status::optimal) {
+                             write_stdout("==========\n");
+                             answer = "OPTIMAL";
+                           }
+                           else {
+                             answer = "SAT";
+                           }
+                           if (problem.model.has_objective()) {
+                             have_obj = true;
+                             obj_val  = r.objective;
+                           }
+                         }
+                         else if (r.status == csp::status::unsatisfiable) {
+                           write_stdout("=====UNSATISFIABLE=====\n");
+                           answer = "UNSAT";
+                         }
+                         else {
+                           write_stdout("=====UNKNOWN=====\n");
+                           answer = "UNKNOWN";
+                         }
+                       }};
+
     if (all_solutions && !problem.model.has_objective()) {
       csp::searcher s     {problem.model, options, csp::search_goal::enumerate};
       std::uint64_t count {0};
@@ -252,6 +290,24 @@ int main(int    argc,
         answer = "UNKNOWN";
       }
     }
+    else if (threads > 1U) {
+      // A portfolio: member 0 runs with the options above, the others vary them (logical::csp::portfolio). Each
+      // better solution is printed as soon as a member finds it; the timeout raises the portfolio's stop flag.
+      csp::portfolio_options popts;
+      for (std::size_t k {0}; k < threads; ++k) {
+        popts.members.push_back(csp::portfolio::member_options(options, k));
+      }
+      csp::portfolio    p       {problem.model, popts};
+      bool              printed {false}; // the best so far is printed
+      const csp::result r       {p.solve(&timed_out, [&](const csp::result& best) {
+                                           printed = all_solutions;
+                                           if (all_solutions) {
+                                             write_stdout(csp::format_flatzinc_solution(problem, best.values));
+                                             write_stdout("----------\n");
+                                           }
+                                         })};
+      finish(r, printed);
+    }
     else {
       csp::searcher s                 {problem.model, options, csp::search_goal::solve};
       std::uint64_t printed_solutions {0};
@@ -271,33 +327,7 @@ int main(int    argc,
           }
         }
       }
-      const csp::result& r {s.best()};
-      stats = r.stats;
-      if (r.status == csp::status::optimal || r.status == csp::status::satisfiable) {
-        if (r.stats.solutions > printed_solutions) {
-          write_stdout(csp::format_flatzinc_solution(problem, r.values));
-          write_stdout("----------\n");
-        }
-        if (r.status == csp::status::optimal) {
-          write_stdout("==========\n");
-          answer = "OPTIMAL";
-        }
-        else {
-          answer = "SAT";
-        }
-        if (problem.model.has_objective()) {
-          have_obj = true;
-          obj_val  = r.objective;
-        }
-      }
-      else if (r.status == csp::status::unsatisfiable) {
-        write_stdout("=====UNSATISFIABLE=====\n");
-        answer = "UNSAT";
-      }
-      else {
-        write_stdout("=====UNKNOWN=====\n");
-        answer = "UNKNOWN";
-      }
+      finish(s.best(), s.best().stats.solutions == printed_solutions);
     }
 
     const auto                          t_end   {std::chrono::steady_clock::now()};

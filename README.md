@@ -43,7 +43,7 @@ carry calendar versions and are published to PyPI as `scilang-logical`. The tabl
 between releases (see [CHANGELOG](https://github.com/RECHE23/LogicAL/blob/main/CHANGELOG.md)).
 
 A layer includes only the layers it is linked to below it. Each has one umbrella header, `<logical/<layer>/<layer>.hpp>`;
-`<logical/logical.hpp>` includes them all. Only the `sat` and `asp` umbrellas reach `<thread>`, through their
+`<logical/logical.hpp>` includes them all. Only the `sat`, `csp` and `asp` umbrellas reach `<thread>`, through their
 portfolios; the others do not.
 
 ## Scope and non-goals
@@ -52,10 +52,11 @@ portfolios; the others do not.
   where a search can run long: a search that runs out answers *unknown*, never loops forever.
 - **Deterministic:** randomness (restarts, tie-breaking) comes from `splitmix64` with an explicit seed, so a result
   is a pure function of the input and the seed, on every platform and at compile time alike. The exception is the
-  two parallel races, `sat::portfolio` and `asp::minimise_race` (Python's `optimum(strategy="race")`): which
-  model, core or optimal answer set comes back depends on which thread answers first, and can vary between runs.
+  three parallel races, `sat::portfolio`, `csp::portfolio` and `asp::minimise_race` (Python's
+  `optimum(strategy="race")`): which model, core, solution or optimal answer set comes back depends on which thread
+  answers first, and can vary between runs.
 - **Non-goals:** numerical optimisation (NumericAL's), symbolic algebra, theorem proving beyond first-order
-  resolution, SMT theories, distributed search, and any surface language. Parallel search is limited to the two
+  resolution, SMT theories, distributed search, and any surface language. Parallel search is limited to the three
   races above, the only run-time-only part (threads cannot run in a constant expression).
 
 ## Install

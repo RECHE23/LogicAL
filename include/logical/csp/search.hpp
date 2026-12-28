@@ -300,6 +300,14 @@ namespace logical::csp {
             return step::exhausted;
           }
         }
+        else if (rebound_) { // a bound from elsewhere: propagated before anything else, a leaf included
+          rebound_   = false;
+          obj_level_ = static_cast<std::uint32_t>(frames_.size()) + 1U;
+          const step r {resolve_conflicts(true)};
+          if (r != step::paused) {
+            return r;
+          }
+        }
         while (true) {
           if (stats_.nodes >= options_.max_nodes || stats_.fails >= options_.max_fails) {
             return step::limit;
@@ -366,6 +374,34 @@ namespace logical::csp {
           out[x] = engine_.domains().min(engine_.canonical(static_cast<std::uint32_t>(x)));
         }
         return out;
+      }
+
+      //! \brief Marks the objective's bound as tightened away from a solution's leaf (`searcher::improve_on`): the
+      //!        next call propagates it first, as it does after a solution. Only with learning, so at run time: without
+      //!        it (in a constant expression), a search paused at a full assignment may still report it as a solution
+      //!        that does not beat the bound, which only loosens the bound back to it. Before the first call, the root's
+      //!        propagation takes the bound in, and the mark costs one empty propagation later.
+      constexpr void rebound() noexcept
+      {
+        rebound_ = learning_;
+      }
+
+      // Takes `v`, a solution found elsewhere (one value per variable), as the best solution: the centre of the next
+      // dives and the values the search tries first, as for a solution of its own.
+      constexpr void adopt(const std::vector<std::int64_t>& v)
+      {
+        if (lns_) {
+          incumbent_ = v;
+        }
+        if (!uses_activity_) {
+          return;
+        }
+        for (std::uint32_t x {0}; x < engine_.domains().var_count(); ++x) {
+          if (engine_.canonical(x) == x) {
+            saved_val_[x]     = v[x];
+            has_saved_val_[x] = 1;
+          }
+        }
       }
 
       //! \brief Counts a solution.
@@ -828,6 +864,7 @@ namespace logical::csp {
       statistics                  stats_;
       std::uint64_t               since_restart_ {0};
       std::uint32_t               obj_level_     {0};
+      bool                        rebound_       {false};       // a bound from elsewhere is still to propagate
       bool                        uses_activity_ {false};
       bool                        restarts_      {false};
       bool                        learning_      {false};
@@ -899,6 +936,7 @@ namespace logical::csp {
                                 search_goal          goal    = search_goal::solve)
       : search_ {m, options, goal == search_goal::solve}, options_ {options}, goal_ {goal},
         objective_ {m.objective()}, has_objective_ {m.has_objective() && goal == search_goal::solve},
+        var_count_ {m.var_count()},
         maximizing_ {m.maximizing()}
     {}
 
@@ -927,14 +965,15 @@ namespace logical::csp {
           for (const term& t : objective_.terms) {
             best_.objective += t.coef * best_.values[t.x.id];
           }
-          const std::int64_t internal {best_.objective - objective_.constant};
-          search_.engine().bound_objective(maximizing_ ? -internal - 1 : internal - 1);
+          outside_ = false; // a solution beats every bound the search was given
+          tighten(best_.objective);
           continue;
         }
         if (s == detail::step::exhausted) {
           finished_    = true;
-          best_.status = incumbent_ ? status::optimal : status::unsatisfiable; // a satisfaction search stops at
-                                                                               // its first solution
+          // A satisfaction search stops at its first solution; after `improve_on`, `unsatisfiable` means that no
+          // solution beats the bound given.
+          best_.status = incumbent_ && !outside_ ? status::optimal : status::unsatisfiable;
         }
         else if (s == detail::step::limit) {
           finished_    = true;
@@ -979,6 +1018,37 @@ namespace logical::csp {
       return exhausted_ ? status::unsatisfiable : status::unknown;
     }
 
+    /*!
+     * \brief From now on, only solutions strictly better than \p objective (above it when maximising, below it
+     *        otherwise): a bound known from elsewhere, such as another search of the same model (`portfolio`).
+     *
+     *        Does nothing without an objective, once the search is over, or when \p objective is no better than the
+     *        bound the search already has. If the search then ends without a better solution, its status is
+     *        `unsatisfiable`: no solution beats \p objective (which proves the solution that reached it optimal).
+     *        With \p values, the solution that reached \p objective (one value per variable of the model), the
+     *        search also takes it as its best solution: the centre of its next neighbourhood dives (`lns`) and the
+     *        values it tries first; `best()` stays its own.
+     * \param objective The objective value of a solution of the same model.
+     * \param values    That solution's values, or empty.
+     * \throws std::invalid_argument If \p values is neither empty nor one value per variable.
+     */
+    constexpr void improve_on(std::int64_t                     objective,
+                              const std::vector<std::int64_t>& values = {})
+    {
+      if (!values.empty() && values.size() != var_count_) {
+        throw std::invalid_argument("logical::csp::searcher::improve_on: one value per variable");
+      }
+      if (!has_objective_ || finished_ || (bounded_ && (maximizing_ ? objective <= bound_ : objective >= bound_))) {
+        return;
+      }
+      outside_ = true;
+      tighten(objective);
+      search_.rebound();
+      if (!values.empty()) {
+        search_.adopt(values);
+      }
+    }
+
     //! \brief Whether the search is over: its answer is final.
     [[nodiscard]] constexpr bool finished() const noexcept
     {
@@ -1019,6 +1089,15 @@ namespace logical::csp {
       }
     }
 
+    // Bounds the objective strictly beyond `objective`, a value no worse than the current bound.
+    constexpr void tighten(std::int64_t objective)
+    {
+      bound_   = objective;
+      bounded_ = true;
+      const std::int64_t internal {objective - objective_.constant};
+      search_.engine().bound_objective(maximizing_ ? -internal - 1 : internal - 1);
+    }
+
     // The node count at which the slice ends.
     [[nodiscard]] constexpr std::uint64_t slice_end(std::uint64_t slice_nodes) const noexcept
     {
@@ -1031,12 +1110,16 @@ namespace logical::csp {
     search_goal               goal_;
     linear_expr               objective_;
     bool                      has_objective_;
+    std::size_t               var_count_;
     bool                      maximizing_;
     result                    best_;
     std::vector<std::int64_t> solution_;
     bool                      incumbent_ {false}; // a model without variables has an empty solution
     bool                      finished_  {false};
     bool                      exhausted_ {false};
+    std::int64_t              bound_     {0};     // the objective solutions must beat, once `bounded_`
+    bool                      bounded_   {false};
+    bool                      outside_   {false}; // `bound_` came from `improve_on`, beyond the best solution found
   };
 
   /*!

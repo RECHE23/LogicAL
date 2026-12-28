@@ -24,6 +24,16 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   the flags of `make compete-build` (`-O3 -DNDEBUG`) and installed as MiniZinc's default solver in the Challenge image
   (`minizinc/mznc2026:latest`, linux/amd64; `MZNC_IMAGE` for the next one). The script fails unless the image's FD and
   FREE checks give a solution and an optimisation, called as the Challenge calls solvers, proves its known optimum.
+- CSP: a parallel portfolio, `csp::portfolio` (`<logical/csp/portfolio.hpp>`, run time only, in the `csp` umbrella):
+  several searches of one model on as many threads (seed, Luby unit ×10 or ÷10, random values), sharing the best
+  objective every `slice_nodes` decisions; the first member to exhaust its search proves the portfolio's best optimal.
+  It rests on `searcher::improve_on(objective, values)`, which bounds a search by a solution found elsewhere and makes
+  it the centre of its dives. `csp_runner -p <n>` (and so `minizinc -p`, now in `logical.msc`'s `stdFlags`, as the
+  Challenge's parallel classes call it) solves with it. Lab, 4 threads against 1 at 60 s on the 41 MiniZinc instances
+  (two runs on a shared host): 30 and 31 finished instead of 29.5 (peacable_queens n7 proved in one of them,
+  pennies-opt n7 in 0.9 s instead of 4 to 14 s), solutions on blocks-world (43 and 48; none with one thread), better
+  objectives on cable-tree-wiring (5.15 M against 7.23 M), aircraft-disassembly and cgt. The times of the instances
+  both finish are noisy (1.2x to 1.4x, satisfaction instances included, which the change of bound does not touch).
 - CSP: large neighbourhood search, `solve_options::lns` (`lns_fails` failures per dive, 300 by default; Python's
   `csp.solve(lns=True)` or the failures per dive). Once an optimisation has a solution, dives start from the root, fix
   a random part of the decision variables (those of the branching groups) to their values in the best solution, then

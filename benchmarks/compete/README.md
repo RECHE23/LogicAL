@@ -350,9 +350,11 @@ MZN_SOLVER_PATH="$PWD/share/minizinc/solvers" minizinc --solver logical model.mz
 The MiniZinc Challenge entry is a Docker image: `tools/mznc/build.sh [tag]` builds `tools/mznc/Dockerfile` from the
 committed tree (the runner compiled statically in `gcc:14`, since the Challenge image has no compiler, then copied
 into `minizinc/mznc2026:latest` with LogicAL as MiniZinc's default solver) and runs the Challenge's checks
-(`/minizinc/fd.mpc` and `free.mpc` on its test model) and an optimisation with `-i --output-mode dzn
+(`/minizinc/fd.mpc`, `free.mpc` and `par.mpc` on its test model) and an optimisation with `-i --output-mode dzn
 --output-objective`, as the Challenge calls solvers (no `-t`: the Challenge stops the process at 20 minutes and keeps
-the last solution printed; the runner flushes each one). `MZNC_IMAGE` selects next year's image once published.
+the last solution printed; the runner flushes each one). The parallel classes pass `-p <n>` (in `stdFlags`): the
+runner then solves with `logical::csp::portfolio`, n searches sharing the best objective. `MZNC_IMAGE` selects next
+year's image once published.
 
 ---
 

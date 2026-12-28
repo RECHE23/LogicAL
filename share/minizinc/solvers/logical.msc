@@ -6,7 +6,7 @@
   "mznlib": "../logical",
   "executable": "../../../build/compete/compete/csp_runner",
   "tags": ["cp", "int", "logical"],
-  "stdFlags": ["-a", "-f", "-t"],
+  "stdFlags": ["-a", "-f", "-p", "-t"],
   "supportsMzn": false,
   "supportsFzn": true,
   "needsSolns2Out": true,

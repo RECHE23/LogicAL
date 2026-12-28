@@ -12,7 +12,7 @@
 //   --heuristic <name>           Variable selection: first_fail | dom_wdeg | input_order (default: dom_wdeg)
 //   --no-restarts                Disable Luby restarts
 //   --no-lns                     No large neighbourhood search (by default an optimisation dives once it has a
-//                                solution, a quarter of its failures: see logical::csp::solve_options::lns)
+//                                solution, up to a quarter of its failures: see logical::csp::solve_options::lns)
 //   --lns-fails <n>              Failures of one neighbourhood dive (default: 300)
 //   --seed <n>                   Seed of the random choices: neighbourhoods, random values (default: 0)
 //   --restart-scale <n>          Failures per unit of the Luby sequence (default: 1000 following the model's

@@ -347,14 +347,22 @@ End-to-end MiniZinc integration works via `share/minizinc/solvers/logical.msc` a
 MZN_SOLVER_PATH="$PWD/share/minizinc/solvers" minizinc --solver logical model.mzn data.dzn
 ```
 
+The MiniZinc Challenge entry is a Docker image: `tools/mznc/build.sh [tag]` builds `tools/mznc/Dockerfile` from the
+committed tree (the runner compiled statically in `gcc:14`, since the Challenge image has no compiler, then copied
+into `minizinc/mznc2026:latest` with LogicAL as MiniZinc's default solver) and runs the Challenge's checks
+(`/minizinc/fd.mpc` and `free.mpc` on its test model) and an optimisation with `-i --output-mode dzn
+--output-objective`, as the Challenge calls solvers (no `-t`: the Challenge stops the process at 20 minutes and keeps
+the last solution printed; the runner flushes each one). `MZNC_IMAGE` selects next year's image once published.
+
 ---
 
 ## Known limitations
 
-- **CSP search and domain limits:** LogicAL's `logical::csp` engine is a pure `constexpr` finite-domain CP solver with
-  `dom/wdeg` + Luby restarts and Régin/compact-table/bounds propagation, but without lazy clause generation (Chuffed),
-  SAT clause learning or LP relaxations (CP-SAT). Search annotations in FlatZinc (`int_search`, `seq_search`, …) are
-  parsed and ignored; floating-point variables and unbounded integer variables are outside LogicAL's scope. Wide
+- **CSP search and domain limits:** LogicAL's `logical::csp` engine is a finite-domain CP solver with lazy clause
+  generation (1-UIP learning, as Chuffed), `dom/wdeg` with Luby restarts, large neighbourhood search (on by default
+  in the runner) and Régin/compact-table/bounds propagation, but no LP relaxation or presolve (CP-SAT) and one thread.
+  FlatZinc search annotations (`int_search`, `bool_search`, `seq_search`) are followed unless `-f`; floating-point
+  and set variables and unbounded integer variables are outside LogicAL's scope. Wide
   integer domains use bounds plus optional holes (instead of a bitset) once they exceed the `2^24` bitset threshold.
 - **SAT inprocessing:** LogicAL's `constexpr` CDCL solver implements watched literals, 1-UIP conflict analysis,
   recursive clause minimisation, EVSIDS with phase saving, LBD database reduction, and Glucose/Luby restarts, but has no

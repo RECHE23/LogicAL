@@ -444,8 +444,9 @@ def solve(model, *, var_heuristic="first_fail", value_heuristic="min", restarts=
         value_heuristic: ``"min"``, ``"max"``, ``"split"`` (halve the domain) or ``"random"`` (seeded by `seed`).
         restarts: Luby restarts: False, True (100 failures per unit) or the failures per unit.
         lns: Large neighbourhood search, once an objective has a solution: False, True (300 failures per dive) or the
-            failures per dive. A quarter of the failures go to dives, which fix part of the variables to their values
-            in the best solution (seeded by `seed`); the rest to the complete search, which still proves optimality.
+            failures per dive. Up to a quarter of the failures go to dives (less while they find no better
+            solution), which fix part of the variables to their values in the best solution (seeded by `seed`); the
+            rest to the complete search, which still proves optimality.
             It needs restarts, and turns them on (100 failures per unit) if `restarts` is False.
         max_nodes, max_fails: Budgets of decisions and failures (None: none). Without a node budget the search runs in
             runs of doubling budgets, so as to answer Ctrl-C and :meth:`Model.interrupt` between them.

@@ -521,16 +521,18 @@ namespace logical::csp {
         (void)engine_.propagate();
       }
 
-      // Large neighbourhood search. Once a solution is known, a quarter of the failures goes to dives, the rest to the
-      // complete search (Luby restarts, which alone can prove optimality): from the root, a dive first fixes a random
-      // part of the decision variables (those of the branching groups, else all) to their values in the best solution,
-      // as decisions, then searches on for `lns_fails` failures. Its nogoods are learnt under those decisions, so they
-      // hold everywhere; a proof still needs a conflict at the root. The part fixed adapts: more when a dive runs out of
-      // failures (its neighbourhood is too large to search), less when a nogood refutes its fixings (the neighbourhood
-      // is exhausted).
+      // Large neighbourhood search. Once a solution is known, up to a quarter of the failures goes to dives, the rest
+      // to the complete search (Luby restarts, which alone can prove optimality). The dives' share halves after each
+      // 128 dives in a row that found no better solution, down to 1/256, and is back to a quarter as soon as one does:
+      // where dives stop paying, the proof gets the failures back. From the root, a dive first fixes a random part of
+      // the decision variables (those of the branching groups, else all) to their values in the best solution, as
+      // decisions, then searches on for `lns_fails` failures. Its nogoods are learnt under those decisions, so they
+      // hold everywhere; a proof still needs a conflict at the root. The part fixed adapts: more when a dive runs out
+      // of failures (its neighbourhood is too large to search), less when a nogood refutes its fixings (the
+      // neighbourhood is exhausted).
       constexpr void begin_segment()
       {
-        if (!lns_ || incumbent_.empty() || 3U * dive_spent_ > stats_.fails - dive_spent_) {
+        if (!lns_ || incumbent_.empty() || dive_ratio_ * dive_spent_ > stats_.fails - dive_spent_) {
           return;
         }
         diving_     = true;
@@ -563,6 +565,15 @@ namespace logical::csp {
       {
         diving_      = false;
         dive_spent_ += stats_.fails - dive_start_;
+        if (dive_improved_) {
+          dive_improved_ = false;
+          stale_dives_   = 0;
+          dive_ratio_    = 3U;
+        }
+        else if (++stale_dives_ == 128U) {
+          stale_dives_ = 0;
+          dive_ratio_  = std::min<std::uint64_t>((2U * dive_ratio_) + 1U, 255U);
+        }
         fix_rate_    = refuted ? std::max<std::uint64_t>(fix_rate_, 192U) - 64U : std::min<std::uint64_t>(fix_rate_ + 32U, 960U);
         undo_to_level(0); // not a restart: a dive begins right after one, so the Luby sequence goes on from there
         (void)engine_.propagate();
@@ -592,7 +603,8 @@ namespace logical::csp {
       constexpr void save_solution_phases()
       {
         if (lns_) {
-          incumbent_ = values();
+          incumbent_     = values();
+          dive_improved_ = diving_;
         }
         if (!uses_activity_) {
           return;
@@ -823,6 +835,9 @@ namespace logical::csp {
       std::uint64_t               dive_end_      {0};           // and when it ends
       std::uint64_t               dive_spent_    {0};           // the failures spent in dives
       std::uint64_t               fix_rate_      {512};         // the part of the variables a dive fixes, in 1/1024
+      std::uint64_t               dive_ratio_    {3};           // the complete search's failures per dive failure
+      std::uint64_t               stale_dives_   {0};           // dives in a row that found no better solution
+      bool                        dive_improved_ {false};       // the dive found a better solution
     };
 
     //! \brief The former name of `tree_search`; new code uses the public `logical::csp::searcher`.

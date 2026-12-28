@@ -20,21 +20,23 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Added
 
-- `tools/mznc/Dockerfile` and `tools/mznc/build.sh`: the MiniZinc Challenge entry, `csp_runner` built statically and
-  installed as MiniZinc's default solver in the Challenge image (`minizinc/mznc2026:latest`, `MZNC_IMAGE` for the next
-  one); the script runs the image's FD and FREE checks and an optimisation as the Challenge calls it.
+- `tools/mznc/Dockerfile` and `tools/mznc/build.sh`: the MiniZinc Challenge entry, `csp_runner` built statically with
+  the flags of `make compete-build` (`-O3 -DNDEBUG`) and installed as MiniZinc's default solver in the Challenge image
+  (`minizinc/mznc2026:latest`, linux/amd64; `MZNC_IMAGE` for the next one). The script fails unless the image's FD and
+  FREE checks give a solution and an optimisation, called as the Challenge calls solvers, proves its known optimum.
 - CSP: large neighbourhood search, `solve_options::lns` (`lns_fails` failures per dive, 300 by default; Python's
-  `csp.solve(lns=True)` or the failures per dive). Once an optimisation has a solution, up to a quarter of the
-  failures go to dives: from the root, a dive fixes a random part of the decision variables (those of the branching
-  groups) to their values in the best solution, then searches on; the part fixed grows when a dive runs out of
-  failures and shrinks when a nogood refutes its fixings. The dives' share halves after each 128 dives in a row
-  without a better solution (down to 1/256) and is back to a quarter when one finds one. Their nogoods hold
-  everywhere, so the complete search still proves optimality. On the 16 MiniZinc instances that time out at 60 s or
-  whose proof it slows, over 3 seeds: `cable-tree-wiring` A022 5.15 M in 2 of 3 runs (7.23 M without),
-  `carpet-cutting` 1290-1370 (1550), `cgt` -181 k (-164 k), `accap` 129-131 (131); `evm-super-compilation` proves its
-  optimum in 2 of 3 runs (30-43 s; 34 s without LNS; with a fixed quarter, in none) and ends at 37 in the third. Off
-  by default in the library; on by default in `csp_runner`, and so `minizinc --solver logical` (`--no-lns` turns it
-  off). `statistics::dives` counts the dives.
+  `csp.solve(lns=True)` or the failures per dive). Once an optimisation has a solution, dives start from the root, fix
+  a random part of the decision variables (those of the branching groups) to their values in the best solution, then
+  search on; the part fixed grows when a dive runs out of failures and shrinks when a nogood refutes its fixings.
+  Dives get 1/256 of the failures until one finds a better solution, then a quarter, halved after each 128 dives in a
+  row without one (both sides counted from the last change, so a restored share comes without a burst). Their nogoods
+  hold everywhere, so the complete search still proves optimality, and a proof that dives do not help loses at most
+  1/256 of its failures. On the 16 MiniZinc instances that time out at 60 s or whose proof it slows, over 3 seeds:
+  `cable-tree-wiring` A022 5.15 M in 1 of 3 runs (7.23 M without), `carpet-cutting` 1290-1470 (1550), `cgt` -179 k to
+  -182 k (-164 k), `accap` 130-131 (131), `evm-super-compilation` proved in 19-43 s (34 s without), `fbd1` FBDk06
+  28-32 s (28 s), `chessboard4` 1.25 s (1.16 s). Off by default in the library; on by default in `csp_runner`, and so
+  `minizinc --solver logical` (`--no-lns` turns it off). `statistics::dives` and `statistics::dive_fails` (Python's
+  `stats["dives"]`, `stats["dive_fails"]`) count the dives and their failures.
 - `answer_set_solver` takes a trailing stop flag, polled every 1024 rules of the translation to SAT; Python's
   `asp.Solver(text)` passes its own, so Ctrl-C now stops the translation too. The grounder polls its stop flag
   every 1024 facts of plain values as well.

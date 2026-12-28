@@ -304,11 +304,14 @@ class TestSearch(unittest.TestCase):
         m.maximize(sum(v * x for v, x in zip(values, items)))
         plain = csp.solve(m, var_heuristic="dom_wdeg")
         self.assertEqual(plain.stats["dives"], 0)
+        self.assertEqual(plain.stats["dive_fails"], 0)
         for lns in (True, 6):
             r = csp.solve(m, var_heuristic="dom_wdeg", lns=lns, seed=3)
             self.assertEqual(r.status, "optimal")
             self.assertEqual(r.objective, plain.objective)
             self.assertGreater(r.stats["dives"], 0)
+            self.assertGreater(r.stats["dive_fails"], 0)
+            self.assertLess(r.stats["dive_fails"], r.stats["fails"])
 
     def test_budgets(self):
         m = Model()

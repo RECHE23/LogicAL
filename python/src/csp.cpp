@@ -455,6 +455,7 @@ namespace logical_binding {
       put("solutions", new_uint(s.solutions));
       put("restarts", new_uint(s.restarts));
       put("dives", new_uint(s.dives));
+      put("dive_fails", new_uint(s.dive_fails));
       put("max_depth", new_uint(s.max_depth));
       put("runs", new_uint(runs));
       put("interrupted", new_bool(interrupted));

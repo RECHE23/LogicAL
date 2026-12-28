@@ -109,6 +109,7 @@ namespace logical::csp {
     std::uint64_t restarts     {0}; //!< Restarts.
     std::uint64_t max_depth    {0}; //!< The deepest stack of decisions.
     std::uint64_t dives        {0}; //!< Neighbourhood dives of the large neighbourhood search.
+    std::uint64_t dive_fails   {0}; //!< The failures of those dives, counted in `fails` too.
   };
 
   //! \brief The answer of `solve`.
@@ -521,18 +522,19 @@ namespace logical::csp {
         (void)engine_.propagate();
       }
 
-      // Large neighbourhood search. Once a solution is known, up to a quarter of the failures goes to dives, the rest
-      // to the complete search (Luby restarts, which alone can prove optimality). The dives' share halves after each
-      // 128 dives in a row that found no better solution, down to 1/256, and is back to a quarter as soon as one does:
-      // where dives stop paying, the proof gets the failures back. From the root, a dive first fixes a random part of
-      // the decision variables (those of the branching groups, else all) to their values in the best solution, as
-      // decisions, then searches on for `lns_fails` failures. Its nogoods are learnt under those decisions, so they
-      // hold everywhere; a proof still needs a conflict at the root. The part fixed adapts: more when a dive runs out
-      // of failures (its neighbourhood is too large to search), less when a nogood refutes its fixings (the
-      // neighbourhood is exhausted).
+      // Large neighbourhood search. Once a solution is known, dives share the failures with the complete search (Luby
+      // restarts, which alone can prove optimality): the complete search gets `dive_ratio_` failures for each failure
+      // of a dive, both counted from the last change of the ratio. The ratio starts at 255, so a search that dives do
+      // not help loses at most 1/256 of its failures to them; a dive that finds a better solution sets it to 3 (a
+      // quarter of the failures to dives), and after each 128 dives in a row without one it goes from r to 2r + 1, back
+      // to 255. From the root, a dive first fixes a random part of the decision variables (those of the branching
+      // groups, else all) to their values in the best solution, as decisions, then searches on for `lns_fails`
+      // failures. Its nogoods are learnt under those decisions, so they hold everywhere; a proof still needs a conflict
+      // at the root. The part fixed adapts: more when a dive runs out of failures (its neighbourhood is too large to
+      // search), less when a nogood refutes its fixings (the neighbourhood is exhausted).
       constexpr void begin_segment()
       {
-        if (!lns_ || incumbent_.empty() || dive_ratio_ * dive_spent_ > stats_.fails - dive_spent_) {
+        if (!lns_ || incumbent_.empty() || dive_ratio_ * dive_spent_ > stats_.fails - share_start_ - dive_spent_) {
           return;
         }
         diving_     = true;
@@ -563,8 +565,10 @@ namespace logical::csp {
       // Ends the dive (`refuted` when a nogood undid one of its fixings), back to the root.
       constexpr void end_dive(bool refuted)
       {
-        diving_      = false;
-        dive_spent_ += stats_.fails - dive_start_;
+        diving_            = false;
+        dive_spent_       += stats_.fails - dive_start_;
+        stats_.dive_fails += stats_.fails - dive_start_;
+        const std::uint64_t ratio {dive_ratio_};
         if (dive_improved_) {
           dive_improved_ = false;
           stale_dives_   = 0;
@@ -573,6 +577,10 @@ namespace logical::csp {
         else if (++stale_dives_ == 128U) {
           stale_dives_ = 0;
           dive_ratio_  = std::min<std::uint64_t>((2U * dive_ratio_) + 1U, 255U);
+        }
+        if (dive_ratio_ != ratio) { // the share is counted from its last change
+          share_start_ = stats_.fails;
+          dive_spent_  = 0;
         }
         fix_rate_    = refuted ? std::max<std::uint64_t>(fix_rate_, 192U) - 64U : std::min<std::uint64_t>(fix_rate_ + 32U, 960U);
         undo_to_level(0); // not a restart: a dive begins right after one, so the Luby sequence goes on from there
@@ -833,9 +841,10 @@ namespace logical::csp {
       std::size_t                 dive_fixed_    {0};           // the frames that are fixings
       std::uint64_t               dive_start_    {0};           // the failures when the dive began
       std::uint64_t               dive_end_      {0};           // and when it ends
-      std::uint64_t               dive_spent_    {0};           // the failures spent in dives
+      std::uint64_t               share_start_   {0};           // the failures when the dives' share last changed
+      std::uint64_t               dive_spent_    {0};           // the failures spent in dives since then
       std::uint64_t               fix_rate_      {512};         // the part of the variables a dive fixes, in 1/1024
-      std::uint64_t               dive_ratio_    {3};           // the complete search's failures per dive failure
+      std::uint64_t               dive_ratio_    {255};         // the complete search's failures per dive failure
       std::uint64_t               stale_dives_   {0};           // dives in a row that found no better solution
       bool                        dive_improved_ {false};       // the dive found a better solution
     };

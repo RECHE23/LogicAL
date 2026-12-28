@@ -99,6 +99,28 @@ TEST(csp_lns_finds_and_proves_the_optimum)
   EXPECT_EQ(hard.objective, complete.objective);
 }
 
+TEST(csp_lns_shares_the_failures_by_the_dives_success)
+{
+  std::vector<item>  items;
+  const csp::model   m        {knapsack(items)};
+  const csp::result  complete {csp::solve(m, with_restarts(false))};
+  const csp::result  lns      {csp::solve(m, with_restarts(true))};
+  // Dives improve on the first solutions, so their share rises from 1/256 towards a quarter.
+  EXPECT(16U * lns.stats.dive_fails > lns.stats.fails);
+  EXPECT(4U * lns.stats.dive_fails < lns.stats.fails + (4U * with_restarts(true).lns_fails));
+  EXPECT_EQ(complete.stats.dive_fails, 0U);
+
+  // With the optimum as a floor, the first solution is optimal: no dive can improve on it, so dives keep their
+  // starting share, 1/256 of the failures (plus the last dive, which may overrun it).
+  std::vector<item>  floored;
+  csp::solve_options options {with_restarts(true)};
+  options.restart_scale = 1;
+  const csp::result stale    {csp::solve(knapsack(floored, complete.objective), options)};
+  EXPECT(stale.status == csp::status::optimal);
+  EXPECT(stale.stats.dives > 0U);
+  EXPECT(255U * stale.stats.dive_fails <= stale.stats.fails - stale.stats.dive_fails + (255U * options.lns_fails));
+}
+
 TEST(csp_lns_needs_restarts_and_learning)
 {
   std::vector<item>  items;

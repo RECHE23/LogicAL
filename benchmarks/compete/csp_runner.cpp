@@ -91,7 +91,7 @@ int main(int    argc,
   options.variables     = csp::variable_selection::dom_wdeg;
   options.restarts      = true;
   options.restart_scale = 100;
-  options.lns           = true; // 5 better, 1 worse (a proof past 60 s) of the 41 MiniZinc instances, the rest equal
+  options.lns           = true; // better solutions where the proof times out; see CHANGELOG and BENCHMARKS.md
   bool scale_given {false};
 
   try {
@@ -318,6 +318,7 @@ int main(int    argc,
       {"fails", std::to_string(stats.fails)},
       {"propagations", std::to_string(stats.propagations)},
       {"dives", std::to_string(stats.dives)},
+      {"dive_fails", std::to_string(stats.dive_fails)},
     });
     return 0;
   } catch (const std::exception& err) {

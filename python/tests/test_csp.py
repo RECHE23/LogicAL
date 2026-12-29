@@ -570,6 +570,9 @@ class TestAgainstCPSAT(unittest.TestCase):
                 theirs.Maximize(sum(c * y for c, y in zip(coefs, ys)))
             solver = cp_model.CpSolver()
             solver.parameters.num_workers = 1
+            # Its own SIGINT handler would leave SIG_DFL behind it (ortools/util/sigint.cc), and a later Ctrl-C test
+            # would end the process instead of raising KeyboardInterrupt.
+            solver.parameters.catch_sigint_signal = False
             status = solver.Solve(theirs)
             r = csp.solve(ours)
             feasible = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)

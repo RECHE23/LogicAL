@@ -13,6 +13,10 @@ on:
     - cron: '53 4 * * 0' # weekly, Sunday 04:53 UTC
   workflow_dispatch: {}
 
+# Read-only by default; publish and github-release raise their own (id-token, contents: write) and nothing else does.
+permissions:
+  contents: read
+
 jobs:
   # Guard: the tag must match the version declared in pyproject.toml.
   check-version:

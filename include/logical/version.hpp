@@ -19,13 +19,13 @@
 // NOLINTBEGIN(cppcoreguidelines-macro-usage,cppcoreguidelines-macro-to-enum): the family's norm Q12 asks for these
 // macros, which a preprocessor test can read; the constants below are defined from them.
 //! \brief The year of the version.
-#define LOGICAL_VERSION_MAJOR 2026
+#define LOGICAL_VERSION_MAJOR 2027
 //! \brief The month of the version, 1 to 12.
-#define LOGICAL_VERSION_MINOR 12
+#define LOGICAL_VERSION_MINOR 1
 //! \brief The release of the month, from 0.
-#define LOGICAL_VERSION_PATCH 6
+#define LOGICAL_VERSION_PATCH 0
 //! \brief The version, `"YEAR.MONTH.PATCH"`.
-#define LOGICAL_VERSION_STRING "2026.12.6"
+#define LOGICAL_VERSION_STRING "2027.1.0"
 // NOLINTEND(cppcoreguidelines-macro-usage,cppcoreguidelines-macro-to-enum)
 
 namespace logical {

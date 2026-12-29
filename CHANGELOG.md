@@ -7,6 +7,32 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Breaking
+
+- `logical::parse_error` moves to `<logical/core/parse_error.hpp>`: `<logical/core/error.hpp>` is now the header the
+  family shares (SciForge's `core/error.hpp`), with `logical::error` and its standard types. Code that includes
+  `core/error.hpp` for `parse_error` includes `core/parse_error.hpp` instead; the umbrella and layer headers include both.
+
+### Added
+
+- `logical::error`: every exception the library throws is one, and still the standard type it was
+  (`argument_error` a `std::invalid_argument`, `index_error` a `std::out_of_range`, `size_error`, `large_error`,
+  `state_error`, `run_error`), so `catch (const logical::error&)` takes them all and existing handlers still work. Only
+  `std::bad_alloc` and `std::system_error` pass as they are. `parse_error` is an `argument_error`.
+- Python: every exception LogicAL raises is a `logical.error` and the built-in type it was (`ValueError`, `TypeError`,
+  `IndexError`, `KeyError`, `OverflowError`, `RuntimeError`), the parse errors, `GroundingError`, `PrologError`,
+  `NegativeCycle` and `BudgetExhausted` included. `MemoryError` passes as it is.
+- `<logical/version.hpp>`, reached by `logical.hpp`: `LOGICAL_VERSION_MAJOR`, `_MINOR`, `_PATCH`, `_STRING`, the
+  constants `logical::version`, `version_year`, `version_month`, `version_patch`, and a clear error below C++20.
+- `make check-layers` (each header includes only the layers below its own) and `make stubtest` (the Python stubs
+  against the built modules), both in CI; `RELEASING.md`, with the correctness record.
+
+### Changed
+
+- `SECURITY.md` says which parts start threads (`race`, `sat::portfolio`, `asp::minimise_race`, `csp::portfolio`,
+  Python's `race`) and that their answers may vary from run to run.
+- The workflows are read-only by default: `release.yml` and `docs.yml` grant more only to the jobs that need it.
+
 ## 2027.1.0 — 2027-01-02
 
 Users of 2026.12.6 should upgrade: it has five defects that this release fixes (under Fixed). Python's

@@ -20,6 +20,16 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Added
 
+- MiniZinc library (`share/minizinc/logical`): `global_cardinality_low_up` adds to the library's counts the count of
+  the variables outside the cover and the sum of them all (the number of variables), so that each count is bounded by
+  what the others leave, as a native propagator's reasoning on the cardinalities does; with exact counts for some
+  values (rotating-workforce-scheduling's daily shifts), the library's counts alone left the rest of the variables
+  free to take them. `regular` and `regular_nfa` become chains of ternary tables (state, symbol, next state), domain
+  consistent, where the library's decomposition (an element on a linearised index) only bounds the index. Checked
+  against Gecode on 400 random models (every solution counted). Lab, 60 s on the 41 MiniZinc instances: 31 finished
+  instead of 29.5, 0.92x the time on the instances both finish; peacable_queens n7 proved (40.7 s), cable-tree-wiring
+  5.15 M instead of 7.23 M. With the model's search followed as written (Gecode's 8 failures), rws e-90-s-2 takes
+  0.07 s instead of 1.8 s; without the cardinality sum, no solution in 60 s either way.
 - `tools/mznc/Dockerfile` and `tools/mznc/build.sh`: the MiniZinc Challenge entry, `csp_runner` built statically with
   the flags of `make compete-build` (`-O3 -DNDEBUG`) and installed as MiniZinc's default solver in the Challenge image
   (`minizinc/mznc2026:latest`, linux/amd64; `MZNC_IMAGE` for the next one). The script fails unless the image's FD and

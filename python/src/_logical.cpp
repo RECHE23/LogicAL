@@ -5,6 +5,9 @@
 #include "binding.hpp"
 
 #include <string>
+#include <string_view>
+
+#include <logical/version.hpp>
 
 // A free-threaded CPython re-enables the GIL at import, with a warning alone, for a module that does not declare it
 // unused: SciForge before 2026.10.7 (no SCIFORGE_BINDING_NO_GIL) never declares it.
@@ -18,6 +21,9 @@
 #endif
 #define LOGICAL_BINDING_STRING(x)  #x
 #define LOGICAL_BINDING_EXPAND(x)  LOGICAL_BINDING_STRING(x)
+
+static_assert(std::string_view {LOGICAL_BINDING_EXPAND(LOGICAL_VERSION)} == logical::version,
+              "logical/version.hpp and pyproject.toml name different versions (make version-check)");
 
 namespace {
   // The version this extension was built as.

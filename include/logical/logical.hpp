@@ -14,5 +14,6 @@
 #include "logic/logic.hpp"
 #include "sat/sat.hpp"
 #include "sets/sets.hpp"
+#include "version.hpp"
 
 #endif // LOGICAL_LOGICAL_HPP

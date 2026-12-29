@@ -357,12 +357,16 @@ version-check:
 	 ini=$$(sed -nE 's/^__version__ = "([0-9][0-9.]*)"/\1/p' python/logical/__init__.py); \
 	 lit=$$(sed -nE 's/^project\([A-Za-z_]+ VERSION ([0-9][0-9.]*).*/\1/p' CMakeLists.txt); \
 	 msc=$$(sed -nE 's/^  "version": "([0-9][0-9.]*)",/\1/p' share/minizinc/solvers/logical.msc); \
+	 hpp=$$(sed -nE 's/.*std::string_view version \{"([0-9][0-9.]*)"\};/\1/p' include/logical/version.hpp); \
+	 parts=$$(sed -nE 's/.*version_(year|month|patch) +\{([0-9]+)\};.*/\2/p' include/logical/version.hpp | paste -sd.); \
 	 if [ -z "$$py" ]; then echo "version-check: no version found in pyproject.toml"; exit 1; fi; \
 	 if [ "$$py" != "$$ini" ]; then echo "version-check: DRIFT pyproject=$$py vs __init__=$$ini"; exit 1; fi; \
 	 if [ "$$py" != "$$msc" ]; then echo "version-check: DRIFT pyproject=$$py vs logical.msc=$$msc"; exit 1; fi; \
+	 if [ "$$py" != "$$hpp" ]; then echo "version-check: DRIFT pyproject=$$py vs version.hpp=$$hpp"; exit 1; fi; \
+	 if [ "$$py" != "$$parts" ]; then echo "version-check: DRIFT pyproject=$$py vs version.hpp's parts=$$parts"; exit 1; fi; \
 	 if [ -n "$$lit" ]; then echo "version-check: CMakeLists.txt hardcodes VERSION $$lit (must derive from pyproject.toml = $$py)"; exit 1; fi; \
 	 if ! grep -q 'file(READ.*pyproject\.toml' CMakeLists.txt; then echo "version-check: CMakeLists.txt must derive its version from pyproject.toml"; exit 1; fi; \
-	 echo "version-check: $$py (pyproject = __init__ = logical.msc = CMake-derived)"
+	 echo "version-check: $$py (pyproject = __init__ = logical.msc = version.hpp = CMake-derived)"
 
 # The version `make release` (SciForge's make/release.mk, below) writes.
 release-bump:
@@ -370,6 +374,10 @@ release-bump:
 	@sed -i.bak -E "s/^version = \".*\"/version = \"$(VERSION)\"/" pyproject.toml && rm -f pyproject.toml.bak
 	@sed -i.bak -E "s/^__version__ = \".*\"/__version__ = \"$(VERSION)\"/" python/logical/__init__.py && rm -f python/logical/__init__.py.bak
 	@sed -i.bak -E "s/^  \"version\": \".*\",/  \"version\": \"$(VERSION)\",/" share/minizinc/solvers/logical.msc && rm -f share/minizinc/solvers/logical.msc.bak
+	@y=$$(echo "$(VERSION)" | cut -d. -f1); mo=$$(echo "$(VERSION)" | cut -d. -f2); pa=$$(echo "$(VERSION)" | cut -d. -f3); \
+	 sed -i.bak -E -e "s/(version \{)\"[^\"]*\"/\1\"$(VERSION)\"/" -e "s/(version_year +\{)[0-9]+/\1$$y/" \
+	   -e "s/(version_month +\{)[0-9]+/\1$$mo/" -e "s/(version_patch +\{)[0-9]+/\1$$pa/" include/logical/version.hpp \
+	 && rm -f include/logical/version.hpp.bak
 
 install:
 	$(PYTHON) -m pip install .
@@ -390,7 +398,7 @@ QUALITY_RELEASE  := fuzz-long
 
 # The calendar release every SciForge project cuts (the sibling checkout's make/release.mk): CHANGELOG.md's
 # Unreleased section becomes the release's, CI green on the commit tagged.
-RELEASE_FILES      := pyproject.toml python/logical/__init__.py share/minizinc/solvers/logical.msc
+RELEASE_FILES      := pyproject.toml python/logical/__init__.py share/minizinc/solvers/logical.msc include/logical/version.hpp
 RELEASE_CI         := ci.yml
 # ci.yml's paths-ignore: a HEAD changed in those paths alone is judged by ci.yml's run before it.
 RELEASE_CI_IGNORED := *.md docs/*

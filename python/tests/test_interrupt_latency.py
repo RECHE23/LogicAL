@@ -116,9 +116,17 @@ class TestInterruptLatency(unittest.TestCase):
         for _ in range(1500):
             m.add(sum(rng.choice([1, 2, 3]) * x for x in rng.sample(xs, 12)) <= 20)
 
+        # Better solutions a few decisions apart, each of which once started a new slice. The budget ends the search
+        # in seconds, so that a regression fails rather than hangs.
+        better = csp.Model()
+        digits = better.int_vars(5, 0, 59)
+        better.add(digits[3] + digits[4] <= 100)
+        better.maximize(sum(d * 60**(4 - i) for i, d in enumerate(digits)))
+
         for name, search in (("solve", lambda: csp.solve(m)),
                              ("solve, max_nodes", lambda: csp.solve(m, max_nodes=600_000)),
-                             ("solve_all", lambda: next(csp.solve_all(m), None))):
+                             ("solve_all", lambda: next(csp.solve_all(m), None)),
+                             ("solve, better solutions", lambda: csp.solve(better, max_nodes=400_000))):
             with self.subTest(name):
                 sent = []
 
@@ -134,6 +142,21 @@ class TestInterruptLatency(unittest.TestCase):
                 latency_ms = (time.perf_counter() - sent[0]) * 1000
                 presser.join()
                 self.assertLess(latency_ms, LATENCY_LIMIT_MS)
+
+    def test_csp_interrupt_of_a_small_model_with_an_objective(self):
+        """Model.interrupt() from another thread stops the search of four variables and an objective, once searched with
+        the GIL held, which the thread needs; timed from the start for that reason."""
+        m = csp.Model()
+        four = m.int_vars(4, 0, 60)
+        m.maximize(sum(d * 61**(3 - i) for i, d in enumerate(four)))
+        timer = threading.Timer(0.2, m.interrupt)
+        start = time.perf_counter()
+        timer.start()
+        r = csp.solve(m, max_nodes=400_000)  # a bound, so that a regression fails rather than hangs
+        elapsed = time.perf_counter() - start
+        timer.join()
+        self.assertEqual(r.status, "satisfiable")
+        self.assertLess(elapsed, 0.2 + LATENCY_LIMIT_MS / 1000)
 
     def test_logic_interrupt_latency_naive_reverse(self):
         """Test logic engine interrupt latency on naive reverse query."""

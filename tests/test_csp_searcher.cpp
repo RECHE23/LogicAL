@@ -157,6 +157,25 @@ TEST(csp_searcher_each_solution)
   EXPECT_EQ(t.best().value(x), 0);
 }
 
+TEST(csp_searcher_slice_bounds_an_optimisation)
+{
+  // A better solution comes every few decisions: a call still makes at most the decisions of its slice.
+  csp::model       m;
+  std::vector<var> x;
+  for (int i {0}; i < 5; ++i) {
+    x.push_back(m.int_var(0, 9));
+  }
+  m.add(x[3] + x[4] <= 12);
+  m.maximize((x[0] * 10000) + (x[1] * 1000) + (x[2] * 100) + (x[3] * 10) + x[4]);
+  csp::searcher s {m};
+  for (int call {0}; call < 50 && !s.finished(); ++call) {
+    const std::uint64_t before {s.stats().nodes};
+    (void)s.run(100);
+    EXPECT(s.stats().nodes - before <= 100U);
+  }
+  EXPECT(s.best().stats.solutions > 1U);
+}
+
 TEST(csp_searcher_pauses_and_limits)
 {
   // A satisfaction search paused before any solution, then finished.

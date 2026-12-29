@@ -7,18 +7,10 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
-### Fixed
-
-- **Python `csp.solve_all` no longer ends before the last solution**: after 32 768 decisions without a new solution, the
-  iterator stopped as if every solution had been listed, with no error (it could list none of a satisfiable model).
-  Since 2026.12.1. `csp.solve` and the C++ library were right.
-- **Ctrl-C stops Python's `csp.solve` and `csp.solve_all` at their next decision** (L-40): it was looked for every
-  32 768 decisions, and never before the end of a search with `max_nodes` (22.9 s on 40 variables and 1 500 linear
-  constraints, now 7 ms). The search runs on a thread of its own after its first 64 decisions.
-
 ## 2027.1.0 — 2027-01-02
 
-Users of 2026.12.6 should upgrade: it has four defects that this release fixes (under Fixed). `times` can make
+Users of 2026.12.6 should upgrade: it has five defects that this release fixes (under Fixed). Python's
+`csp.solve_all` can end before the last solution without a word, or list none of a satisfiable model. `times` can make
 `csp::solve` report a worse optimum as optimal, or a satisfiable model as unsatisfiable. `table` can accept a false
 solution when one variable fills several of its columns, or is made equal to another by `x == y`. A thread refused by the
 system after the first ends the process in `race`, `sat::portfolio`, `asp::minimise_race` and Python's
@@ -90,6 +82,18 @@ sets.
 
 ### Fixed
 
+- **Python `csp.solve_all` no longer ends before the last solution**: after 32 768 decisions without a new solution, the
+  iterator stopped as if every solution had been listed, with no error (it could list none of a satisfiable model).
+  Since 2026.12.1. `csp.solve` and the C++ library were right. Each solution found is handed over before the search
+  for the next one goes on, however long that search.
+- **Ctrl-C stops Python's `csp.solve` and `csp.solve_all` at their next decision** (L-40, L-43, L-44): it was looked
+  for every 32 768 decisions, and never before the end of a search with `max_nodes` (22.9 s on 40 variables and 1 500
+  linear constraints, now 7 ms). The search runs on a thread of its own after its first 64 decisions. An optimisation
+  whose better solutions come a few decisions apart was deaf to it until its end: `searcher::run(slice_nodes)` gave
+  each better solution a new slice, so that a call could make any number of decisions (it now makes at most
+  `slice_nodes`, as documented; a `csp::portfolio` member shares its bound on time again). A model of at most four
+  variables and no constraint was searched with the GIL held even with an objective, deaf to Ctrl-C and to
+  `Model.interrupt()`; with an objective it now releases it.
 - `csp_runner` without `-f` (the MiniZinc Challenge's FD class, whose entries must follow the model's search
   strategy) only put the annotations' variables first, under dom/wdeg, the smallest value and saved phases: it now
   follows the annotations as written (their variable and value orders, then its own search on the variables they

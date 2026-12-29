@@ -490,7 +490,7 @@ def _solutions(model, enumeration, limit):
         for raw in batch:
             yield _solution(model, raw)
         produced += len(batch)
-        if len(batch) < wanted:
+        if not batch:  # a short batch hands over what was found; only an empty one ends the search
             return
 
 

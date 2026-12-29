@@ -421,12 +421,13 @@ namespace logical_binding {
 
     /*!
      * Whether a search over this model runs without the GIL: always, but for a model of a few variables with no
-     * constraint (whose enumeration hands out a solution every microsecond or so). A search of a dozen variables can
+     * constraint nor objective (whose enumeration hands out a solution every microsecond or so; an objective can order
+     * all of their assignments). A search of a dozen variables can
      * take hours, and an interrupt() from another thread needs the GIL to be heard.
      */
     bool releases_gil_searching(const lc::model& m) noexcept
     {
-      return m.var_count() > 4 || !m.constraints().empty();
+      return m.var_count() > 4 || !m.constraints().empty() || m.has_objective();
     }
 
     ref new_status(lc::status s)
@@ -588,7 +589,8 @@ namespace logical_binding {
                         });
     }
 
-    //! The next `count` solutions at most: fewer when the search ends (exhausted, a budget spent, interrupted).
+    //! The next `count` solutions at most: fewer when the search ends (exhausted, a budget spent, interrupted) or when
+    //! the next would need a long search, which waits for the next call; none only once the search has ended.
     PyObject* enumeration_take(enumeration_box& self,
                                PyObject       * count)
     {
@@ -604,6 +606,9 @@ namespace logical_binding {
                             lc::status status {without_gil(self.release, [&] { return self.search.next_solution(first_nodes, &model_box_ref.interrupted); })};
                             if (status == lc::status::unknown && !self.search.finished()) {
                               check_signals();
+                              if (PyList_Size(batch.get()) > 0 && !model_box_ref.interrupted.load(std::memory_order_acquire)) {
+                                break; // the solutions found are handed over before a long search for the next one
+                              }
                               status = interruptible(self.release, [&](logical::stop_flag stop) {
                                                        return self.search.next_solution(lc::unlimited, stop);
                                                      }, &model_box_ref.interrupted);

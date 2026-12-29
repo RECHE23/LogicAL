@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "../core/error.hpp"
+#include "../core/parse_error.hpp"
 #include "../core/hash.hpp"
 #include "domain.hpp"
 #include "model.hpp"
@@ -2092,7 +2093,7 @@ namespace logical::csp {
       std::int64_t val {elem.constant};
       if (elem.is_var) {
         if (elem.variable.id >= values.size()) {
-          throw std::out_of_range("logical::csp::format_flatzinc_solution: variable index out of range");
+          throw index_error("logical::csp::format_flatzinc_solution: variable index out of range");
         }
         val = values[elem.variable.id];
       }

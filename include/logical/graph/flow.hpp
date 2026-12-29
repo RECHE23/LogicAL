@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "basic_graph.hpp"
 
 namespace logical::graph {
@@ -138,7 +139,7 @@ namespace logical::graph {
       {
         const char* const msg {"logical::graph::max_flow: the flow's value exceeds std::int64_t"};
         if (!excess_hi.empty() && excess_hi[sink] != 0) {
-          throw std::out_of_range(msg);
+          throw index_error(msg);
         }
         const std::uint64_t third {excess_lo[sink] / std::uint64_t {3}};
         const auto          part  {static_cast<std::int64_t>(third)};
@@ -790,7 +791,7 @@ namespace logical::graph {
     g.check_vertex(source);
     g.check_vertex(sink);
     if (source == sink) {
-      throw std::invalid_argument("logical::graph::max_flow: the source is the sink");
+      throw argument_error("logical::graph::max_flow: the source is the sink");
     }
     const std::vector<edge>& edges {g.edges()};
     const std::size_t        n_sz  {g.vertex_count()};
@@ -803,7 +804,7 @@ namespace logical::graph {
     }
     for (const edge& e : edges) {
       if (e.weight < 0) {
-        throw std::invalid_argument("logical::graph::max_flow: a capacity is negative");
+        throw argument_error("logical::graph::max_flow: a capacity is negative");
       }
       if constexpr (Directed) {
         if (e.source != e.target && e.weight > 0) {

@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "cnf.hpp"
 #include "literal.hpp"
 
@@ -107,17 +108,17 @@ namespace logical::sat {
         i        = 1;
       }
       if (i == token.size()) {
-        throw std::invalid_argument(dimacs_message("expected an integer", line));
+        throw argument_error(dimacs_message("expected an integer", line));
       }
       std::int64_t value {0};
       for (; i < token.size(); ++i) {
         const char c {token[i]};
         if (c < '0' || c > '9') {
-          throw std::invalid_argument(dimacs_message("expected an integer", line));
+          throw argument_error(dimacs_message("expected an integer", line));
         }
         value = (value * 10) + (c - '0');
         if (value > limit) {
-          throw std::invalid_argument(dimacs_message("integer out of range", line));
+          throw argument_error(dimacs_message("integer out of range", line));
         }
       }
       return negative ? -value : value;
@@ -166,22 +167,22 @@ namespace logical::sat {
       }
       if (words[0] == "p") {
         if (header_seen) {
-          throw std::invalid_argument(detail::dimacs_message("second header", line_number));
+          throw argument_error(detail::dimacs_message("second header", line_number));
         }
         if (words.size() != 4 || words[1] != "cnf") {
-          throw std::invalid_argument(detail::dimacs_message("malformed header, expected 'p cnf <variables> <clauses>'", line_number));
+          throw argument_error(detail::dimacs_message("malformed header, expected 'p cnf <variables> <clauses>'", line_number));
         }
         declared_vars    = detail::parse_integer(words[2], max_variables, line_number);
         declared_clauses = detail::parse_integer(words[3], clause_limit, line_number);
         if (declared_vars < 0 || declared_clauses < 0) {
-          throw std::invalid_argument(detail::dimacs_message("negative count in header", line_number));
+          throw argument_error(detail::dimacs_message("negative count in header", line_number));
         }
         formula     = cnf {static_cast<std::uint32_t>(declared_vars)};
         header_seen = true;
         continue;
       }
       if (!header_seen) {
-        throw std::invalid_argument(detail::dimacs_message("clause before the 'p cnf' header", line_number));
+        throw argument_error(detail::dimacs_message("clause before the 'p cnf' header", line_number));
       }
       for (const std::string_view word : words) {
         const std::int64_t value {detail::parse_integer(word, max_variables, line_number)};
@@ -192,20 +193,20 @@ namespace logical::sat {
           continue;
         }
         if (value > declared_vars || -value > declared_vars) {
-          throw std::invalid_argument(detail::dimacs_message("literal names a variable above the header's count", line_number));
+          throw argument_error(detail::dimacs_message("literal names a variable above the header's count", line_number));
         }
         current.push_back(literal::from_dimacs(value));
         clause_open = true;
       }
     }
     if (!header_seen) {
-      throw std::invalid_argument(detail::dimacs_message("no 'p cnf' header", line_number));
+      throw argument_error(detail::dimacs_message("no 'p cnf' header", line_number));
     }
     if (clause_open) {
-      throw std::invalid_argument(detail::dimacs_message("last clause not terminated by 0", line_number));
+      throw argument_error(detail::dimacs_message("last clause not terminated by 0", line_number));
     }
     if (std::cmp_not_equal(formula.num_clauses(), declared_clauses)) {
-      throw std::invalid_argument(detail::dimacs_message("clause count differs from the header's", line_number));
+      throw argument_error(detail::dimacs_message("clause count differs from the header's", line_number));
     }
     return formula;
   }

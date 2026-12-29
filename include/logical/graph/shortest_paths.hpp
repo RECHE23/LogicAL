@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "basic_graph.hpp"
 #include "traversal.hpp"
 
@@ -60,7 +61,7 @@ namespace logical::graph {
     {
       for (std::size_t v {0}; v < reached.size(); ++v) {
         if (too_far[v] && !reached[v]) {
-          throw std::out_of_range(what);
+          throw index_error(what);
         }
       }
     }
@@ -153,10 +154,10 @@ namespace logical::graph {
                                                              std::uint32_t         target)
   {
     if (target >= paths.distance.size()) {
-      throw std::out_of_range("logical::graph::path_to: not a vertex of the graph");
+      throw index_error("logical::graph::path_to: not a vertex of the graph");
     }
     if (paths.reached.size() != paths.distance.size() || paths.parent.size() != paths.distance.size()) {
-      throw std::invalid_argument("logical::graph::path_to: one parent and one reached flag per vertex are needed");
+      throw argument_error("logical::graph::path_to: one parent and one reached flag per vertex are needed");
     }
     std::vector<std::uint32_t> path;
     if (!paths.reached[target]) {
@@ -164,7 +165,7 @@ namespace logical::graph {
     }
     for (std::uint32_t v {target}; v != no_vertex; v = paths.parent[v]) {
       if (path.size() == paths.distance.size()) {
-        throw std::invalid_argument("logical::graph::path_to: the predecessors form a cycle");
+        throw argument_error("logical::graph::path_to: the predecessors form a cycle");
       }
       path.push_back(v);
     }
@@ -206,7 +207,7 @@ namespace logical::graph {
     g.check_vertex(source);
     for (const edge& e : g.edges()) {
       if (e.weight < 0) {
-        throw std::invalid_argument("logical::graph::dijkstra: a weight is negative");
+        throw argument_error("logical::graph::dijkstra: a weight is negative");
       }
     }
     const std::size_t          n       {g.vertex_count()};
@@ -382,7 +383,7 @@ namespace logical::graph {
     {
       check(i, j);
       if (negative_cycle) {
-        throw std::invalid_argument("logical::graph::distance_matrix::path: the graph has a negative cycle");
+        throw argument_error("logical::graph::distance_matrix::path: the graph has a negative cycle");
       }
       std::vector<std::uint32_t> vertices;
       if (!reachable[(i * vertex_count) + j]) {
@@ -401,7 +402,7 @@ namespace logical::graph {
                          std::uint32_t j) const
     {
       if (i >= vertex_count || j >= vertex_count) {
-        throw std::out_of_range("logical::graph::distance_matrix: not a vertex of the graph");
+        throw index_error("logical::graph::distance_matrix: not a vertex of the graph");
       }
     }
   };

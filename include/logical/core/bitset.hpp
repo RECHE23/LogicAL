@@ -17,6 +17,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "error.hpp"
+
 namespace logical {
 
   /*!
@@ -251,7 +253,7 @@ namespace logical {
     [[nodiscard]] static constexpr std::size_t word_count(std::size_t size)
     {
       if (size > npos - word_bits) {
-        throw std::length_error("logical::dynamic_bitset: size too large");
+        throw size_error("logical::dynamic_bitset: size too large");
       }
       return (size + word_bits - 1) / word_bits;
     }
@@ -285,14 +287,14 @@ namespace logical {
     constexpr void check_index(std::size_t i) const
     {
       if (i >= size_) {
-        throw std::out_of_range("logical::dynamic_bitset: index out of range");
+        throw index_error("logical::dynamic_bitset: index out of range");
       }
     }
 
     constexpr void check_same_size(const dynamic_bitset& other) const
     {
       if (other.size_ != size_) {
-        throw std::invalid_argument("logical::dynamic_bitset: operands of different sizes");
+        throw argument_error("logical::dynamic_bitset: operands of different sizes");
       }
     }
 

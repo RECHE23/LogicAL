@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "../core/hash.hpp"
 
 namespace logical::logic {
@@ -207,7 +208,7 @@ namespace logical::logic {
     [[nodiscard]] constexpr const std::string& name(symbol_id id) const
     {
       if (id >= names_.size()) {
-        throw std::out_of_range("logical::logic::symbol_table: no such symbol");
+        throw index_error("logical::logic::symbol_table: no such symbol");
       }
       return names_[id];
     }
@@ -374,7 +375,7 @@ namespace logical::logic {
     {
       check_symbol(functor);
       if (args.empty()) {
-        throw std::invalid_argument("logical::logic::term_store: a compound term needs an argument");
+        throw argument_error("logical::logic::term_store: a compound term needs an argument");
       }
       for (const term_id a : args) {
         check_term(a);
@@ -427,7 +428,7 @@ namespace logical::logic {
     constexpr void truncate(const mark& m)
     {
       if (m.cells > cells_.size() || m.args > args_.size()) {
-        throw std::out_of_range("logical::logic::term_store: truncation past the end");
+        throw index_error("logical::logic::term_store: truncation past the end");
       }
       cells_.resize(m.cells);
       args_.resize(m.args);
@@ -471,7 +472,7 @@ namespace logical::logic {
     {
       const cell& c {cell_of(t)};
       if (c.kind == term_kind::integer) {
-        throw std::invalid_argument("logical::logic::term_store: an integer has no symbol");
+        throw argument_error("logical::logic::term_store: an integer has no symbol");
       }
       return c.symbol;
     }
@@ -502,10 +503,10 @@ namespace logical::logic {
     {
       const cell& c {cell_of(t)};
       if (c.kind != term_kind::compound) {
-        throw std::invalid_argument("logical::logic::term_store: not a compound term");
+        throw argument_error("logical::logic::term_store: not a compound term");
       }
       if (i >= c.arity) {
-        throw std::out_of_range("logical::logic::term_store: argument index out of range");
+        throw index_error("logical::logic::term_store: argument index out of range");
       }
       return args_[c.args + i];
     }
@@ -527,7 +528,7 @@ namespace logical::logic {
     {
       const cell& c {cell_of(t)};
       if (c.kind != term_kind::integer) {
-        throw std::invalid_argument("logical::logic::term_store: not an integer");
+        throw argument_error("logical::logic::term_store: not an integer");
       }
       return c.value;
     }
@@ -679,7 +680,7 @@ namespace logical::logic {
                                const mark& to)
     {
       if (from.cells > to.cells || from.args > to.args || to.cells > cells_.size() || to.args > args_.size()) {
-        throw std::out_of_range("logical::logic::term_store: bad block");
+        throw index_error("logical::logic::term_store: bad block");
       }
       const auto        cell_offset {static_cast<term_id>(cells_.size() - from.cells)};
       const auto        arg_offset  {static_cast<std::uint32_t>(args_.size() - from.args)};
@@ -727,7 +728,7 @@ namespace logical::logic {
     constexpr void check_term(term_id t) const
     {
       if (t >= cells_.size()) {
-        throw std::out_of_range("logical::logic::term_store: no such term");
+        throw index_error("logical::logic::term_store: no such term");
       }
     }
 
@@ -769,7 +770,7 @@ namespace logical::logic {
     constexpr void check_symbol(symbol_id s) const
     {
       if (s >= symbols_.size()) {
-        throw std::out_of_range("logical::logic::term_store: no such symbol");
+        throw index_error("logical::logic::term_store: no such symbol");
       }
     }
 
@@ -839,7 +840,7 @@ namespace logical::logic {
         value_.resize(static_cast<std::size_t>(v) + 1 + (value_.size() / 2), no_id);
       }
       if (value_[v] != no_id) {
-        throw std::invalid_argument("logical::logic::bindings: variable already bound");
+        throw argument_error("logical::logic::bindings: variable already bound");
       }
       value_[v] = t;
       trail_.push_back(v);
@@ -858,7 +859,7 @@ namespace logical::logic {
     constexpr void undo(std::size_t size)
     {
       if (size > trail_.size()) {
-        throw std::out_of_range("logical::logic::bindings: undo past the trail");
+        throw index_error("logical::logic::bindings: undo past the trail");
       }
       while (trail_.size() > size) {
         value_[trail_.back()] = no_id;

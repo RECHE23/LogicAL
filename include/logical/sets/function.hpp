@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "finite_set.hpp"
 #include "relation.hpp"
 
@@ -47,7 +48,7 @@ namespace logical::sets {
       check_size(images_.size());
       for (const element y : images_) {
         if (y >= codomain_) {
-          throw std::out_of_range("logical::sets::function: image outside the codomain");
+          throw index_error("logical::sets::function: image outside the codomain");
         }
       }
     }
@@ -73,7 +74,7 @@ namespace logical::sets {
     [[nodiscard]] static constexpr function from_relation(const relation& r)
     {
       if (!r.is_function()) {
-        throw std::invalid_argument("logical::sets::function::from_relation: not a total function");
+        throw argument_error("logical::sets::function::from_relation: not a total function");
       }
       std::vector<element> images(r.source_size());
       for (std::size_t x {0}; x < images.size(); ++x) {
@@ -117,7 +118,7 @@ namespace logical::sets {
     [[nodiscard]] constexpr element operator()(element x) const
     {
       if (x >= images_.size()) {
-        throw std::out_of_range("logical::sets::function: element outside the domain");
+        throw index_error("logical::sets::function: element outside the domain");
       }
       return images_[x];
     }
@@ -129,7 +130,7 @@ namespace logical::sets {
     [[nodiscard]] constexpr finite_set image(const finite_set& s) const
     {
       if (s.universe_size() != images_.size()) {
-        throw std::invalid_argument("logical::sets::function::image: set not over the domain");
+        throw argument_error("logical::sets::function::image: set not over the domain");
       }
       finite_set out {codomain_};
       for (const element x : s) {
@@ -145,7 +146,7 @@ namespace logical::sets {
     [[nodiscard]] constexpr finite_set preimage(const finite_set& s) const
     {
       if (s.universe_size() != codomain_) {
-        throw std::invalid_argument("logical::sets::function::preimage: set not over the codomain");
+        throw argument_error("logical::sets::function::preimage: set not over the codomain");
       }
       finite_set out {images_.size()};
       for (std::size_t x {0}; x < images_.size(); ++x) {
@@ -198,7 +199,7 @@ namespace logical::sets {
     static constexpr void check_size(std::size_t n)
     {
       if (n > max_universe) {
-        throw std::length_error("logical::sets::function: universe too large");
+        throw size_error("logical::sets::function: universe too large");
       }
     }
 
@@ -214,7 +215,7 @@ namespace logical::sets {
                                            const function& g)
   {
     if (f.codomain_size() != g.domain_size()) {
-      throw std::invalid_argument("logical::sets::compose: the first function's codomain is not the second's domain");
+      throw argument_error("logical::sets::compose: the first function's codomain is not the second's domain");
     }
     std::vector<element> images(f.domain_size());
     for (std::size_t x {0}; x < images.size(); ++x) {
@@ -230,7 +231,7 @@ namespace logical::sets {
   [[nodiscard]] constexpr function inverse(const function& f)
   {
     if (!f.is_bijective()) {
-      throw std::invalid_argument("logical::sets::inverse: not a bijection");
+      throw argument_error("logical::sets::inverse: not a bijection");
     }
     std::vector<element> images(f.codomain_size());
     for (std::size_t x {0}; x < f.domain_size(); ++x) {
@@ -246,7 +247,7 @@ namespace logical::sets {
   [[nodiscard]] constexpr std::vector<element> fixed_points(const function& f)
   {
     if (f.domain_size() != f.codomain_size()) {
-      throw std::invalid_argument("logical::sets::fixed_points: domain and codomain differ");
+      throw argument_error("logical::sets::fixed_points: domain and codomain differ");
     }
     std::vector<element> out;
     for (std::size_t x {0}; x < f.domain_size(); ++x) {
@@ -265,7 +266,7 @@ namespace logical::sets {
   [[nodiscard]] constexpr std::vector<std::vector<element>> cycles(const function& f)
   {
     if (!f.is_permutation()) {
-      throw std::invalid_argument("logical::sets::cycles: not a permutation");
+      throw argument_error("logical::sets::cycles: not a permutation");
     }
     std::vector<std::vector<element>> out;
     finite_set                        seen {f.domain_size()};

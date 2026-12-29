@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "../core/budget.hpp"
+#include "../core/error.hpp"
 #include "../core/random.hpp"
 #include "../core/stop.hpp"
 #include "domain.hpp"
@@ -128,7 +129,7 @@ namespace logical::csp {
     [[nodiscard]] constexpr std::int64_t value(var x) const
     {
       if (x.id >= values.size()) {
-        throw std::out_of_range("logical::csp::result::value: no solution, or not a variable of the model");
+        throw index_error("logical::csp::result::value: no solution, or not a variable of the model");
       }
       return values[x.id];
     }
@@ -198,10 +199,10 @@ namespace logical::csp {
           lns_ {options.lns && learning_ && restarts_} // a dive leaves the complete search its nogoods only
       {
         if (options.restart_scale == 0) {
-          throw std::invalid_argument("logical::csp: restart_scale must be positive");
+          throw argument_error("logical::csp: restart_scale must be positive");
         }
         if (options.lns_fails == 0) {
-          throw std::invalid_argument("logical::csp: lns_fails must be positive");
+          throw argument_error("logical::csp: lns_fails must be positive");
         }
         const std::size_t n_vars {engine_.domains().var_count()};
         uses_activity_ = options_.variables == variable_selection::dom_wdeg;
@@ -209,7 +210,7 @@ namespace logical::csp {
           uses_activity_ = uses_activity_ || bg.variables == variable_selection::dom_wdeg;
           for (const var v : bg.vars) {
             if (v.id >= n_vars) {
-              throw std::out_of_range("logical::csp: branch_group variable out of range");
+              throw index_error("logical::csp: branch_group variable out of range");
             }
           }
         }
@@ -1059,7 +1060,7 @@ namespace logical::csp {
                               const std::vector<std::int64_t>& values = {})
     {
       if (!values.empty() && values.size() != var_count_) {
-        throw std::invalid_argument("logical::csp::searcher::improve_on: one value per variable");
+        throw argument_error("logical::csp::searcher::improve_on: one value per variable");
       }
       if (!has_objective_ || finished_ || (bounded_ && (maximizing_ ? objective <= bound_ : objective >= bound_))) {
         return;
@@ -1108,7 +1109,7 @@ namespace logical::csp {
                            const char* message) const
     {
       if (goal_ != goal) {
-        throw std::invalid_argument(message);
+        throw argument_error(message);
       }
     }
 

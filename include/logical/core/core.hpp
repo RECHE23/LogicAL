@@ -12,6 +12,7 @@
 #include "budget.hpp"
 #include "components.hpp"
 #include "error.hpp"
+#include "parse_error.hpp"
 #include "freeze.hpp"
 #include "hash.hpp"
 #include "random.hpp"

@@ -16,6 +16,7 @@
 #ifndef LOGICAL_ASP_SOLVE_HPP
 #define LOGICAL_ASP_SOLVE_HPP
 
+#include "../core/error.hpp"
 #include "../core/stop.hpp"
 #include "../graph/basic_graph.hpp"
 #include "../graph/traversal.hpp"
@@ -388,7 +389,7 @@ namespace logical::asp {
                                                std::uint64_t b)
     {
       if (b > std::numeric_limits<std::uint64_t>::max() / 4 || a > (std::numeric_limits<std::uint64_t>::max() / 4) - b) {
-        throw std::overflow_error("logical::asp: aggregate or objective weights too large");
+        throw large_error("logical::asp: aggregate or objective weights too large");
       }
       return a + b;
     }
@@ -767,7 +768,7 @@ namespace logical::asp {
                                std::uint32_t k)
     {
       if ((k & 1023U) == 1023U && stop_requested(stop)) {
-        throw std::runtime_error("logical::asp: translation stopped");
+        throw run_error("logical::asp: translation stopped");
       }
     }
 
@@ -828,7 +829,7 @@ namespace logical::asp {
         for (const std::uint32_t h : program_.rules()[k].head) {
           for (const std::uint32_t p : through[k]) {
             if (p == h || (component_[h] != no_symbol && component_[h] == component_[p])) {
-              throw std::invalid_argument("logical::asp: an aggregate or conditional literal in a positive cycle is not supported yet");
+              throw argument_error("logical::asp: an aggregate or conditional literal in a positive cycle is not supported yet");
             }
           }
         }
@@ -868,7 +869,7 @@ namespace logical::asp {
         for (std::size_t i {0}; i < r.head.size(); ++i) {
           for (std::size_t j {i + 1}; j < r.head.size(); ++j) {
             if (component_[r.head[i]] != no_symbol && component_[r.head[i]] == component_[r.head[j]]) {
-              throw std::invalid_argument("logical::asp: a disjunctive rule is not head-cycle-free");
+              throw argument_error("logical::asp: a disjunctive rule is not head-cycle-free");
             }
           }
         }

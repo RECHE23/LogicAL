@@ -24,6 +24,7 @@
 #include <thread>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "../core/race.hpp"
 #include "../core/stop.hpp"
 #include "cnf.hpp"
@@ -131,7 +132,7 @@ namespace logical::sat {
     explicit portfolio(const portfolio_options& options = {})
     {
       if (options.base.record_proof) {
-        throw std::logic_error("logical::sat::portfolio: a DRAT proof cannot follow shared clauses");
+        throw state_error("logical::sat::portfolio: a DRAT proof cannot follow shared clauses");
       }
       const std::size_t hardware {std::thread::hardware_concurrency()};
       const std::size_t count    {options.threads != 0 ? options.threads

@@ -53,6 +53,7 @@
 #include <vector>
 
 #include "../core/components.hpp"
+#include "../core/error.hpp"
 #include "../core/stop.hpp"
 
 namespace logical::logic {
@@ -194,7 +195,7 @@ namespace logical::logic {
     constexpr std::vector<tuple> query(std::size_t index)
     {
       if (index >= queries_.size()) {
-        throw std::out_of_range("logical::logic::datalog: no such query");
+        throw index_error("logical::logic::datalog: no such query");
       }
       return run_query(queries_[index]);
     }
@@ -655,7 +656,7 @@ namespace logical::logic {
 
     [[noreturn]] static void refuse(const std::string& why)
     {
-      throw std::invalid_argument("logical::logic::datalog: " + why);
+      throw argument_error("logical::logic::datalog: " + why);
     }
 
     [[nodiscard]] static constexpr bool is_builtin_name(std::string_view n,

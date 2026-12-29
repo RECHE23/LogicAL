@@ -17,6 +17,7 @@
 #define LOGICAL_ASP_SYNTAX_HPP
 
 #include "../core/error.hpp"
+#include "../core/parse_error.hpp"
 #include "../core/stop.hpp"
 #include "../core/text.hpp"
 #include "symbol.hpp"
@@ -48,7 +49,7 @@ namespace logical::asp {
                                                  const char* what)
     {
       if (size > std::numeric_limits<std::uint32_t>::max()) {
-        throw std::length_error(what);
+        throw size_error(what);
       }
       return static_cast<std::uint32_t>(size);
     }
@@ -584,7 +585,7 @@ namespace logical::asp {
     {
       for (std::uint64_t statements {0}; current_.kind != detail::token_kind::end; ++statements) {
         if ((statements & 1023U) == 1023U && stop_requested(stop)) {
-          throw std::runtime_error("logical::asp: parsing stopped");
+          throw run_error("logical::asp: parsing stopped");
         }
         statement();
       }

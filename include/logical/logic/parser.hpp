@@ -14,7 +14,7 @@
 #ifndef LOGICAL_LOGIC_PARSER_HPP
 #define LOGICAL_LOGIC_PARSER_HPP
 
-#include "../core/error.hpp"
+#include "../core/parse_error.hpp"
 #include "../core/text.hpp"
 #include "term.hpp"
 

@@ -21,6 +21,8 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
+
 namespace logical::graph {
 
   //! \brief The index that stands for "no vertex": an absent parent, an unmatched vertex.
@@ -64,7 +66,7 @@ namespace logical::graph {
     {
       if ((b > 0 && a > std::numeric_limits<std::int64_t>::max() - b)
           || (b < 0 && a < std::numeric_limits<std::int64_t>::min() - b)) {
-        throw std::out_of_range(what);
+        throw index_error(what);
       }
       return a + b;
     }
@@ -75,7 +77,7 @@ namespace logical::graph {
                                const char* what)
     {
       if (count >= no_vertex) {
-        throw std::length_error(what);
+        throw size_error(what);
       }
     }
 
@@ -123,7 +125,7 @@ namespace logical::graph {
       offsets_.assign(vertex_count + 1, 0);
       for (const edge& e : edges_) {
         if (e.source >= vertex_count || e.target >= vertex_count) {
-          throw std::out_of_range("logical::graph::basic_graph: an edge endpoint is not a vertex");
+          throw index_error("logical::graph::basic_graph: an edge endpoint is not a vertex");
         }
         ++offsets_[e.source + 1];
         if constexpr (!Directed) {
@@ -219,7 +221,7 @@ namespace logical::graph {
     constexpr void check_vertex(std::uint32_t v) const
     {
       if (v >= vertex_count()) {
-        throw std::out_of_range("logical::graph: not a vertex of the graph");
+        throw index_error("logical::graph: not a vertex of the graph");
       }
     }
 

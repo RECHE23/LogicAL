@@ -15,6 +15,7 @@
 #define LOGICAL_LOGIC_PROPOSITIONAL_HPP
 
 #include "../core/bitset.hpp"
+#include "../core/error.hpp"
 #include "parser.hpp"
 #include "term.hpp"
 
@@ -82,7 +83,7 @@ namespace logical::logic {
     [[nodiscard]] constexpr bool evaluate(const std::vector<bool>& assignment) const
     {
       if (assignment.size() != variable_count) {
-        throw std::invalid_argument("logical::logic::cnf: assignment of the wrong size");
+        throw argument_error("logical::logic::cnf: assignment of the wrong size");
       }
       for (const auto& clause : clauses) {
         bool satisfied {false};
@@ -124,7 +125,7 @@ namespace logical::logic {
       const std::int64_t wide {lit};
       const std::int64_t v    {wide < 0 ? -wide : wide};
       if (v == 0 || std::cmp_greater(v, variable_count)) {
-        throw std::invalid_argument("logical::logic::cnf: literal out of range");
+        throw argument_error("logical::logic::cnf: literal out of range");
       }
       return static_cast<std::uint32_t>(v);
     }
@@ -157,7 +158,7 @@ namespace logical::logic {
   constexpr std::uint64_t cnf::enumerate(bool stop_at_first) const
   {
     if (variable_count > 30) {
-      throw std::length_error("logical::logic::cnf: too many variables to enumerate");
+      throw size_error("logical::logic::cnf: too many variables to enumerate");
     }
     for (const auto& clause : clauses) {
       for (const std::int32_t lit : clause) {
@@ -225,7 +226,7 @@ namespace logical::logic {
     {
       const auto n {static_cast<std::uint32_t>(names_.size())};
       if (n > 30) {
-        throw std::length_error("logical::logic::formula: too many variables to enumerate");
+        throw size_error("logical::logic::formula: too many variables to enumerate");
       }
       const std::vector<std::uint32_t> order  {reachable()};
       std::vector<std::uint64_t>       word(nodes_.size(), 0);
@@ -289,7 +290,7 @@ namespace logical::logic {
     [[nodiscard]] static constexpr formula variable(std::string_view name)
     {
       if (!is_identifier(name)) {
-        throw std::invalid_argument("logical::logic::formula: invalid variable name");
+        throw argument_error("logical::logic::formula: invalid variable name");
       }
       formula f;
       f.root_ = f.make(prop_op::variable, f.names_.intern(name), 0);
@@ -359,7 +360,7 @@ namespace logical::logic {
     [[nodiscard]] constexpr const std::string& variable_name(std::size_t i) const
     {
       if (i >= names_.size()) {
-        throw std::out_of_range("logical::logic::formula: no such variable");
+        throw index_error("logical::logic::formula: no such variable");
       }
       return names_.name(static_cast<symbol_id>(i));
     }
@@ -402,7 +403,7 @@ namespace logical::logic {
     [[nodiscard]] constexpr bool evaluate(const std::vector<bool>& assignment) const
     {
       if (assignment.size() != names_.size()) {
-        throw std::invalid_argument("logical::logic::formula: assignment of the wrong size");
+        throw argument_error("logical::logic::formula: assignment of the wrong size");
       }
       std::vector<bool> value(nodes_.size(), false);
       for (const std::uint32_t k : reachable()) {
@@ -436,7 +437,7 @@ namespace logical::logic {
     [[nodiscard]] constexpr dynamic_bitset truth_table() const
     {
       if (names_.size() > 24) {
-        throw std::length_error("logical::logic::formula: too many variables for a truth table");
+        throw size_error("logical::logic::formula: too many variables for a truth table");
       }
       dynamic_bitset table(std::size_t {1} << names_.size());
       (void)scan(&table, false);
@@ -1173,7 +1174,7 @@ namespace logical::logic {
               if (normalise(c)) {
                 s.push_back(std::move(c));
                 if (s.size() > max_clauses) {
-                  throw std::length_error("logical::logic::formula: CNF too large");
+                  throw size_error("logical::logic::formula: CNF too large");
                 }
               }
             }
@@ -1182,7 +1183,7 @@ namespace logical::logic {
       }
       finish(s);
       if (s.size() > max_clauses) {
-        throw std::length_error("logical::logic::formula: CNF too large");
+        throw size_error("logical::logic::formula: CNF too large");
       }
       sets[k] = std::move(s);
     }

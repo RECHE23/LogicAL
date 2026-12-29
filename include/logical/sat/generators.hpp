@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "../core/random.hpp"
 #include "cnf.hpp"
 #include "encodings.hpp"
@@ -33,7 +34,7 @@ namespace logical::sat {
                                          std::uint32_t holes)
   {
     if (holes != 0 && pigeons > max_variables / holes) {
-      throw std::length_error("logical::sat::pigeonhole: too many variables");
+      throw size_error("logical::sat::pigeonhole: too many variables");
     }
     cnf                  formula {pigeons * holes};
     std::vector<literal> lits;
@@ -72,7 +73,7 @@ namespace logical::sat {
                                            std::uint64_t seed)
   {
     if (k == 0 || k > variables) {
-      throw std::invalid_argument("logical::sat::random_k_cnf: k must lie in [1, variables]");
+      throw argument_error("logical::sat::random_k_cnf: k must lie in [1, variables]");
     }
     cnf                  formula {variables};
     splitmix64           random  {seed};

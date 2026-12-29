@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "finite_set.hpp"
 
 namespace logical::sets {
@@ -37,7 +38,7 @@ namespace logical::sets {
                                                       const char  * what)
     {
       if (a > std::numeric_limits<std::uint64_t>::max() - b) {
-        throw std::overflow_error(what);
+        throw large_error(what);
       }
       return a + b;
     }
@@ -48,7 +49,7 @@ namespace logical::sets {
                                                       const char  * what)
     {
       if (a != 0 && b > std::numeric_limits<std::uint64_t>::max() / a) {
-        throw std::overflow_error(what);
+        throw large_error(what);
       }
       return a * b;
     }
@@ -58,7 +59,7 @@ namespace logical::sets {
                                   const char* what)
     {
       if (done) {
-        throw std::out_of_range(what);
+        throw index_error(what);
       }
     }
 
@@ -67,7 +68,7 @@ namespace logical::sets {
                                   const char* what)
     {
       if (n > max_universe) {
-        throw std::length_error(what);
+        throw size_error(what);
       }
     }
   } // namespace detail
@@ -147,7 +148,7 @@ namespace logical::sets {
     // From here 2 <= k < n. S(n, k) >= k^(n-k) >= 2^(n-k), and S(n, k) >= C(n, 2) for k < n: past either bound the
     // result cannot fit, which is said before the tables below are sized or the rows walked.
     if (n - k >= 64 || n > (std::uint64_t {1} << 33U)) {
-      throw std::overflow_error(overflow);
+      throw large_error(overflow);
     }
     if (k <= n - k) {
       // s[j] holds S(m, j) for j in [max(1, k + m - n), min(m, k)]; s[0] holds S(m, 0) while it is still read.
@@ -288,7 +289,7 @@ namespace logical::sets {
     [[nodiscard]] static constexpr std::size_t checked_size(std::size_t n)
     {
       if (n > 63) {
-        throw std::length_error("logical::sets::power_set_enumerator: universe larger than 63");
+        throw size_error("logical::sets::power_set_enumerator: universe larger than 63");
       }
       return n;
     }

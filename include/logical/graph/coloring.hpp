@@ -20,6 +20,7 @@
 #include <tuple>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "basic_graph.hpp"
 
 namespace logical::graph {
@@ -43,7 +44,7 @@ namespace logical::graph {
                                                   const std::vector<std::uint32_t>& color)
   {
     if (color.size() != g.vertex_count()) {
-      throw std::invalid_argument("logical::graph::is_proper_coloring: one colour per vertex is needed");
+      throw argument_error("logical::graph::is_proper_coloring: one colour per vertex is needed");
     }
     if (std::ranges::find(color, no_vertex) != color.end()) {
       return false;
@@ -60,7 +61,7 @@ namespace logical::graph {
     {
       for (const edge& e : g.edges()) {
         if (e.source == e.target) {
-          throw std::invalid_argument(what);
+          throw argument_error(what);
         }
       }
     }
@@ -80,12 +81,12 @@ namespace logical::graph {
     const std::size_t n {g.vertex_count()};
     detail::check_loopless(g, "logical::graph::greedy_coloring: a self-loop cannot be coloured");
     if (order.size() != n) {
-      throw std::invalid_argument("logical::graph::greedy_coloring: the order is not a permutation of the vertices");
+      throw argument_error("logical::graph::greedy_coloring: the order is not a permutation of the vertices");
     }
     coloring result {.color_count = 0, .color = std::vector<std::uint32_t>(n, no_vertex)};
     for (const std::uint32_t v : order) {
       if (v >= n || result.color[v] != no_vertex) {
-        throw std::invalid_argument("logical::graph::greedy_coloring: the order is not a permutation of the vertices");
+        throw argument_error("logical::graph::greedy_coloring: the order is not a permutation of the vertices");
       }
       result.color[v] = 0; // a placeholder: marks v as listed while its colour is found
       std::vector<bool> taken(g.degree(v) + 1, false);

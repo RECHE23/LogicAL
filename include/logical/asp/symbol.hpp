@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
+
 namespace logical::asp {
 
   //! \brief A ground term: an index into a `symbol_store`.
@@ -54,7 +56,7 @@ namespace logical::asp {
                                         std::size_t              k)
     {
       if (k >= bits.size()) {
-        throw std::out_of_range("logical::asp: no such atom");
+        throw index_error("logical::asp: no such atom");
       }
       return bits[k];
     }

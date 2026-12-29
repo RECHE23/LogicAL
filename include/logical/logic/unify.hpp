@@ -11,6 +11,7 @@
 #ifndef LOGICAL_LOGIC_UNIFY_HPP
 #define LOGICAL_LOGIC_UNIFY_HPP
 
+#include "../core/error.hpp"
 #include "term.hpp"
 
 #include <algorithm>
@@ -216,7 +217,7 @@ namespace logical::logic {
       binds.undo(mark);
     }
     if (outcome == detail::unify_outcome::too_large) {
-      throw std::length_error("logical::logic::unify: term too large or cyclic");
+      throw size_error("logical::logic::unify: term too large or cyclic");
     }
     return outcome == detail::unify_outcome::unified;
   }
@@ -255,7 +256,7 @@ namespace logical::logic {
           continue;
         }
         if (open[x]) {
-          throw std::invalid_argument("logical::logic::resolve: cyclic term");
+          throw argument_error("logical::logic::resolve: cyclic term");
         }
         open[x] = true;
         pending.push_back({x, true});

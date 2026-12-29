@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "basic_graph.hpp"
 
 namespace logical::graph {
@@ -56,7 +57,7 @@ namespace logical::graph {
       {
         const bool negative_low {(low_ >> 63U) != 0};
         if (high_ != (negative_low ? -1 : 0)) {
-          throw std::out_of_range(what);
+          throw index_error(what);
         }
         return static_cast<std::int64_t>(low_);
       }

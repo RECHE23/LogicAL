@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <stdexcept>
 
+#include "../core/error.hpp"
+
 namespace logical::sat {
 
   //! \brief The number of variables a formula may hold: a literal's code `2 * variable + 1` must fit below
@@ -78,13 +80,13 @@ namespace logical::sat {
     [[nodiscard]] static constexpr literal from_dimacs(std::int64_t value)
     {
       if (value == 0) {
-        throw std::invalid_argument("logical::sat::literal: 0 is not a DIMACS literal");
+        throw argument_error("logical::sat::literal: 0 is not a DIMACS literal");
       }
       // The magnitude as unsigned, so the most negative value has one too.
       const std::uint64_t magnitude {value < 0 ? std::uint64_t {0} - static_cast<std::uint64_t>(value)
                                                : static_cast<std::uint64_t>(value)};
       if (magnitude > max_variables) {
-        throw std::length_error("logical::sat::literal: DIMACS variable out of range");
+        throw size_error("logical::sat::literal: DIMACS variable out of range");
       }
       return make(static_cast<std::uint32_t>(magnitude - 1), value < 0);
     }
@@ -127,7 +129,7 @@ namespace logical::sat {
     static constexpr void check_variable(std::uint32_t variable)
     {
       if (variable >= max_variables) {
-        throw std::length_error("logical::sat::literal: variable out of range");
+        throw size_error("logical::sat::literal: variable out of range");
       }
     }
   };

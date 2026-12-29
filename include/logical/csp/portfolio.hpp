@@ -21,6 +21,7 @@
 #include <thread>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "../core/race.hpp"
 #include "../core/stop.hpp"
 #include "model.hpp"
@@ -134,7 +135,7 @@ namespace logical::csp {
                        const portfolio_options& options = {}) : model_ {&m}, slice_nodes_ {options.slice_nodes}
     {
       if (options.slice_nodes == 0) {
-        throw std::invalid_argument("logical::csp::portfolio: slice_nodes must be positive");
+        throw argument_error("logical::csp::portfolio: slice_nodes must be positive");
       }
       if (!options.members.empty()) {
         members_ = options.members;
@@ -149,10 +150,10 @@ namespace logical::csp {
       }
       for (const solve_options& o : members_) { // the options' errors now, not on a thread
         if (o.restart_scale == 0) {
-          throw std::invalid_argument("logical::csp: restart_scale must be positive");
+          throw argument_error("logical::csp: restart_scale must be positive");
         }
         if (o.lns_fails == 0) {
-          throw std::invalid_argument("logical::csp: lns_fails must be positive");
+          throw argument_error("logical::csp: lns_fails must be positive");
         }
       }
     }

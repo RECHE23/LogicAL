@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "../core/bitset.hpp"
+#include "../core/error.hpp"
 
 namespace logical::sets {
 
@@ -385,7 +386,7 @@ namespace logical::sets {
     [[nodiscard]] static constexpr std::size_t checked_universe_size(std::size_t universe)
     {
       if (universe > max_universe) {
-        throw std::length_error("logical::sets::finite_set: universe too large");
+        throw size_error("logical::sets::finite_set: universe too large");
       }
       return universe;
     }
@@ -398,14 +399,14 @@ namespace logical::sets {
     constexpr void check_element(element x) const
     {
       if (x >= bits_.size()) {
-        throw std::out_of_range("logical::sets::finite_set: element outside the universe");
+        throw index_error("logical::sets::finite_set: element outside the universe");
       }
     }
 
     constexpr void check_same_universe(const finite_set& other) const
     {
       if (other.universe_size() != universe_size()) {
-        throw std::invalid_argument("logical::sets::finite_set: operands over different universes");
+        throw argument_error("logical::sets::finite_set: operands over different universes");
       }
     }
 

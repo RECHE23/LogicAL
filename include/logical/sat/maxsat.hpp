@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "cnf.hpp"
 #include "dimacs.hpp"
 #include "literal.hpp"
@@ -65,7 +66,7 @@ namespace logical::sat {
     constexpr explicit wcnf(std::uint32_t variables) : num_vars_ {variables}
     {
       if (variables > max_variables) {
-        throw std::length_error("logical::sat::wcnf: too many variables");
+        throw size_error("logical::sat::wcnf: too many variables");
       }
     }
 
@@ -121,7 +122,7 @@ namespace logical::sat {
                             std::uint64_t            weight)
     {
       if (weight == 0) {
-        throw std::invalid_argument("logical::sat::wcnf::add_soft: weight must be positive");
+        throw argument_error("logical::sat::wcnf::add_soft: weight must be positive");
       }
       cover(literals);
       soft_.push_back(soft_clause {
@@ -146,7 +147,7 @@ namespace logical::sat {
     {
       for (const literal l : literals) {
         if (l.var() >= max_variables) {
-          throw std::length_error("logical::sat::wcnf: variable out of range");
+          throw size_error("logical::sat::wcnf: variable out of range");
         }
         if (l.var() >= num_vars_) {
           num_vars_ = l.var() + 1;
@@ -216,7 +217,7 @@ namespace logical::sat {
       bool satisfied {false};
       for (const literal l : soft.literals) {
         if (l.var() >= model.size()) {
-          throw std::out_of_range("logical::sat::maxsat_cost: model is too short");
+          throw index_error("logical::sat::maxsat_cost: model is too short");
         }
         if (model[l.var()] != l.sign()) {
           satisfied = true;
@@ -225,7 +226,7 @@ namespace logical::sat {
       }
       if (!satisfied) {
         if (std::numeric_limits<std::uint64_t>::max() - cost < soft.weight) {
-          throw std::overflow_error("logical::sat::maxsat_cost: total weight exceeds uint64_t");
+          throw large_error("logical::sat::maxsat_cost: total weight exceeds uint64_t");
         }
         cost += soft.weight;
       }
@@ -258,7 +259,7 @@ namespace logical::sat {
     constexpr explicit maxsat_solver(const maxsat_options& options) : options_ {options}, oracle_ {sat_options(options)}
     {
       if (options.minimisation && options.minimise_budget == 0) {
-        throw std::invalid_argument("logical::sat::maxsat_solver: minimise_budget must be positive");
+        throw argument_error("logical::sat::maxsat_solver: minimise_budget must be positive");
       }
     }
 
@@ -424,7 +425,7 @@ namespace logical::sat {
         started_ = true;
       }
       if (model.size() < original_.num_vars()) {
-        throw std::out_of_range("logical::sat::maxsat_solver::offer_model: model is too short");
+        throw index_error("logical::sat::maxsat_solver::offer_model: model is too short");
       }
       if (answer_ != maxsat_status::optimal && answer_ != maxsat_status::unsatisfiable) {
         record_model(model);
@@ -514,7 +515,7 @@ namespace logical::sat {
     constexpr void require_building() const
     {
       if (started_) {
-        throw std::logic_error("logical::sat::maxsat_solver: formula additions after solve are unsupported");
+        throw state_error("logical::sat::maxsat_solver: formula additions after solve are unsupported");
       }
     }
 
@@ -545,7 +546,7 @@ namespace logical::sat {
       std::uint64_t total {0};
       for (const entry& e : entries_) {
         if (std::numeric_limits<std::uint64_t>::max() - total < e.weight) {
-          throw std::overflow_error("logical::sat::maxsat_solver: total soft weight exceeds uint64_t");
+          throw large_error("logical::sat::maxsat_solver: total soft weight exceeds uint64_t");
         }
         total += e.weight;
       }
@@ -576,7 +577,7 @@ namespace logical::sat {
       if (existing != no_entry) {
         entry& e {entries_[existing]};
         if (std::numeric_limits<std::uint64_t>::max() - e.weight < weight) {
-          throw std::overflow_error("logical::sat::maxsat_solver: objective weight exceeds uint64_t");
+          throw large_error("logical::sat::maxsat_solver: objective weight exceeds uint64_t");
         }
         e.weight        += weight;
         heaviest_added_  = std::max(heaviest_added_, e.weight);
@@ -1458,16 +1459,16 @@ namespace logical::sat {
       std::uint64_t value {0};
       for (const char c : token) {
         if (c < '0' || c > '9') {
-          throw std::invalid_argument(maxsat_message("expected an unsigned weight", line));
+          throw argument_error(maxsat_message("expected an unsigned weight", line));
         }
         const std::uint64_t digit {static_cast<std::uint64_t>(c - '0')};
         if (value > (std::numeric_limits<std::uint64_t>::max() - digit) / 10U) {
-          throw std::invalid_argument(maxsat_message("weight out of range", line));
+          throw argument_error(maxsat_message("weight out of range", line));
         }
         value = (value * 10U) + digit;
       }
       if (value == 0) {
-        throw std::invalid_argument(maxsat_message("soft weight must be positive", line));
+        throw argument_error(maxsat_message("soft weight must be positive", line));
       }
       return value;
     }
@@ -1510,7 +1511,7 @@ namespace logical::sat {
         if (words.size() == 3 && words[1] == "variables" && !header_seen && clauses_seen == 0) {
           const std::int64_t variables {detail::parse_integer(words[2], max_variables, line_number)};
           if (variables < 0) {
-            throw std::invalid_argument(detail::maxsat_message("negative variable count", line_number));
+            throw argument_error(detail::maxsat_message("negative variable count", line_number));
           }
           formula = wcnf {static_cast<std::uint32_t>(variables)};
         }
@@ -1521,16 +1522,16 @@ namespace logical::sat {
       }
       if (words[0] == "p") {
         if (header_seen || clauses_seen != 0) {
-          throw std::invalid_argument(detail::maxsat_message("repeated or misplaced p wcnf header", line_number));
+          throw argument_error(detail::maxsat_message("repeated or misplaced p wcnf header", line_number));
         }
         if (words.size() != 5 || words[1] != "wcnf") {
-          throw std::invalid_argument(detail::maxsat_message("malformed header, expected 'p wcnf <variables> <clauses> <top>'", line_number));
+          throw argument_error(detail::maxsat_message("malformed header, expected 'p wcnf <variables> <clauses> <top>'", line_number));
         }
         declared_vars    = detail::parse_integer(words[2], max_variables, line_number);
         declared_clauses = detail::parse_integer(words[3], count_limit, line_number);
         const std::int64_t parsed_top {detail::parse_integer(words[4], count_limit, line_number)};
         if (declared_vars < 0 || declared_clauses < 0 || parsed_top <= 0) {
-          throw std::invalid_argument(detail::maxsat_message("invalid count or top in header", line_number));
+          throw argument_error(detail::maxsat_message("invalid count or top in header", line_number));
         }
         formula     = wcnf {static_cast<std::uint32_t>(declared_vars)};
         top         = static_cast<std::uint64_t>(parsed_top);
@@ -1539,7 +1540,7 @@ namespace logical::sat {
         continue;
       }
       if (words.size() < 2 || words.back() != "0") {
-        throw std::invalid_argument(detail::maxsat_message("clause not terminated by 0", line_number));
+        throw argument_error(detail::maxsat_message("clause not terminated by 0", line_number));
       }
       bool                hard          {words[0] == "h"};
       const std::size_t   literal_start {1};
@@ -1554,10 +1555,10 @@ namespace logical::sat {
       for (std::size_t i {literal_start}; i + 1 < words.size(); ++i) {
         const std::int64_t value {detail::parse_integer(words[i], max_variables, line_number)};
         if (value == 0) {
-          throw std::invalid_argument(detail::maxsat_message("0 before the end of a clause", line_number));
+          throw argument_error(detail::maxsat_message("0 before the end of a clause", line_number));
         }
         if (old_format && (value > declared_vars || -value > declared_vars)) {
-          throw std::invalid_argument(detail::maxsat_message("literal names a variable above the header's count", line_number));
+          throw argument_error(detail::maxsat_message("literal names a variable above the header's count", line_number));
         }
         lits.push_back(literal::from_dimacs(value));
       }
@@ -1570,7 +1571,7 @@ namespace logical::sat {
       ++clauses_seen;
     }
     if (old_format && std::cmp_not_equal(clauses_seen, declared_clauses)) {
-      throw std::invalid_argument(detail::maxsat_message("clause count differs from the header's", line_number));
+      throw argument_error(detail::maxsat_message("clause count differs from the header's", line_number));
     }
     return formula;
   }

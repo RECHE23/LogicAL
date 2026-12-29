@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "finite_set.hpp"
 #include "relation.hpp"
 
@@ -32,7 +33,7 @@ namespace logical::sets {
                                          const char    * what)
     {
       if (!order.is_homogeneous() || !order.is_partial_order()) {
-        throw std::invalid_argument(what);
+        throw argument_error(what);
       }
     }
 
@@ -42,7 +43,7 @@ namespace logical::sets {
                                 const char      * what)
     {
       if (s.universe_size() != order.source_size()) {
-        throw std::invalid_argument(what);
+        throw argument_error(what);
       }
     }
 
@@ -368,7 +369,7 @@ namespace logical::sets {
   [[nodiscard]] constexpr std::vector<element> linear_extension(const relation& r)
   {
     if (!r.is_homogeneous()) {
-      throw std::invalid_argument("logical::sets::linear_extension: relation between two sets");
+      throw argument_error("logical::sets::linear_extension: relation between two sets");
     }
     const std::size_t        n {r.source_size()};
     std::vector<std::size_t> pending(n, 0);
@@ -396,7 +397,7 @@ namespace logical::sets {
       }
     }
     if (out.size() != n) {
-      throw std::invalid_argument("logical::sets::linear_extension: the relation has a cycle");
+      throw argument_error("logical::sets::linear_extension: the relation has a cycle");
     }
     return out;
   }

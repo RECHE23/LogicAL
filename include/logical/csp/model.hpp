@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "domain.hpp"
 
 namespace logical::csp {
@@ -54,7 +55,7 @@ namespace logical::csp {
     constexpr std::int64_t checked_linear(std::int64_t v)
     {
       if (v > linear_limit || v < -linear_limit) {
-        throw std::out_of_range("logical::csp: a coefficient or constant exceeds linear_limit");
+        throw index_error("logical::csp: a coefficient or constant exceeds linear_limit");
       }
       return v;
     }
@@ -65,7 +66,7 @@ namespace logical::csp {
     {
       const std::int64_t magnitude {a < 0 ? -a : a}; // `a` is within linear_limit, its negation exact
       if (magnitude != 0 && (k > linear_limit / magnitude || k < -(linear_limit / magnitude))) {
-        throw std::out_of_range("logical::csp: a product of coefficients exceeds linear_limit");
+        throw index_error("logical::csp: a product of coefficients exceeds linear_limit");
       }
       return a * k;
     }
@@ -372,11 +373,11 @@ namespace logical::csp {
                                  consistency                      level = consistency::domain)
     {
       if (offsets.size() != xs.size()) {
-        throw std::invalid_argument("logical::csp::model::all_different: one offset per variable is needed");
+        throw argument_error("logical::csp::model::all_different: one offset per variable is needed");
       }
       for (const std::int64_t o : offsets) {
         if (o < -value_limit || o > value_limit) {
-          throw std::out_of_range("logical::csp::model::all_different: an offset exceeds value_limit");
+          throw index_error("logical::csp::model::all_different: an offset exceeds value_limit");
         }
       }
       constraint c {make(constraint_kind::all_different)};
@@ -402,10 +403,10 @@ namespace logical::csp {
                            std::int64_t                     index_offset = 0)
     {
       if (values.empty()) {
-        throw std::invalid_argument("logical::csp::model::element: the array is empty");
+        throw argument_error("logical::csp::model::element: the array is empty");
       }
       if (index_offset < -value_limit || index_offset > value_limit) {
-        throw std::out_of_range("logical::csp::model::element: index_offset exceeds value_limit");
+        throw index_error("logical::csp::model::element: index_offset exceeds value_limit");
       }
       constraint c {make(constraint_kind::element)};
       c.rhs  = index_offset;
@@ -431,10 +432,10 @@ namespace logical::csp {
                                std::int64_t            index_offset = 0)
     {
       if (xs.empty()) {
-        throw std::invalid_argument("logical::csp::model::element_var: the array is empty");
+        throw argument_error("logical::csp::model::element_var: the array is empty");
       }
       if (index_offset < -value_limit || index_offset > value_limit) {
-        throw std::out_of_range("logical::csp::model::element_var: index_offset exceeds value_limit");
+        throw index_error("logical::csp::model::element_var: index_offset exceeds value_limit");
       }
       constraint c {make(constraint_kind::var_element)};
       c.rhs  = index_offset;
@@ -454,13 +455,13 @@ namespace logical::csp {
                          const std::vector<std::vector<std::int64_t>>& tuples)
     {
       if (xs.empty()) {
-        throw std::invalid_argument("logical::csp::model::table: no variable");
+        throw argument_error("logical::csp::model::table: no variable");
       }
       constraint c {make(constraint_kind::table)};
       c.vars = ids(xs);
       for (const auto& tuple : tuples) {
         if (tuple.size() != xs.size()) {
-          throw std::invalid_argument("logical::csp::model::table: a tuple's length differs from the arity");
+          throw argument_error("logical::csp::model::table: a tuple's length differs from the arity");
         }
         c.data.insert(c.data.end(), tuple.begin(), tuple.end());
       }
@@ -544,7 +545,7 @@ namespace logical::csp {
                          var                     n)
     {
       if (value < -value_limit || value > value_limit) {
-        throw std::out_of_range("logical::csp::model::count: the value exceeds value_limit");
+        throw index_error("logical::csp::model::count: the value exceeds value_limit");
       }
       check_var(n);
       linear_expr sum;
@@ -609,7 +610,7 @@ namespace logical::csp {
     constexpr void check_var(var x) const
     {
       if (x.id >= domains_.var_count()) {
-        throw std::out_of_range("logical::csp::model: not a variable of this model");
+        throw index_error("logical::csp::model: not a variable of this model");
       }
     }
 
@@ -617,7 +618,7 @@ namespace logical::csp {
     {
       check_var(x);
       if (domains_.min(x.id) < 0 || domains_.max(x.id) > 1) {
-        throw std::invalid_argument("logical::csp::model: a Boolean variable is required");
+        throw argument_error("logical::csp::model: a Boolean variable is required");
       }
       return x.id;
     }
@@ -677,7 +678,7 @@ namespace logical::csp {
     static constexpr void check_magnitude(std::int64_t v)
     {
       if (v > linear_limit || v < -linear_limit) {
-        throw std::out_of_range("logical::csp::model: a linear constraint exceeds linear_limit");
+        throw index_error("logical::csp::model: a linear constraint exceeds linear_limit");
       }
     }
 
@@ -710,7 +711,7 @@ namespace logical::csp {
                                  const std::vector<var>& xs)
     {
       if (xs.empty()) {
-        throw std::invalid_argument("logical::csp::model: minimum or maximum of no variable");
+        throw argument_error("logical::csp::model: minimum or maximum of no variable");
       }
       constraint c                          {make(kind)};
       c.vars = ids({y});

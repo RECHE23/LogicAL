@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
+
 #if defined(_MSC_VER)
 #define LOGICAL_CSP_NOINLINE __declspec(noinline)
 #define LOGICAL_CSP_HOT_INLINE __forceinline
@@ -142,7 +144,7 @@ namespace logical::csp {
       constexpr std::uint32_t add_values(const std::vector<std::int64_t>& values)
       {
         if (values.empty()) {
-          throw std::invalid_argument("logical::csp: a domain needs at least one value");
+          throw argument_error("logical::csp: a domain needs at least one value");
         }
         std::vector<std::int64_t> sorted {values};
         std::ranges::sort(sorted);
@@ -663,10 +665,10 @@ namespace logical::csp {
                                          std::int64_t hi)
       {
         if (lo > hi) {
-          throw std::invalid_argument("logical::csp: a domain's lower bound exceeds its upper bound");
+          throw argument_error("logical::csp: a domain's lower bound exceeds its upper bound");
         }
         if (lo < -value_limit || hi > value_limit) {
-          throw std::out_of_range("logical::csp: a domain value lies outside [-value_limit, value_limit]");
+          throw index_error("logical::csp: a domain value lies outside [-value_limit, value_limit]");
         }
       }
 

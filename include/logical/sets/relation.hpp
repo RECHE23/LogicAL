@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "finite_set.hpp"
 
 namespace logical::sets {
@@ -56,7 +57,7 @@ namespace logical::sets {
                        std::size_t target) : target_ {target}
     {
       if (source > max_universe) {
-        throw std::length_error("logical::sets::relation: universe too large");
+        throw size_error("logical::sets::relation: universe too large");
       }
       rows_.assign(source, finite_set {target});
     }
@@ -195,7 +196,7 @@ namespace logical::sets {
     [[nodiscard]] constexpr finite_set column(element b) const
     {
       if (b >= target_) {
-        throw std::out_of_range("logical::sets::relation: element outside the target");
+        throw index_error("logical::sets::relation: element outside the target");
       }
       finite_set out {rows_.size()};
       for (std::size_t a {0}; a < rows_.size(); ++a) {
@@ -248,7 +249,7 @@ namespace logical::sets {
     [[nodiscard]] constexpr finite_set image(const finite_set& s) const
     {
       if (s.universe_size() != rows_.size()) {
-        throw std::invalid_argument("logical::sets::relation::image: set not over the source");
+        throw argument_error("logical::sets::relation::image: set not over the source");
       }
       finite_set out {target_};
       for (const element a : s) {
@@ -264,7 +265,7 @@ namespace logical::sets {
     [[nodiscard]] constexpr finite_set preimage(const finite_set& s) const
     {
       if (s.universe_size() != target_) {
-        throw std::invalid_argument("logical::sets::relation::preimage: set not over the target");
+        throw argument_error("logical::sets::relation::preimage: set not over the target");
       }
       finite_set out {rows_.size()};
       for (std::size_t a {0}; a < rows_.size(); ++a) {
@@ -539,21 +540,21 @@ namespace logical::sets {
     constexpr void check_source(element a) const
     {
       if (a >= rows_.size()) {
-        throw std::out_of_range("logical::sets::relation: element outside the source");
+        throw index_error("logical::sets::relation: element outside the source");
       }
     }
 
     constexpr void require_homogeneous() const
     {
       if (!is_homogeneous()) {
-        throw std::invalid_argument("logical::sets::relation: property of a relation on one set asked of two");
+        throw argument_error("logical::sets::relation: property of a relation on one set asked of two");
       }
     }
 
     constexpr void check_same_shape(const relation& other) const
     {
       if (other.rows_.size() != rows_.size() || other.target_ != target_) {
-        throw std::invalid_argument("logical::sets::relation: operands of different shapes");
+        throw argument_error("logical::sets::relation: operands of different shapes");
       }
     }
 
@@ -595,7 +596,7 @@ namespace logical::sets {
                                            const relation& s)
   {
     if (r.target_ != s.rows_.size()) {
-      throw std::invalid_argument("logical::sets::compose: the first relation's target is not the second's source");
+      throw argument_error("logical::sets::compose: the first relation's target is not the second's source");
     }
     relation out {r.rows_.size(), s.target_};
     for (std::size_t a {0}; a < r.rows_.size(); ++a) {
@@ -672,7 +673,7 @@ namespace logical::sets {
   [[nodiscard]] constexpr std::vector<finite_set> equivalence_classes(const relation& r)
   {
     if (!r.is_equivalence()) {
-      throw std::invalid_argument("logical::sets::equivalence_classes: not an equivalence relation");
+      throw argument_error("logical::sets::equivalence_classes: not an equivalence relation");
     }
     std::vector<finite_set> classes;
     finite_set              seen {r.source_size()};
@@ -716,7 +717,7 @@ namespace logical::sets {
     finite_set covered {n};
     for (const finite_set& block : blocks) {
       if (block.universe_size() != n || block.empty() || !block.is_disjoint_from(covered)) {
-        throw std::invalid_argument("logical::sets::equivalence_from_partition: blocks do not partition the universe");
+        throw argument_error("logical::sets::equivalence_from_partition: blocks do not partition the universe");
       }
       covered |= block;
       for (const element a : block) {
@@ -726,7 +727,7 @@ namespace logical::sets {
       }
     }
     if (covered.size() != n) {
-      throw std::invalid_argument("logical::sets::equivalence_from_partition: blocks do not cover the universe");
+      throw argument_error("logical::sets::equivalence_from_partition: blocks do not cover the universe");
     }
     return r;
   }

@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
+
 namespace logical::graph {
 
   /*!
@@ -113,7 +115,7 @@ namespace logical::graph {
     static constexpr std::size_t check_size(std::size_t n)
     {
       if (n >= 0xFFFFFFFFU) {
-        throw std::length_error("logical::graph::union_find: too many elements");
+        throw size_error("logical::graph::union_find: too many elements");
       }
       return n;
     }
@@ -121,7 +123,7 @@ namespace logical::graph {
     constexpr void check(std::uint32_t x) const
     {
       if (x >= parent_.size()) {
-        throw std::out_of_range("logical::graph::union_find: not an element");
+        throw index_error("logical::graph::union_find: not an element");
       }
     }
 

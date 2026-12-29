@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "basic_graph.hpp"
 
 namespace logical::graph {
@@ -56,15 +57,15 @@ namespace logical::graph {
     detail::check_count(left_count, "logical::graph::hopcroft_karp: too many left vertices");
     detail::check_count(right_count, "logical::graph::hopcroft_karp: too many right vertices");
     if (adjacency.size() != left_count) {
-      throw std::invalid_argument("logical::graph::hopcroft_karp: one adjacency list per left vertex is needed");
+      throw argument_error("logical::graph::hopcroft_karp: one adjacency list per left vertex is needed");
     }
     if (!warm_start.empty() && warm_start.size() != left_count) {
-      throw std::invalid_argument("logical::graph::hopcroft_karp: the warm start needs one mate per left vertex");
+      throw argument_error("logical::graph::hopcroft_karp: the warm start needs one mate per left vertex");
     }
     for (const auto& list : adjacency) {
       for (const std::uint32_t v : list) {
         if (v >= right_count) {
-          throw std::out_of_range("logical::graph::hopcroft_karp: not a right vertex");
+          throw index_error("logical::graph::hopcroft_karp: not a right vertex");
         }
       }
     }

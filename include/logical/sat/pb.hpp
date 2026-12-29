@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "../core/hash.hpp"
 #include "encodings.hpp"
 #include "literal.hpp"
@@ -187,7 +188,7 @@ namespace logical::sat {
     constexpr std::uint32_t new_var()
     {
       if (num_vars >= max_variables) {
-        throw std::length_error("logical::sat::pb_formula: too many variables");
+        throw size_error("logical::sat::pb_formula: too many variables");
       }
       const std::uint32_t v {num_vars};
       ++num_vars;
@@ -200,7 +201,7 @@ namespace logical::sat {
     {
       if (variable >= num_vars) {
         if (variable >= max_variables) {
-          throw std::length_error("logical::sat::pb_formula: too many variables");
+          throw size_error("logical::sat::pb_formula: too many variables");
         }
         num_vars = variable + 1U;
       }
@@ -235,7 +236,7 @@ namespace logical::sat {
     //! Throws the `std::overflow_error` of the checked operations below.
     [[noreturn]] inline void pb_overflow()
     {
-      throw std::overflow_error("logical::sat: pseudo-Boolean arithmetic overflows 64 bits");
+      throw large_error("logical::sat: pseudo-Boolean arithmetic overflows 64 bits");
     }
 
     //! `a + b`; throws `std::overflow_error` when it overflows.
@@ -384,7 +385,7 @@ namespace logical::sat {
       message += " (line ";
       pb_append_integer(message, static_cast<std::int64_t>(line));
       message += ')';
-      throw std::invalid_argument(message);
+      throw argument_error(message);
     }
 
     //! The value of a non-empty decimal digit string, at most `limit`; throws `what` otherwise.
@@ -1331,7 +1332,7 @@ namespace logical::sat {
                                                   std::size_t              k)
   {
     if (k == 0 || k > lits.size()) {
-      throw std::invalid_argument("logical::sat::encode_totalizer: k must be in [1, lits.size()]");
+      throw argument_error("logical::sat::encode_totalizer: k must be in [1, lits.size()]");
     }
     detail::pb_sink_for<Sink> adapter {sink};
     detail::pb_cover(adapter, lits);
@@ -1518,7 +1519,7 @@ namespace logical::sat {
       : formula_ {formula}, options_ {options}
     {
       if (!formula.objective_exact.empty() && formula.objective_exact.size() != formula.objective.size()) {
-        throw std::invalid_argument("logical::sat::pb_solver: objective_exact must match objective");
+        throw argument_error("logical::sat::pb_solver: objective_exact must match objective");
       }
       build();
     }
@@ -1608,7 +1609,7 @@ namespace logical::sat {
     [[nodiscard]] constexpr pb_int128 exact_objective_value(const std::vector<bool>& assignment) const
     {
       if (assignment.size() < formula_.num_vars) {
-        throw std::invalid_argument("logical::sat::pb_solver::exact_objective_value: assignment shorter than the formula");
+        throw argument_error("logical::sat::pb_solver::exact_objective_value: assignment shorter than the formula");
       }
       pb_int128 sum {};
       for (std::size_t k {0}; k < formula_.objective.size(); ++k) {
@@ -1630,7 +1631,7 @@ namespace logical::sat {
     [[nodiscard]] constexpr std::int64_t objective_value(const std::vector<bool>& assignment) const
     {
       if (assignment.size() < formula_.num_vars) {
-        throw std::invalid_argument("logical::sat::pb_solver::objective_value: assignment shorter than the formula");
+        throw argument_error("logical::sat::pb_solver::objective_value: assignment shorter than the formula");
       }
       std::int64_t sum {0};
       for (const pb_term& term : formula_.objective) {
@@ -1660,7 +1661,7 @@ namespace logical::sat {
     [[nodiscard]] constexpr bool check(const std::vector<bool>& assignment) const
     {
       if (assignment.size() < formula_.num_vars) {
-        throw std::invalid_argument("logical::sat::pb_solver::check: assignment shorter than the formula");
+        throw argument_error("logical::sat::pb_solver::check: assignment shorter than the formula");
       }
       for (const pb_product& product : formula_.products) {
         bool all {true};

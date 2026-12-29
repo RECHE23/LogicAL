@@ -22,6 +22,7 @@
 #ifndef LOGICAL_ASP_GROUND_HPP
 #define LOGICAL_ASP_GROUND_HPP
 
+#include "../core/error.hpp"
 #include "../core/stop.hpp"
 #include "../graph/basic_graph.hpp"
 #include "../graph/traversal.hpp"
@@ -359,7 +360,7 @@ namespace logical::asp {
             break;
           }
           if (++steps > constants_.size()) {
-            throw std::invalid_argument("logical::asp: cyclic constant definition: " + name);
+            throw argument_error("logical::asp: cyclic constant definition: " + name);
           }
           defined = next->second;
         }
@@ -378,7 +379,7 @@ namespace logical::asp {
       std::size_t         loaded {0};
       for (const fact_syntax& f : p.facts()) {
         if ((++loaded & 1023U) == 0U && stop_requested(options_.stop)) {
-          throw std::runtime_error("logical::asp: grounding stopped");
+          throw run_error("logical::asp: grounding stopped");
         }
         const auto first {p.fact_arguments().begin() + f.first};
         args.assign(first, first + predicates_[f.predicate].arity);
@@ -639,7 +640,7 @@ namespace logical::asp {
     [[noreturn]] static void refuse(std::size_t        line,
                                     const std::string& what)
     {
-      throw std::invalid_argument("line " + std::to_string(line) + ": " + what);
+      throw argument_error("line " + std::to_string(line) + ": " + what);
     }
 
     [[noreturn]] static void unsafe(std::size_t                     line,
@@ -1850,7 +1851,7 @@ namespace logical::asp {
     constexpr void room(std::uint64_t size) const
     {
       if (size >= options_.max_size) {
-        throw std::length_error("logical::asp: the grounding exceeds its size limit (is it finite?)");
+        throw size_error("logical::asp: the grounding exceeds its size limit (is it finite?)");
       }
     }
 
@@ -2046,7 +2047,7 @@ namespace logical::asp {
       }
       for (;;) {
         if (stop_requested(options_.stop)) {
-          throw std::runtime_error("logical::asp: grounding stopped");
+          throw run_error("logical::asp: grounding stopped");
         }
         frame& f {j.frames[j.depth]};
         if (!f.started) {
@@ -2775,7 +2776,7 @@ namespace logical::asp {
         // The distance may exceed the signed range, and `high` be its end.
         const std::uint64_t distance {static_cast<std::uint64_t>(high) - static_cast<std::uint64_t>(low)};
         if (distance > 1000000U) {
-          throw std::invalid_argument("logical::asp: an assignment aggregate with too many possible values");
+          throw argument_error("logical::asp: an assignment aggregate with too many possible values");
         }
         for (std::uint64_t k {0}; k <= distance; ++k) {
           values.push_back(low + static_cast<std::int64_t>(k));

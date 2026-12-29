@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "../core/error.hpp"
 #include "literal.hpp"
 
 namespace logical::sat {
@@ -44,7 +45,7 @@ namespace logical::sat {
     constexpr explicit cnf(std::uint32_t variables) : num_vars_ {variables}
     {
       if (variables > max_variables) {
-        throw std::length_error("logical::sat::cnf: too many variables");
+        throw size_error("logical::sat::cnf: too many variables");
       }
     }
 
@@ -74,7 +75,7 @@ namespace logical::sat {
     constexpr std::uint32_t new_var()
     {
       if (num_vars_ >= max_variables) {
-        throw std::length_error("logical::sat::cnf: too many variables");
+        throw size_error("logical::sat::cnf: too many variables");
       }
       return num_vars_++;
     }
@@ -89,7 +90,7 @@ namespace logical::sat {
     {
       for (const literal l : literals) {
         if (l.var() >= max_variables) {
-          throw std::length_error("logical::sat::cnf: variable out of range");
+          throw size_error("logical::sat::cnf: variable out of range");
         }
       }
       for (const literal l : literals) {
@@ -130,7 +131,7 @@ namespace logical::sat {
                                          const std::vector<bool>& assignment)
   {
     if (assignment.size() < formula.num_vars()) {
-      throw std::invalid_argument("logical::sat::satisfies: assignment shorter than the formula");
+      throw argument_error("logical::sat::satisfies: assignment shorter than the formula");
     }
     for (const clause& c : formula.clauses()) {
       bool satisfied {false};

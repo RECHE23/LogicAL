@@ -46,6 +46,7 @@
 
 #include "../core/budget.hpp"
 #include "../core/components.hpp"
+#include "../core/error.hpp"
 #include "../core/random.hpp"
 #include "../core/stop.hpp"
 #include "cnf.hpp"
@@ -210,7 +211,7 @@ namespace logical::sat {
     {
       constexpr std::size_t limit {~std::uint32_t {0} - 2U};
       if (used >= limit || words >= limit - used) {
-        throw std::length_error("logical::sat::solver: clause arena full");
+        throw size_error("logical::sat::solver: clause arena full");
       }
       return static_cast<std::uint32_t>(used);
     }
@@ -314,13 +315,13 @@ namespace logical::sat {
     constexpr explicit solver(const solver_options& options) : options_ {options}
     {
       if (!valid_decay(options.variable_decay) || !valid_decay(options.clause_decay)) {
-        throw std::invalid_argument("logical::sat::solver: decays must lie in [0.5, 1)");
+        throw argument_error("logical::sat::solver: decays must lie in [0.5, 1)");
       }
       if (options.luby_unit == 0) {
-        throw std::invalid_argument("logical::sat::solver: luby_unit must be positive");
+        throw argument_error("logical::sat::solver: luby_unit must be positive");
       }
       if (options.mode_interval == 0) {
-        throw std::invalid_argument("logical::sat::solver: mode_interval must be positive");
+        throw argument_error("logical::sat::solver: mode_interval must be positive");
       }
       max_learnts_ = options.first_reduce;
     }
@@ -414,7 +415,7 @@ namespace logical::sat {
                          std::uint32_t    max_lbd = 2)
     {
       if (exchange != nullptr && options_.record_proof) {
-        throw std::logic_error("logical::sat::solver::share: a DRAT proof cannot follow shared clauses");
+        throw state_error("logical::sat::solver::share: a DRAT proof cannot follow shared clauses");
       }
       exchange_  = exchange;
       share_lbd_ = max_lbd;
@@ -431,7 +432,7 @@ namespace logical::sat {
     {
       reserve_var(variable);
       if (substitution_[variable].var() != variable) {
-        throw std::logic_error("logical::sat::solver::observe: the variable was replaced by an equivalent literal");
+        throw state_error("logical::sat::solver::observe: the variable was replaced by an equivalent literal");
       }
       freeze(variable);
       frozen_[variable] |= observed_bit;
@@ -673,7 +674,7 @@ namespace logical::sat {
                               std::uint32_t*                                     bound_id)
     {
       if (options_.record_proof) {
-        throw std::logic_error("logical::sat::solver::add_pb: a DRAT proof cannot express a pseudo-Boolean constraint");
+        throw state_error("logical::sat::solver::add_pb: a DRAT proof cannot express a pseudo-Boolean constraint");
       }
       continued_ = false;
       for (const auto& term : terms) {
@@ -702,7 +703,7 @@ namespace logical::sat {
         for (; i < net.size() && net[i].second.var() == variable; ++i) {
           std::uint64_t& sum {net[i].second.sign() ? negative : positive};
           if (net[i].first > std::uint64_t {std::numeric_limits<std::int64_t>::max()} - sum) {
-            throw std::overflow_error("logical::sat::solver::add_pb: coefficient sum overflow");
+            throw large_error("logical::sat::solver::add_pb: coefficient sum overflow");
           }
           sum += net[i].first;
         }
@@ -744,7 +745,7 @@ namespace logical::sat {
           coefficient = std::min(coefficient, need);
         }
         if (coefficient > std::uint64_t {std::numeric_limits<std::int64_t>::max()} - total) {
-          throw std::overflow_error("logical::sat::solver::add_pb: coefficient sum overflow");
+          throw large_error("logical::sat::solver::add_pb: coefficient sum overflow");
         }
         total += coefficient;
         small += coefficient < need ? coefficient : 0U;
@@ -926,7 +927,7 @@ namespace logical::sat {
                            propagator*              external)
     {
       if (external != nullptr && options_.record_proof) {
-        throw std::logic_error("logical::sat::solver::solve: a DRAT proof cannot follow an external propagator");
+        throw state_error("logical::sat::solver::solve: a DRAT proof cannot follow an external propagator");
       }
       external_ = external;
       ++stats_.solves;
@@ -1060,7 +1061,7 @@ namespace logical::sat {
     [[nodiscard]] constexpr bool model_value(literal l) const
     {
       if (l.var() >= model_.size()) {
-        throw std::out_of_range("logical::sat::solver::model_value: no model for this variable");
+        throw index_error("logical::sat::solver::model_value: no model for this variable");
       }
       return model_[l.var()] != l.sign();
     }
@@ -1423,7 +1424,7 @@ namespace logical::sat {
     constexpr void reserve_var(std::uint32_t v)
     {
       if (v >= max_variables) {
-        throw std::length_error("logical::sat::solver: too many variables");
+        throw size_error("logical::sat::solver: too many variables");
       }
       while (num_vars() <= v) {
         const std::uint32_t fresh {num_vars()};
@@ -5421,11 +5422,11 @@ namespace logical::sat {
     constexpr std::uint32_t add_lemma(std::vector<literal>& lemma)
     {
       if (lemma.empty()) {
-        throw std::logic_error("logical::sat::solver: a propagator returned an empty lemma");
+        throw state_error("logical::sat::solver: a propagator returned an empty lemma");
       }
       for (const literal l : lemma) {
         if (l.var() >= num_vars()) {
-          throw std::length_error("logical::sat::solver: a lemma's variable is not below num_vars()");
+          throw size_error("logical::sat::solver: a lemma's variable is not below num_vars()");
         }
       }
       const auto rank = [&](literal l) {

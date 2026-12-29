@@ -20,6 +20,7 @@
 #ifndef LOGICAL_LOGIC_SLD_HPP
 #define LOGICAL_LOGIC_SLD_HPP
 
+#include "../core/error.hpp"
 #include "parser.hpp"
 #include "term.hpp"
 #include "unify.hpp"
@@ -2272,19 +2273,19 @@ namespace logical::logic {
     {
       store_.check_term(clause);
       if (store_.is_compound(clause) && store_.arity(clause) == 1 && store_.name(clause) == ":-") {
-        throw std::invalid_argument("logical::logic::program: directives are not supported");
+        throw argument_error("logical::logic::program: directives are not supported");
       }
       const bool    is_rule {store_.is_compound(clause) && store_.arity(clause) == 2 && store_.name(clause) == ":-"};
       const term_id head    {is_rule ? store_.arg(clause, 0) : clause};
       if (!store_.is_atom(head) && !store_.is_compound(head)) {
-        throw std::invalid_argument("logical::logic::program: a clause head must be an atom or a compound term");
+        throw argument_error("logical::logic::program: a clause head must be an atom or a compound term");
       }
       const symbol_id   name  {store_.symbol(head)};
       const std::size_t arity {store_.arity(head)};
       if (detail::builtin_role(name, arity) != detail::builtin::none) {
-        throw std::invalid_argument("logical::logic::program: cannot redefine the built-in "
-                                    + std::string {store_.name(head)} + "/"
-                                    + detail::integer_string(static_cast<std::int64_t>(arity)));
+        throw argument_error("logical::logic::program: cannot redefine the built-in "
+                             + std::string {store_.name(head)} + "/"
+                             + detail::integer_string(static_cast<std::int64_t>(arity)));
       }
       const term_id body {is_rule ? store_.arg(clause, 1) : no_id};
       if (is_rule) {
@@ -2332,7 +2333,7 @@ namespace logical::logic {
         const term_id g {pending.back()};
         pending.pop_back();
         if (store_.is_integer(g)) {
-          throw std::invalid_argument("logical::logic::program: an integer is not a goal");
+          throw argument_error("logical::logic::program: an integer is not a goal");
         }
         if (store_.is_compound(g)) {
           const detail::builtin b {detail::builtin_role(store_.symbol(g), store_.arity(g))};
@@ -2401,7 +2402,7 @@ namespace logical::logic {
       : program_ {&prog}, options_ {options}
     {
       if (index >= prog.queries_.size()) {
-        throw std::out_of_range("logical::logic::sld_engine: no such query");
+        throw index_error("logical::logic::sld_engine: no such query");
       }
       start(prog.store_, prog.queries_[index].goal, prog.queries_[index].variables);
     }

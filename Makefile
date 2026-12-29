@@ -367,8 +367,8 @@ version-check:
 	 ini=$$(sed -nE 's/^__version__ = "([0-9][0-9.]*)"/\1/p' python/logical/__init__.py); \
 	 lit=$$(sed -nE 's/^project\([A-Za-z_]+ VERSION ([0-9][0-9.]*).*/\1/p' CMakeLists.txt); \
 	 msc=$$(sed -nE 's/^  "version": "([0-9][0-9.]*)",/\1/p' share/minizinc/solvers/logical.msc); \
-	 hpp=$$(sed -nE 's/.*std::string_view version \{"([0-9][0-9.]*)"\};/\1/p' include/logical/version.hpp); \
-	 parts=$$(sed -nE 's/.*version_(year|month|patch) +\{([0-9]+)\};.*/\2/p' include/logical/version.hpp | paste -sd.); \
+	 hpp=$$(sed -nE 's/^#define LOGICAL_VERSION_STRING "([0-9][0-9.]*)"$$/\1/p' include/logical/version.hpp); \
+	 parts=$$(sed -nE 's/^#define LOGICAL_VERSION_(MAJOR|MINOR|PATCH) ([0-9]+)$$/\2/p' include/logical/version.hpp | paste -sd.); \
 	 if [ -z "$$py" ]; then echo "version-check: no version found in pyproject.toml"; exit 1; fi; \
 	 if [ "$$py" != "$$ini" ]; then echo "version-check: DRIFT pyproject=$$py vs __init__=$$ini"; exit 1; fi; \
 	 if [ "$$py" != "$$msc" ]; then echo "version-check: DRIFT pyproject=$$py vs logical.msc=$$msc"; exit 1; fi; \
@@ -385,9 +385,9 @@ release-bump:
 	@sed -i.bak -E "s/^__version__ = \".*\"/__version__ = \"$(VERSION)\"/" python/logical/__init__.py && rm -f python/logical/__init__.py.bak
 	@sed -i.bak -E "s/^  \"version\": \".*\",/  \"version\": \"$(VERSION)\",/" share/minizinc/solvers/logical.msc && rm -f share/minizinc/solvers/logical.msc.bak
 	@y=$$(echo "$(VERSION)" | cut -d. -f1); mo=$$(echo "$(VERSION)" | cut -d. -f2); pa=$$(echo "$(VERSION)" | cut -d. -f3); \
-	 sed -i.bak -E -e "s/(version \{)\"[^\"]*\"/\1\"$(VERSION)\"/" -e "s/(version_year +\{)[0-9]+/\1$$y/" \
-	   -e "s/(version_month +\{)[0-9]+/\1$$mo/" -e "s/(version_patch +\{)[0-9]+/\1$$pa/" include/logical/version.hpp \
-	 && rm -f include/logical/version.hpp.bak
+	 sed -i.bak -E -e "s/^(#define LOGICAL_VERSION_MAJOR ).*/\1$$y/" -e "s/^(#define LOGICAL_VERSION_MINOR ).*/\1$$mo/" \
+	   -e "s/^(#define LOGICAL_VERSION_PATCH ).*/\1$$pa/" -e "s/^(#define LOGICAL_VERSION_STRING ).*/\1\"$(VERSION)\"/" \
+	   include/logical/version.hpp && rm -f include/logical/version.hpp.bak
 
 install:
 	$(PYTHON) -m pip install .

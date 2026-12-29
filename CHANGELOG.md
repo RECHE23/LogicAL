@@ -7,6 +7,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+## 2027.1.0 — 2027-01-02
+
 Users of 2026.12.6 should upgrade: it has four defects that this release fixes (under Fixed). `times` can make
 `csp::solve` report a worse optimum as optimal, or a satisfiable model as unsatisfiable. `table` can accept a false
 solution when one variable fills several of its columns, or is made equal to another by `x == y`. A thread refused by the

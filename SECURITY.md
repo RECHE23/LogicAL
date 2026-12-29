@@ -36,5 +36,8 @@ budget justify, is in scope.
 **Wrong answers.** A wrong *satisfiable*, *unsatisfiable*, optimum or certificate is a bug, and a serious one where an
 answer is relied on for a decision; please report it as one, with the instance.
 
-**Determinism.** Every result is a pure function of the input and the seed: the library keeps no global state and
-starts no thread, so concurrent calls on distinct objects are safe.
+**Determinism.** Every sequential result is a pure function of the input and the seed: the library keeps no global
+state, so concurrent calls on distinct objects are safe. Only the parallel parts start threads: `logical::race`
+(`core/race.hpp`) and the portfolios on it (`sat::portfolio`, `asp::minimise_race`, `csp::portfolio`, Python's
+`optimum(strategy="race")`). They join every thread they start before returning, and the answer they report can vary
+from run to run (which member answers first), though each is a correct answer.

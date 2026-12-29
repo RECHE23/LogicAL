@@ -390,7 +390,7 @@ QUALITY_RELEASE  := fuzz-long
 
 # The calendar release every SciForge project cuts (the sibling checkout's make/release.mk): CHANGELOG.md's
 # Unreleased section becomes the release's, CI green on the commit tagged.
-RELEASE_FILES      := pyproject.toml python/logical/__init__.py
+RELEASE_FILES      := pyproject.toml python/logical/__init__.py share/minizinc/solvers/logical.msc
 RELEASE_CI         := ci.yml
 # ci.yml's paths-ignore: a HEAD changed in those paths alone is judged by ci.yml's run before it.
 RELEASE_CI_IGNORED := *.md docs/*

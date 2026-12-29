@@ -55,4 +55,4 @@ was found, and the commit that fixed it. The six weeks of the rule above start a
 | CSP `times` (`z = x·y`) could learn a nogood that cut off solutions: a worse optimum reported as optimal, or a satisfiable model as unsatisfiable | 2026.12.6 and before | 2026-12-27 (LNS dives, then a brute-force comparison) | `a7d8b56`, in 2027.1.0 |
 | ASP: a `#const` defined from another `#const` was left unresolved, which gave wrong answer sets | 2026.12.6 | 2026-12-26 (audit L-24) | `6dbb609`, in 2027.1.0 |
 | `race`, and the portfolios on it, ended the process (`std::terminate`) when the system refused a thread after the first | 2026.12.6 | 2026-12-26 (audit L-20) | `6dbb609`, in 2027.1.0 |
-| CSP `table` could accept a false solution when one variable filled several columns, or was made equal to another by `x == y` | 2026.12.6 and before | 2026-12-29 (audit L-39) | `d7c628e`, in 2027.1.0 |
+| CSP `table` could accept a false solution when one variable filled several columns, or was made equal to another by `x == y` | 2026.12.6 and before | 2026-12-29 (audit L-39) | `89cca8a`, in 2027.1.0 |

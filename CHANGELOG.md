@@ -7,6 +7,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+## 2027.1.0 — 2027-01-02
+
 Users of 2026.12.6 should upgrade: it has three defects that this release fixes (under Fixed). `times` can make
 `csp::solve` report a worse optimum as optimal, or a satisfiable model as unsatisfiable. A thread refused by the
 system after the first ends the process in `race`, `sat::portfolio`, `asp::minimise_race` and Python's

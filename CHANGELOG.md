@@ -7,6 +7,12 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+Users of 2026.12.6 should upgrade: it has three defects that this release fixes (under Fixed). `times` can make
+`csp::solve` report a worse optimum as optimal, or a satisfiable model as unsatisfiable. A thread refused by the
+system after the first ends the process in `race`, `sat::portfolio`, `asp::minimise_race` and Python's
+`optimum(strategy="race")`. A `#const` defined from another `#const` is left unresolved, which gives wrong answer
+sets.
+
 ### Breaking
 
 - `asp::program::rules()` no longer holds the facts whose arguments are all plain values (`edge(1,2).`): they are in
@@ -100,7 +106,7 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   (`p(m)`; 2026.12.6 too): definitions now resolve among themselves in any order, as clingo, and a cycle
   (`#const a = b. #const b = a.`) is refused with `std::invalid_argument`.
 - `race`, and so `sat::portfolio`, `asp::minimise_race` and Python's `optimum(strategy="race")`, ended the process
-  (`std::terminate`) when the system refused a thread after the first: the race now goes on with the entrants
+  (`std::terminate`; 2026.12.6 too) when the system refused a thread after the first: the race now goes on with the entrants
   started, and a refused first thread throws `std::system_error`.
 - `asp::minimise_race` stopped by its flag before either search answered could report the search that had found no
   answer set (an empty cost vector compares below any other), so Python's `optimum(strategy="race")` returned None

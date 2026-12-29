@@ -42,7 +42,7 @@ export ASAN_OPTIONS ?= verify_asan_link_order=0
 .PHONY: help all build test test-gcc test-small-stack sanitize coverage coverage-build lint lint-gate misra format format-check doc doc-check \
         headers-alone constexpr-check python python-test fuzz fuzz-build fuzz-long bench bench-build bench-compare \
         compete compete-fetch compete-build compete-run \
-        check-pins check-layers check-shared-core version-check release-bump actionlint install uninstall clean always
+        check-pins check-layers stubtest check-shared-core version-check release-bump actionlint install uninstall clean always
 
 .DEFAULT_GOAL := help
 
@@ -73,6 +73,7 @@ help:
 	@echo "  make compete-build   Build the native head-to-head runners (benchmarks/compete/*_runner.cpp)"
 	@echo "  make compete         Fetch standard datasets, build native runners and run the head-to-head campaign"
 	@echo "  make check-pins      One SciForge version pinned everywhere"
+	@echo "  make stubtest        The Python stubs agree with the built modules (mypy.stubtest)"
 	@echo "  make check-layers    Each header includes only the layers below its own (docs/design.md)"
 	@echo "  make check-shared-core  core/random.hpp and core/freeze.hpp agree with AlgebraicAL's copies"
 	@echo "  make version-check   pyproject = __init__ = logical.msc = CMake-derived version"
@@ -253,6 +254,11 @@ python:
 
 python-test: python
 	$(PYRUN) -m unittest discover -s python/tests
+
+# The stubs (python/logical/*.pyi) against the built modules (mypy.stubtest); the exceptions, constructors the
+# library alone calls, are in python/stubtest_allowlist.txt.
+stubtest: python
+	$(PYRUN) -m mypy.stubtest logical --allowlist python/stubtest_allowlist.txt
 
 # The comparative fuzzing: every fuzz/<layer>_driver.cpp built by CMake (sanitized unless FUZZ_SANITIZE=OFF), then
 # fuzz/<layer>.py run against it and its oracle. A campaign whose oracle is missing says so and skips; a disagreement

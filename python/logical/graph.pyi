@@ -21,8 +21,8 @@ class NegativeCycle(ValueError):
 class _Base:
     directed: bool
     @overload
-    def __init__(self, n: int, edges: Iterable[_Edge | Iterable[int]] = (), weights: Iterable[int] | None = None, *,
-                 weight: str = "weight") -> None: ...
+    def __init__(self, n: int = 0, edges: Iterable[_Edge | Iterable[int]] = (),
+                 weights: Iterable[int] | None = None, *, weight: str = "weight") -> None: ...
     @overload
     def __init__(self, n: _Data, *, weight: str = "weight") -> None: ...
     @property

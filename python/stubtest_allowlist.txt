@@ -1,0 +1,8 @@
+# mypy.stubtest exceptions (make stubtest). These classes are made by the library only, never by user code: their stubs
+# leave out the constructor on purpose, so that a type checker flags `IntVar(...)` and the like.
+logical.csp.Constraint.__init__
+logical.csp.IntVar.__init__
+logical.csp.LinearExpr.__init__
+logical.csp.Result.__init__
+logical.logic.Query.__init__
+logical.logic.QueryResult.__init__

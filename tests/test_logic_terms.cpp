@@ -77,7 +77,7 @@ TEST(logic_symbol_table_interns_densely)
   EXPECT_EQ(t.intern("b"), 1U);
   EXPECT_EQ(t.intern("a"), 0U);
   EXPECT_EQ(t.intern(""), 2U);
-  EXPECT_EQ(*t.find("b"), 1U);
+  EXPECT_EQ(t.find("b").value(), 1U);
   EXPECT(!t.find("c").has_value());
   EXPECT_EQ(t.name(1), std::string {"b"});
   EXPECT_EQ(t.size(), 3U);

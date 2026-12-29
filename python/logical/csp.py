@@ -450,8 +450,8 @@ def solve(model, *, var_heuristic="first_fail", value_heuristic="min", restarts=
             `seed`) and get 1/256 of the failures, a quarter after one finds a better solution (stats["dive_fails"]);
             the rest go to the complete search, which still proves optimality.
             It needs restarts, and turns them on (100 failures per unit) if `restarts` is False.
-        max_nodes, max_fails: Budgets of decisions and failures (None: none). Without a node budget the search runs in
-            runs of doubling budgets, so as to answer Ctrl-C and :meth:`Model.interrupt` between them.
+        max_nodes, max_fails: Budgets of decisions and failures (None: none). With them or without, Ctrl-C and
+            :meth:`Model.interrupt` stop the search at its next decision.
 
     Returns:
         Result
@@ -474,7 +474,8 @@ def solve(model, *, var_heuristic="first_fail", value_heuristic="min", restarts=
 def solve_all(model, limit=None, *, var_heuristic="first_fail", value_heuristic="min", seed=0, max_nodes=None,
               max_fails=None):
     """Every solution of `model` (its objective ignored), as dicts variable → value, lazily: an iterator, each
-    solution listed once, at most `limit` of them."""
+    solution listed once, at most `limit` of them. It ends early only when `max_nodes` or `max_fails` runs out or on
+    :meth:`Model.interrupt`; Ctrl-C raises, as in :func:`solve`."""
     variables, values, seed = _options(model, var_heuristic, value_heuristic, seed)
     if limit is not None and _integer(limit, "limit") < 0:
         raise _ValueError(f"limit must be non-negative, got {limit}")
@@ -490,7 +491,7 @@ def _solutions(model, enumeration, limit):
         for raw in batch:
             yield _solution(model, raw)
         produced += len(batch)
-        if len(batch) < wanted:
+        if not batch:  # a short batch hands over what was found; only an empty one ends the search
             return
 
 

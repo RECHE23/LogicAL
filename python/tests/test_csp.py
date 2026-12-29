@@ -367,6 +367,37 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(len(first), 8)
         self.assertEqual(len(list(it)), 91)
 
+    def test_solve_all_goes_on_past_any_number_of_nodes(self):
+        # b = 0 is a pigeonhole (8 values for 9 variables) refuted in more than 32 768 nodes; b = 1 has one solution.
+        m = Model()
+        b = m.int_var(0, 1)
+        q = m.int_vars(9, 0, 7)
+        rows = [(0, x, y) for x in range(8) for y in range(8) if x != y] + [(1, 0, 0)]
+        for x, y in itertools.combinations(q, 2):
+            m.table([b, x, y], rows)
+        solutions = csp.solve_all(m, var_heuristic="input_order")
+        self.assertEqual([s[b] for s in solutions], [1])
+
+    def test_solve_all_hands_over_a_solution_before_a_long_search(self):
+        # b = 0 has one solution, found at once; b = 1 is a pigeonhole whose refutation takes long. The first solution
+        # comes before it, and the whole list after it.
+        def pigeons(holes):
+            m = Model()
+            b = m.int_var(0, 1)
+            q = m.int_vars(holes + 1, 0, holes - 1)
+            rows = [(0, 0, 0)] + [(1, x, y) for x in range(holes) for y in range(holes) if x != y]
+            for x, y in itertools.combinations(q, 2):
+                m.table([b, x, y], rows)
+            return m, b
+
+        m, b = pigeons(10)
+        start = time.perf_counter()
+        first = next(csp.solve_all(m, var_heuristic="input_order"))
+        self.assertLess(time.perf_counter() - start, 2.0)
+        self.assertEqual(first[b], 0)
+        m, b = pigeons(7)
+        self.assertEqual([s[b] for s in csp.solve_all(m, var_heuristic="input_order")], [0])
+
     def test_interrupt(self):
         m = Model()
         m.all_different(m.int_vars(14, 0, 12), "value")  # hours of search

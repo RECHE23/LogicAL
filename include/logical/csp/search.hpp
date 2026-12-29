@@ -971,8 +971,10 @@ namespace logical::csp {
                          bool          each_solution        = false)
     {
       require(search_goal::solve, "logical::csp::searcher::run: the searcher is for an enumeration");
+      // One end for the whole call: a better solution goes on within the slice, never starts a new one.
+      const std::uint64_t end {slice_end(slice_nodes)};
       while (!finished_) {
-        const detail::step s {search_.next(slice_end(slice_nodes), stop)};
+        const detail::step s {search_.next(end, stop)};
         if (s == detail::step::solution) {
           search_.found();
           best_.values = search_.values();

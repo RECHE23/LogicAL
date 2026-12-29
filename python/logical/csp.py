@@ -431,8 +431,8 @@ def _options(model, var_heuristic, value_heuristic, seed):
     return _VAR_HEURISTICS[var_heuristic], _VALUE_HEURISTICS[value_heuristic], seed
 
 
-def _solution(model, raw):
-    return {v: raw[v._index] for v in model.variables}
+def _solution(variables, raw):
+    return {v: raw[v._index] for v in variables}
 
 
 def solve(model, *, var_heuristic="first_fail", value_heuristic="min", restarts=False, seed=0, lns=False,
@@ -467,7 +467,7 @@ def solve(model, *, var_heuristic="first_fail", value_heuristic="min", restarts=
     use_restarts = use_restarts or lns_fails is not None
     status, raw, objective, stats = _logical.csp_solve(model._native, variables, values, seed, use_restarts, scale,
                                                        lns_fails, max_nodes, max_fails)
-    return Result(status, {} if raw is None else _solution(model, raw), objective, stats, raw)
+    return Result(status, {} if raw is None else _solution(model.variables, raw), objective, stats, raw)
 
 
 def solve_all(model, limit=None, *, var_heuristic="first_fail", value_heuristic="min", seed=0, max_nodes=None,
@@ -479,16 +479,17 @@ def solve_all(model, limit=None, *, var_heuristic="first_fail", value_heuristic=
     if limit is not None and _integer(limit, "limit") < 0:
         raise ValueError(f"limit must be non-negative, got {limit}")
     enumeration = _logical.CspEnumeration(model._native, variables, values, seed, max_nodes, max_fails)
-    return _solutions(model, enumeration, limit)
+    # The model's variables now, as the enumeration sees them: one declared later is not in its solutions.
+    return _solutions(tuple(model.variables), enumeration, limit)
 
 
-def _solutions(model, enumeration, limit):
+def _solutions(variables, enumeration, limit):
     produced = 0
     while limit is None or produced < limit:
         wanted = 256 if limit is None else min(256, limit - produced)
         batch = enumeration.take(wanted)
         for raw in batch:
-            yield _solution(model, raw)
+            yield _solution(variables, raw)
         produced += len(batch)
         if not batch:  # a short batch hands over what was found; only an empty one ends the search
             return

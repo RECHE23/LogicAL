@@ -91,9 +91,8 @@ sets.
   linear constraints, now 7 ms). The search runs on a thread of its own after its first 64 decisions. An optimisation
   whose better solutions come a few decisions apart was deaf to it until its end: `searcher::run(slice_nodes)` gave
   each better solution a new slice, so that a call could make any number of decisions (it now makes at most
-  `slice_nodes`, as documented; a `csp::portfolio` member shares its bound on time again). A model of at most four
-  variables and no constraint was searched with the GIL held even with an objective, deaf to Ctrl-C and to
-  `Model.interrupt()`; with an objective it now releases it.
+  `slice_nodes`, as documented). A model of at most four variables and no constraint was searched with the GIL held
+  even with an objective, deaf to Ctrl-C and to `Model.interrupt()`; with an objective it now releases it.
 - `csp_runner` without `-f` (the MiniZinc Challenge's FD class, whose entries must follow the model's search
   strategy) only put the annotations' variables first, under dom/wdeg, the smallest value and saved phases: it now
   follows the annotations as written (their variable and value orders, then its own search on the variables they

@@ -462,26 +462,26 @@ namespace logical_binding {
       return dict;
     }
 
-    //! Whether to stop: the model was interrupted, or a signal handler raised (then error_already_set is thrown).
-    bool stop_requested(const model_box& box)
+    //! The nodes a search spends on the caller's thread before it earns a thread of its own: most searches end there, and
+    //! starting a thread costs about as much.
+    constexpr std::uint64_t first_nodes {64};
+
+    //! The nodes of each run after the first, without a node budget (`stats["runs"]` counts the runs).
+    constexpr std::uint64_t slice_nodes {std::uint64_t {1} << 15U};
+
+    //! Raises what a signal handler raised (KeyboardInterrupt for Ctrl-C), if anything.
+    void check_signals()
     {
       if (PyErr_CheckSignals() != 0) {
         throw sb::error_already_set {};
       }
-      return box.interrupted.load(std::memory_order_acquire);
     }
 
     /*!
-     * The nodes per slice when no node budget is set. The search is advanced slice by slice, checking for
-     * interrupts between slices. This size is chosen to allow responsive interrupts while minimizing overhead.
-     */
-    constexpr std::uint64_t slice_nodes {std::uint64_t {1} << 15U}; // 32768 nodes
-
-    /*!
-     * Solves the model: `(status, values or None, objective or None, stats)`. With a node budget, one run, as
-     * logical::csp::solve under the same options; without, runs of slices (see slice_nodes). Between
-     * two solutions of an optimisation, and between two slices, Ctrl-C raises and Model.interrupt() stops the search,
-     * which answers with what it has (status unknown or satisfiable).
+     * Solves the model: `(status, values or None, objective or None, stats)`, the answer of logical::csp::solve under
+     * the same options. The search goes on from one run to the next, so that how it is cut changes nothing but
+     * `stats["runs"]`: 1 with a node budget. Ctrl-C raises and Model.interrupt() stops the search, whatever the
+     * budgets, at its next node; interrupted, it answers with what it has (status unknown or satisfiable).
      */
     PyObject* csp_solve(PyObject* model,
                         PyObject* variables,
@@ -500,24 +500,22 @@ namespace logical_binding {
                           const lc::model         m {snapshot(box)};
                           box.interrupted.store(false, std::memory_order_release);
                           const bool              release {releases_gil_searching(m)};
-                          const std::uint64_t     slice_size {options.max_nodes == lc::unlimited ? slice_nodes : lc::unlimited};
+                          const bool              budgeted {options.max_nodes != lc::unlimited};
                           lc::searcher            search {m, options, lc::search_goal::solve};
-                          std::uint64_t           runs {0};
-                          bool                    interrupted {false};
-                          lc::status              answer {lc::status::unknown};
-
-                          while (!search.finished()) {
-                            ++runs;
-                            answer = without_gil(release, [&] { return search.run(slice_size, &box.interrupted); });
-                            if (stop_requested(box)) {
-                              interrupted = true;
-                              break;
-                            }
+                          std::uint64_t           runs {1};
+                          lc::status              answer {without_gil(release, [&] { return search.run(first_nodes, &box.interrupted); })};
+                          check_signals();
+                          if (!search.finished() && !box.interrupted.load(std::memory_order_acquire)) {
+                            answer = interruptible(release, [&](logical::stop_flag stop) {
+                                                     lc::status last {search.run(budgeted ? lc::unlimited : slice_nodes, stop)};
+                                                     while (!search.finished() && !logical::stop_requested(stop)) {
+                                                       ++runs;
+                                                       last = search.run(slice_nodes, stop);
+                                                     }
+                                                     return last;
+                                                   }, &box.interrupted);
                           }
-                          if (!interrupted && !search.finished()) {
-                            // Should never happen, but be safe
-                            answer = search.best().status;
-                          }
+                          const bool interrupted {!search.finished()};
 
                           const lc::result& best {search.best()};
                           const bool has_solution {best.status == lc::status::satisfiable || best.status == lc::status::optimal};
@@ -601,7 +599,15 @@ namespace logical_binding {
                           model_box&        model_box_ref {model_of(self.owner.get())};
 
                           for (std::size_t i {0}; i < wanted && !self.done; ++i) {
-                            const lc::status status {without_gil(self.release, [&] { return self.search.next_solution(slice_nodes, &model_box_ref.interrupted); })};
+                            // A run that ends with neither a solution nor the end of the search is only the first one, or
+                            // was interrupted.
+                            lc::status status {without_gil(self.release, [&] { return self.search.next_solution(first_nodes, &model_box_ref.interrupted); })};
+                            if (status == lc::status::unknown && !self.search.finished()) {
+                              check_signals();
+                              status = interruptible(self.release, [&](logical::stop_flag stop) {
+                                                       return self.search.next_solution(lc::unlimited, stop);
+                                                     }, &model_box_ref.interrupted);
+                            }
                             if (status != lc::status::satisfiable) {
                               self.done      = true;
                               self.exhausted = status == lc::status::unsatisfiable;
@@ -611,7 +617,8 @@ namespace logical_binding {
                             if (PyList_Append(batch.get(), solution.get()) != 0) {
                               throw sb::error_already_set {};
                             }
-                            if (stop_requested(model_box_ref)) {
+                            check_signals();
+                            if (model_box_ref.interrupted.load(std::memory_order_acquire)) {
                               self.done = true;
                             }
                           }

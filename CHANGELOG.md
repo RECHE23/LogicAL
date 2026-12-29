@@ -7,6 +7,15 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Fixed
+
+- **Python `csp.solve_all` no longer ends before the last solution**: after 32 768 decisions without a new solution, the
+  iterator stopped as if every solution had been listed, with no error (it could list none of a satisfiable model).
+  Since 2026.12.1. `csp.solve` and the C++ library were right.
+- **Ctrl-C stops Python's `csp.solve` and `csp.solve_all` at their next decision** (L-40): it was looked for every
+  32 768 decisions, and never before the end of a search with `max_nodes` (22.9 s on 40 variables and 1 500 linear
+  constraints, now 7 ms). The search runs on a thread of its own after its first 64 decisions.
+
 ## 2027.1.0 — 2027-01-02
 
 Users of 2026.12.6 should upgrade: it has four defects that this release fixes (under Fixed). `times` can make

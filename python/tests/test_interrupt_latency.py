@@ -3,7 +3,10 @@
 These tests measure how quickly interrupt() stops a search, ensuring that the
 resumable search with stop predicates provides responsive interrupts.
 """
+import os
 import platform
+import random
+import signal
 import subprocess
 import sys
 import threading
@@ -102,6 +105,35 @@ class TestInterruptLatency(unittest.TestCase):
             latency_ms = (return_time - interrupt_time) * 1000
             print(f"CSP interrupt latency (queens N=11): {latency_ms:.2f} ms")
             self.assertLess(latency_ms, LATENCY_LIMIT_MS, f"Interrupt latency {latency_ms:.2f} ms exceeds {LATENCY_LIMIT_MS} ms")
+
+    @unittest.skipIf(sys.platform == "win32", "os.kill ends the process on Windows")
+    def test_csp_ctrl_c_latency(self):
+        """Ctrl-C stops a CSP search whose decisions are costly, with and without a node budget."""
+        rng = random.Random(3)
+        m = csp.Model()
+        xs = m.int_vars(40, 0, 1)
+        m.add(sum(2 * x for x in xs) == m.int_var([39, 41]))  # an even sum, an odd value: hours of search
+        for _ in range(1500):
+            m.add(sum(rng.choice([1, 2, 3]) * x for x in rng.sample(xs, 12)) <= 20)
+
+        for name, search in (("solve", lambda: csp.solve(m)),
+                             ("solve, max_nodes", lambda: csp.solve(m, max_nodes=600_000)),
+                             ("solve_all", lambda: next(csp.solve_all(m), None))):
+            with self.subTest(name):
+                sent = []
+
+                def press():
+                    time.sleep(0.2)
+                    sent.append(time.perf_counter())
+                    os.kill(os.getpid(), signal.SIGINT)
+
+                presser = threading.Thread(target=press)
+                with self.assertRaises(KeyboardInterrupt):
+                    presser.start()
+                    search()
+                latency_ms = (time.perf_counter() - sent[0]) * 1000
+                presser.join()
+                self.assertLess(latency_ms, LATENCY_LIMIT_MS)
 
     def test_logic_interrupt_latency_naive_reverse(self):
         """Test logic engine interrupt latency on naive reverse query."""

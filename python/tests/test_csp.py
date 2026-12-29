@@ -367,6 +367,17 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(len(first), 8)
         self.assertEqual(len(list(it)), 91)
 
+    def test_solve_all_goes_on_past_any_number_of_nodes(self):
+        # b = 0 is a pigeonhole (8 values for 9 variables) refuted in more than 32 768 nodes; b = 1 has one solution.
+        m = Model()
+        b = m.int_var(0, 1)
+        q = m.int_vars(9, 0, 7)
+        rows = [(0, x, y) for x in range(8) for y in range(8) if x != y] + [(1, 0, 0)]
+        for x, y in itertools.combinations(q, 2):
+            m.table([b, x, y], rows)
+        solutions = csp.solve_all(m, var_heuristic="input_order")
+        self.assertEqual([s[b] for s in solutions], [1])
+
     def test_interrupt(self):
         m = Model()
         m.all_different(m.int_vars(14, 0, 12), "value")  # hours of search

@@ -33,7 +33,7 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 | --- | ---: | --- | ---: | ---: |
 | SAT: SATLIB uf250, flat200, logistics, bmc, pigeonhole, parity, sgen (2026-12-26, 120 s, 1 run) | 55 | Kissat 4.0.3, CaDiCaL 2.1.3, MiniSat 2.2 | 0.99x | 0 |
 | SAT: 11 held-out SATLIB families (uf200, uuf200, flat150, ais, bw_large, qg, hanoi, ii, jnh, ssa, bf, dubois; 2026-12-26) | 37 | the same | 1.25x | 0 |
-| SAT Competition 2022–2024 (opt-in group, 2026-12-26), 120 s timeout, 1 run | 30 | the same | 27 solved (Kissat 22, CaDiCaL 20, MiniSat 11) | 0 |
+| SAT Competition 2022–2024 (opt-in group, 2026-12-26), 120 s timeout, 1 run | 30 | the same | 27 solved (Kissat 22, CaDiCaL 20, MiniSat 11); these 30 have guided the SAT tuning, so they are not held out | 0 |
 | SAT Competition, the same 30: 4-thread `sat::portfolio` against one LogicAL solver (2026-12-25) | 30 | LogicAL, 1 thread | 29 solved (27) | 0 |
 | MaxSAT Evaluation 2023 exact track, 249-instance sample, 60 s (2026-12-25) | 249 | RC2 (PySAT 1.9) | 161 optima (RC2 168); 0.84x on the 159 both prove | 0 |
 | Pseudo-Boolean Competition 2025 OPT-LIN, 60 s (2026-12-16) | 315 | RoundingSat | 67 optima (61); 0.58x on the 49 both prove | 0 |
@@ -58,7 +58,7 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
   millisecond times a single run is mostly noise, and the A/B runs of each change use the median of several.
 - **SAT Competition:** selected beforehand as instances Kissat solves in 1–60 s on the competition hardware.
   LogicAL now solves 27 of 30 in 120 s (17 on 2026-12-07, 13 before), ahead of Kissat (22), CaDiCaL (20) and
-  MiniSat (11); PAR-2 1447 s against 2655 s, 2891 s and 5105 s; 0.90x the best time per instance. It is the fastest
+  MiniSat (11), on instances that have guided its tuning (below); PAR-2 1447 s against 2655 s, 2891 s and 5105 s; 0.90x the best time per instance. It is the fastest
   of the four on the hardware miters (0.10–0.20x Kissat), clique and knights tour, and behind on production
   planning (PRP_20_40, 15x CaDiCaL), two argumentation instances and automata synchronisation; it does not solve
   satcoin-genesis (CaDiCaL 0.6 s) nor the Ascon instance (MiniSat 72 s). These 30 instances have guided the SAT

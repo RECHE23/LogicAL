@@ -367,8 +367,8 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   search ticks since the last walk (a walk that its setup cost cannot afford is skipped and its budget carried over;
   a `W` that does not run becomes a `B`), and tracks its best assignment with a flip trail. New option `walk` (on;
   off keeps the previous `B, O, B, I, B, F` schedule exactly), statistics `search_ticks`, `walks`, `walk_flips`,
-  `walk_warmup_props`, `sat_runner --no-walk`. On the lab container (120 s): SAT Competition sample 27 solved
-  instead of 23 (hgen 1.7 s, brent_51 0.07 / 0.17 / 0.28, an ascon instance), PAR-2 1343 s instead of 2205 s; main
+  `walk_warmup_props`, `sat_runner --no-walk`. On the lab container (120 s): SAT Competition sample (which has guided
+  the SAT tuning since 2026-12-07, so is not held out) 27 solved instead of 23 (hgen 1.7 s, brent_51 0.07 / 0.17 / 0.28, an ascon instance), PAR-2 1343 s instead of 2205 s; main
   and held-out sets all still solved (geomean time ratio 0.85 and 0.98). Regressions: three graph-isomorphism (cfi)
   instances 2-4x slower, one automata instance 2.2x slower, and one argumentation instance solved at 110 s before
   now exceeds the limit.

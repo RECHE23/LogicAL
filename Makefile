@@ -42,7 +42,7 @@ export ASAN_OPTIONS ?= verify_asan_link_order=0
 .PHONY: help all build test test-gcc test-small-stack sanitize coverage coverage-build lint lint-gate misra format format-check doc doc-check \
         headers-alone constexpr-check python python-test fuzz fuzz-build fuzz-long bench bench-build bench-compare \
         compete compete-fetch compete-build compete-run \
-        check-pins check-shared-core version-check release-bump actionlint install uninstall clean always
+        check-pins check-layers check-shared-core version-check release-bump actionlint install uninstall clean always
 
 .DEFAULT_GOAL := help
 
@@ -73,6 +73,7 @@ help:
 	@echo "  make compete-build   Build the native head-to-head runners (benchmarks/compete/*_runner.cpp)"
 	@echo "  make compete         Fetch standard datasets, build native runners and run the head-to-head campaign"
 	@echo "  make check-pins      One SciForge version pinned everywhere"
+	@echo "  make check-layers    Each header includes only the layers below its own (docs/design.md)"
 	@echo "  make check-shared-core  core/random.hpp and core/freeze.hpp agree with AlgebraicAL's copies"
 	@echo "  make version-check   pyproject = __init__ = logical.msc = CMake-derived version"
 	@echo "  make check-commit    Before each commit: format, headers, doc, coverage at 100 %"
@@ -347,6 +348,9 @@ check-pins:
 
 # core/random.hpp and core/freeze.hpp are copied in AlgebraicAL, each project keeping its own: asserts the code (not the
 # comments) still agrees with AlgebraicAL's main branch, or with SHARED_CORE (its include/algebraical/core directory).
+check-layers:
+	@python3 tools/check_layers.py
+
 check-shared-core:
 	@python3 tools/check_shared_core.py $(SHARED_CORE)
 
@@ -391,7 +395,7 @@ clean:
 
 # The verification tiers every SciForge project shares (the sibling checkout's make/quality.mk). Optional, so that a
 # checkout without the sibling still runs every other target. Cheapest first, so that a slip fails in seconds.
-QUALITY_COMMIT   := format-check version-check headers-alone doc coverage-gate
+QUALITY_COMMIT   := format-check version-check check-layers headers-alone doc coverage-gate
 QUALITY_PUSH     := actionlint check-pins doc-check misra lint-gate constexpr-check test test-gcc test-small-stack sanitize python-test fuzz fuzz-python
 QUALITY_RELEASE  := fuzz-long
 -include $(SCIFORGE_MAKE)/quality.mk

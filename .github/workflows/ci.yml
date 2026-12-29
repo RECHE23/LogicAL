@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   # Authorship: no commit credits an AI tool or carries an agent's identity (tools/check_commits.sh).
+  # Layers: each header includes only the layers below its own (tools/check_layers.py).
   commits:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -25,6 +26,7 @@ jobs:
         with:
           fetch-depth: 0
       - run: sh tools/check_commits.sh
+      - run: python3 tools/check_layers.py # the includes follow docs/design.md's layers
 
   # Format (Uncrustify) and MISRA (clang-tidy) through SciForge's reusable lint spine, against its shared lint/.
   # LogicAL is a leaf: no dependency siblings.

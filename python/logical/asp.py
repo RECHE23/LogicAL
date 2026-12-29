@@ -21,6 +21,7 @@ from typing import NamedTuple
 import operator as _operator
 
 from logical import _logical
+from logical._errors import RuntimeError as _RuntimeError, TypeError as _TypeError, ValueError as _ValueError
 from logical.sat import BudgetExhausted
 
 __all__ = ["ParseError", "GroundingError", "BudgetExhausted", "Stats", "Optimum", "Solver", "answer_sets", "optimum"]
@@ -29,7 +30,7 @@ _STRATEGIES = {"linear": 0, "core_guided": 1, "race": 2}
 _STATUSES = ("satisfiable", "unsatisfiable", "unknown")
 
 
-class ParseError(SyntaxError):
+class ParseError(_logical.error, SyntaxError):
     """A syntax error in an ASP program; ``lineno`` and ``offset`` (also ``line`` and ``column``) locate it, from
     1."""
 
@@ -42,7 +43,7 @@ class ParseError(SyntaxError):
         return self.offset
 
 
-class GroundingError(RuntimeError):
+class GroundingError(_logical.error, RuntimeError):
     """Grounding exceeded `max_size`."""
 
 
@@ -77,19 +78,19 @@ class Optimum(NamedTuple):
 
 def _text(value, what):
     if not isinstance(value, str):
-        raise TypeError(f"{what} must be a str, got {type(value).__name__}")
+        raise _TypeError(f"{what} must be a str, got {type(value).__name__}")
     return value
 
 
 def _count(value, what):
     if isinstance(value, bool):
-        raise TypeError(f"{what} must be an int, got bool")
+        raise _TypeError(f"{what} must be an int, got bool")
     try:
         out = _operator.index(value)
     except TypeError:
-        raise TypeError(f"{what} must be an int, got {type(value).__name__}") from None
+        raise _TypeError(f"{what} must be an int, got {type(value).__name__}") from None
     if out < 0:
-        raise ValueError(f"{what} must be non-negative, got {out}")
+        raise _ValueError(f"{what} must be non-negative, got {out}")
     return out
 
 
@@ -97,13 +98,13 @@ def _max_conflicts(value):
     if value is None:
         return None
     if isinstance(value, bool):
-        raise TypeError(f"max_conflicts must be an int, -1 or None, got {type(value).__name__}")
+        raise _TypeError(f"max_conflicts must be an int, -1 or None, got {type(value).__name__}")
     try:
         out = _operator.index(value)
     except TypeError:
-        raise TypeError(f"max_conflicts must be an int, -1 or None, got {type(value).__name__}") from None
+        raise _TypeError(f"max_conflicts must be an int, -1 or None, got {type(value).__name__}") from None
     if out < -1:
-        raise ValueError(f"max_conflicts must be non-negative, -1 or None, got {out}")
+        raise _ValueError(f"max_conflicts must be non-negative, -1 or None, got {out}")
     return out
 
 
@@ -111,12 +112,12 @@ def _strategy(value):
     try:
         return _STRATEGIES[value]
     except (KeyError, TypeError):
-        raise ValueError(f"strategy must be 'linear', 'core_guided' or 'race', got {value!r}") from None
+        raise _ValueError(f"strategy must be 'linear', 'core_guided' or 'race', got {value!r}") from None
 
 
 def _status(value):
     if not 0 <= value < len(_STATUSES):
-        raise RuntimeError(f"logical.asp: unexpected native status {value}")
+        raise _RuntimeError(f"logical.asp: unexpected native status {value}")
     return _STATUSES[value]
 
 
@@ -139,10 +140,10 @@ class Solver:
             return
         if self._mode != mode:
             if mode == "enumerate":
-                raise RuntimeError("this Solver was already used for optimisation; create a new Solver to enumerate")
-            raise RuntimeError("this Solver was already used for enumeration; create a new Solver to optimise")
+                raise _RuntimeError("this Solver was already used for optimisation; create a new Solver to enumerate")
+            raise _RuntimeError("this Solver was already used for enumeration; create a new Solver to optimise")
         if mode == "optimise":
-            raise RuntimeError("optimum() may be called only once per Solver")
+            raise _RuntimeError("optimum() may be called only once per Solver")
 
     def answer_sets(self, *, limit=None, max_conflicts=None):
         """Yield answer sets as frozensets of shown atoms.

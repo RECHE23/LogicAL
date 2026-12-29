@@ -23,6 +23,7 @@ and answers Ctrl-C (and :meth:`Solver.interrupt` from another thread) within a f
 import operator as _operator
 
 from logical import _logical
+from logical._errors import TypeError as _TypeError, ValueError as _ValueError
 
 __all__ = ["Solver", "MaxSatSolver", "solve", "BudgetExhausted", "read_dimacs", "to_dimacs", "read_wcnf", "to_wcnf",
            "at_least_one", "at_most_one", "exactly_one", "at_most_k", "at_least_k", "exactly_k", "pigeonhole",
@@ -35,7 +36,7 @@ _ENCODINGS = {"auto": 0, "pairwise": 1, "sequential": 2}
 _RESTARTS = {"glucose": False, "luby": True}
 
 
-class BudgetExhausted(Exception):
+class BudgetExhausted(_logical.error):
     """A one-call function (:func:`solve`, :func:`logical.asp.answer_sets`, :func:`logical.asp.optimum`) ran out of
     its conflict budget before an answer."""
 
@@ -50,18 +51,18 @@ def _encoding(encoding):
     try:
         return _ENCODINGS[encoding]
     except (KeyError, TypeError):
-        raise ValueError(f"encoding must be one of {sorted(_ENCODINGS)}, got {encoding!r}") from None
+        raise _ValueError(f"encoding must be one of {sorted(_ENCODINGS)}, got {encoding!r}") from None
 
 
 def _limit(conflict_limit, max_conflicts=None):
     # `max_conflicts` is the name of every layer (logical.asp too); `conflict_limit` stays as its alias.
     if conflict_limit is not None and max_conflicts is not None:
-        raise TypeError("give max_conflicts or its alias conflict_limit, not both")
+        raise _TypeError("give max_conflicts or its alias conflict_limit, not both")
     limit = max_conflicts if max_conflicts is not None else conflict_limit
     if limit is None:
         return None
     if isinstance(limit, bool):
-        raise TypeError("max_conflicts must be an int or None, got bool")
+        raise _TypeError("max_conflicts must be an int or None, got bool")
     return limit
 
 
@@ -71,7 +72,7 @@ class _Deleted:
     __slots__ = ()
 
     def __getattr__(self, name):
-        raise ValueError("the solver was deleted")
+        raise _ValueError("the solver was deleted")
 
 
 class Solver:
@@ -96,17 +97,17 @@ class Solver:
     def __init__(self, bootstrap_with=None, *, proof=False, restarts="glucose", luby_unit=100, variable_decay=0.95,
                  clause_decay=0.999):
         if restarts not in _RESTARTS:
-            raise ValueError(f"restarts must be 'glucose' or 'luby', got {restarts!r}")
+            raise _ValueError(f"restarts must be 'glucose' or 'luby', got {restarts!r}")
         if isinstance(luby_unit, bool) or not isinstance(luby_unit, int):
-            raise TypeError(f"luby_unit must be an int, got {type(luby_unit).__name__}")
+            raise _TypeError(f"luby_unit must be an int, got {type(luby_unit).__name__}")
         if not 1 <= luby_unit < 2**32:
-            raise ValueError(f"luby_unit must lie in [1, 2**32), got {luby_unit}")
+            raise _ValueError(f"luby_unit must lie in [1, 2**32), got {luby_unit}")
         decays = {"variable_decay": variable_decay, "clause_decay": clause_decay}
         for name, decay in decays.items():
             if isinstance(decay, bool) or not isinstance(decay, (int, float)):
-                raise TypeError(f"{name} must be a float, got {type(decay).__name__}")
+                raise _TypeError(f"{name} must be a float, got {type(decay).__name__}")
             if not 0.5 <= decay < 1.0:
-                raise ValueError(f"{name} must lie in [0.5, 1), got {decay}")
+                raise _ValueError(f"{name} must lie in [0.5, 1), got {decay}")
         self._native = _logical.SatSolver(bool(proof), _RESTARTS[restarts], luby_unit, float(variable_decay),
                                           float(clause_decay))
         self._budget = None
@@ -187,7 +188,7 @@ class Solver:
     def conf_budget(self, budget=-1):
         """Set the conflict budget of :meth:`solve_limited`: a non-negative int, or a negative one for none."""
         if isinstance(budget, bool) or not isinstance(budget, int):
-            raise TypeError(f"budget must be an int, got {type(budget).__name__}")
+            raise _TypeError(f"budget must be an int, got {type(budget).__name__}")
         self._budget = budget if budget >= 0 else None
 
     def interrupt(self):
@@ -321,13 +322,13 @@ class MaxSatSolver:
     def __init__(self, *, stratification=True, exhaustion=True, am1=True, am1_budget=10_000_000, trim=5,
                  minimisation=True, minimise_budget=1000):
         if isinstance(am1_budget, bool) or not isinstance(am1_budget, int):
-            raise TypeError(f"am1_budget must be an int, got {type(am1_budget).__name__}")
+            raise _TypeError(f"am1_budget must be an int, got {type(am1_budget).__name__}")
         if am1_budget < 0:
-            raise ValueError(f"am1_budget must be non-negative, got {am1_budget}")
+            raise _ValueError(f"am1_budget must be non-negative, got {am1_budget}")
         if isinstance(trim, bool) or not isinstance(trim, int):
-            raise TypeError(f"trim must be an int, got {type(trim).__name__}")
+            raise _TypeError(f"trim must be an int, got {type(trim).__name__}")
         if trim < 0:
-            raise ValueError(f"trim must be non-negative, got {trim}")
+            raise _ValueError(f"trim must be non-negative, got {trim}")
         self._native = _logical.MaxSatSolver(bool(stratification), bool(exhaustion), bool(am1), am1_budget, trim,
                                              bool(minimisation), minimise_budget)
         self._status = "unknown"
@@ -339,7 +340,7 @@ class MaxSatSolver:
     def add_soft(self, clause, weight):
         """Add a soft clause with a positive integer cost."""
         if isinstance(weight, bool) or not isinstance(weight, int):
-            raise TypeError(f"weight must be an int, got {type(weight).__name__}")
+            raise _TypeError(f"weight must be an int, got {type(weight).__name__}")
         self._native.add_soft(clause, weight)
 
     def solve(self, conflict_limit=None, *, max_conflicts=None):
@@ -414,7 +415,7 @@ def read_dimacs(text):
     if isinstance(text, (bytes, bytearray, memoryview)):
         text = bytes(text).decode("ascii")
     if not isinstance(text, str):
-        raise TypeError(f"text must be a str or bytes, got {type(text).__name__}")
+        raise _TypeError(f"text must be a str or bytes, got {type(text).__name__}")
     return _logical.sat_parse_dimacs(text)
 
 
@@ -438,7 +439,7 @@ def read_wcnf(text):
     if isinstance(text, (bytes, bytearray, memoryview)):
         text = bytes(text).decode("ascii")
     if not isinstance(text, str):
-        raise TypeError(f"text must be a str or bytes, got {type(text).__name__}")
+        raise _TypeError(f"text must be a str or bytes, got {type(text).__name__}")
     return _logical.sat_parse_wcnf(text)
 
 
@@ -451,9 +452,9 @@ def to_wcnf(hard=(), soft=(), num_vars=None):
     if num_vars is None:
         num_vars = used
     if isinstance(num_vars, bool) or not isinstance(num_vars, int):
-        raise TypeError(f"num_vars must be an int, got {type(num_vars).__name__}")
+        raise _TypeError(f"num_vars must be an int, got {type(num_vars).__name__}")
     if num_vars < used:
-        raise ValueError("num_vars must be at least the largest variable used")
+        raise _ValueError("num_vars must be at least the largest variable used")
     return _logical.sat_to_wcnf(num_vars, hard, soft)
 
 
@@ -464,15 +465,15 @@ def _cardinality(kind, lits, bound, top, encoding):
 def _literal(lit):
     """`lit`, checked as a DIMACS literal: a nonzero int of magnitude at most MAX_VARIABLES."""
     if isinstance(lit, bool):
-        raise TypeError("a literal must be an int, got bool")
+        raise _TypeError("a literal must be an int, got bool")
     try:
         lit = _operator.index(lit)
     except TypeError:
-        raise TypeError(f"a literal must be an int, got {type(lit).__name__}") from None
+        raise _TypeError(f"a literal must be an int, got {type(lit).__name__}") from None
     if lit == 0:
-        raise ValueError("0 is not a literal: literals are nonzero DIMACS integers")
+        raise _ValueError("0 is not a literal: literals are nonzero DIMACS integers")
     if abs(lit) > MAX_VARIABLES:
-        raise ValueError(f"a literal's magnitude must be at most {MAX_VARIABLES}")
+        raise _ValueError(f"a literal's magnitude must be at most {MAX_VARIABLES}")
     return lit
 
 
@@ -533,7 +534,7 @@ def random_k_cnf(variables, clauses, k=3, seed=0):
         tuple[int, list[list[int]]]: The variable count and the clauses.
     """
     if isinstance(seed, bool) or not isinstance(seed, int):
-        raise TypeError(f"seed must be an int, got {type(seed).__name__}")
+        raise _TypeError(f"seed must be an int, got {type(seed).__name__}")
     return _logical.sat_random_k_cnf(variables, clauses, k, seed & (2**64 - 1))
 
 
@@ -553,9 +554,9 @@ def check_proof(clauses, proof, num_vars=None):
         try:
             values = [int(word) for word in words[1 if deletion else 0:]]
         except ValueError:
-            raise ValueError(f"proof line {number}: expected integers") from None
+            raise _ValueError(f"proof line {number}: expected integers") from None
         if not values or values[-1] != 0 or 0 in values[:-1]:
-            raise ValueError(f"proof line {number}: a step is literals ended by 0")
+            raise _ValueError(f"proof line {number}: a step is literals ended by 0")
         steps.append((deletion, values[:-1]))
     clauses = [list(c) for c in _clauses_of(clauses)]
     used = max((abs(lit) for c in clauses for lit in c), default=0)

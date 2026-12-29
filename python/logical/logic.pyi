@@ -1,16 +1,18 @@
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
+from logical._logical import error
+
 __all__ = ["Atom", "Var", "Term", "ParseError", "PrologError", "Program", "Query", "QueryResult", "unify", "Datalog",
            "Formula", "CNF", "to_prolog"]
 
-class ParseError(SyntaxError):
+class ParseError(error, SyntaxError):
     @property
     def line(self) -> int | None: ...
     @property
     def column(self) -> int | None: ...
 
-class PrologError(RuntimeError): ...
+class PrologError(error, RuntimeError): ...
 
 class Atom(str): ...
 

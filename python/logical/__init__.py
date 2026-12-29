@@ -17,10 +17,12 @@ carries the headers (:func:`get_include`) and the compiled extension, ``logical.
     logical.get_include()    # the directory to add to a C++ include path
     logical.sat.solve([[1, 2], [-1]])   # [-1, 2]; the modules load on first use
 
-A failure inside the extension raises :class:`error`.
+Every exception LogicAL raises is an :class:`error`, and the built-in type that names its kind (``ValueError``,
+``IndexError``, ...) as before, so that either handler takes it; only ``MemoryError`` passes as it is.
 """
 import os as _os
 
+from logical import _errors as _errors  # its classes: logical.error and a built-in type each
 from logical import _logical
 from logical._logical import error
 

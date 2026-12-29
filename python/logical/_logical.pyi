@@ -3,6 +3,9 @@ from typing import Any, final
 
 class error(Exception): ...
 
+def set_error_types(value_error: type, type_error: type, index_error: type, key_error: type, overflow_error: type,
+                    runtime_error: type) -> None: ...
+
 def version() -> str: ...
 
 _Clauses = list[list[int]]

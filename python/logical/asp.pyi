@@ -1,17 +1,18 @@
 from collections.abc import Iterator
 from typing import Literal, NamedTuple
 
+from logical._logical import error
 from logical.sat import BudgetExhausted as BudgetExhausted
 
 __all__ = ["ParseError", "GroundingError", "BudgetExhausted", "Stats", "Optimum", "Solver", "answer_sets", "optimum"]
 
-class ParseError(SyntaxError):
+class ParseError(error, SyntaxError):
     @property
     def line(self) -> int | None: ...
     @property
     def column(self) -> int | None: ...
 
-class GroundingError(RuntimeError): ...
+class GroundingError(error, RuntimeError): ...
 
 class Stats(NamedTuple):
     answers: int

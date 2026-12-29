@@ -20,6 +20,7 @@ import math as _math
 import operator as _operator
 
 from logical import _logical
+from logical._errors import TypeError as _TypeError, ValueError as _ValueError
 
 __all__ = ["Relation", "equivalence_classes", "hasse_diagram", "minimal_elements", "maximal_elements",
            "least_element", "greatest_element", "upper_bounds", "lower_bounds", "supremum", "infimum", "is_lattice",
@@ -33,7 +34,7 @@ def _subset(s):
     if s is None:
         return None
     if isinstance(s, (str, bytes)):
-        raise TypeError("a subset must be an iterable of ints, got a string")
+        raise _TypeError("a subset must be an iterable of ints, got a string")
     return s
 
 
@@ -44,7 +45,7 @@ class Relation:
     ``Relation(n, pairs)`` holds the pairs ``(a, b)``, repetitions ignored. ``(a, b) in r`` tests a pair,
     ``len(r)`` counts them, iterating yields them in lexicographic order; ``|`` and ``&`` are the union and the
     intersection of relations of one shape. The properties (``is_reflexive()`` …) and the closures need A = B and
-    raise ValueError otherwise.
+    raise _ValueError otherwise.
     """
 
     __slots__ = ("_r",)
@@ -218,7 +219,7 @@ class Relation:
     def compose(self, other):
         """``self`` then `other`: ``{(a, c) : a self b and b other c}``; ValueError unless self's B is other's A."""
         if not isinstance(other, Relation):
-            raise TypeError(f"compose needs a Relation, got {type(other).__name__}")
+            raise _TypeError(f"compose needs a Relation, got {type(other).__name__}")
         return Relation._wrap(self._r.compose(other._r))
 
     def reflexive_closure(self):
@@ -270,7 +271,7 @@ class Relation:
 
 def _order(order):
     if not isinstance(order, Relation):
-        raise TypeError(f"expected a Relation, got {type(order).__name__}")
+        raise _TypeError(f"expected a Relation, got {type(order).__name__}")
     return order._r
 
 
@@ -365,13 +366,13 @@ def maximum_antichain(order):
 
 def _natural(n, name):
     if isinstance(n, bool):
-        raise TypeError(f"{name} must be an int, got bool")
+        raise _TypeError(f"{name} must be an int, got bool")
     try:
         n = _operator.index(n)
     except TypeError:
-        raise TypeError(f"{name} must be an int, got {type(n).__name__}") from None
+        raise _TypeError(f"{name} must be an int, got {type(n).__name__}") from None
     if n < 0:
-        raise ValueError(f"{name} must be non-negative, got {n}")
+        raise _ValueError(f"{name} must be non-negative, got {n}")
     return n
 
 
@@ -432,16 +433,16 @@ _BATCH = 1024
 def _pool(items, name="iterable"):
     """The universe of an enumeration: an int n (the elements 0 … n-1, no pool), or the items of an iterable."""
     if isinstance(items, bool):
-        raise TypeError(f"{name} must be an int or an iterable, got bool")
+        raise _TypeError(f"{name} must be an int or an iterable, got bool")
     if isinstance(items, int) or (hasattr(items, "__index__") and not hasattr(items, "__iter__")):
         n = _operator.index(items)
         if n < 0:
-            raise ValueError(f"{name} must be non-negative, got {n}")
+            raise _ValueError(f"{name} must be non-negative, got {n}")
         return n, None
     try:
         pool = tuple(items)
     except TypeError:
-        raise TypeError(f"{name} must be an int or an iterable, got {type(items).__name__}") from None
+        raise _TypeError(f"{name} must be an int or an iterable, got {type(items).__name__}") from None
     return len(pool), pool
 
 
@@ -471,7 +472,7 @@ def power_set(iterable, order="binary"):
             code: consecutive subsets differ by one item). At most 63 items.
     """
     if order not in ("binary", "gray"):
-        raise ValueError(f"order must be 'binary' or 'gray', got {order!r}")
+        raise _ValueError(f"order must be 'binary' or 'gray', got {order!r}")
     n, pool = _pool(iterable)
     return _drain(_logical.PowerSetEnumerator(n, order == "gray"), _picker(pool))
 

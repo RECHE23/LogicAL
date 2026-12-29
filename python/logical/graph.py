@@ -20,6 +20,7 @@ given. Large computations run without the GIL.
 import operator as _operator
 
 from logical import _logical
+from logical._errors import IndexError as _IndexError, TypeError as _TypeError, ValueError as _ValueError
 
 __all__ = ["Graph", "DiGraph", "NegativeCycle", "bfs", "bfs_edges", "dfs_preorder_nodes", "connected_components",
            "number_connected_components", "is_connected", "weakly_connected_components",
@@ -30,7 +31,7 @@ __all__ = ["Graph", "DiGraph", "NegativeCycle", "bfs", "bfs_edges", "dfs_preorde
            "eulerian_circuit", "eulerian_path", "is_eulerian", "transitive_closure"]
 
 
-class NegativeCycle(ValueError):
+class NegativeCycle(_logical.error, ValueError):
     """A cycle of negative length makes shortest paths meaningless. ``cycle`` holds its vertices in order (the last
     joined to the first) when the algorithm names one, else None."""
 
@@ -42,13 +43,13 @@ class NegativeCycle(ValueError):
 def _weight(value):
     """An edge weight as an int: an int (or an object with ``__index__``), or an integral float."""
     if isinstance(value, bool):
-        raise TypeError("a weight must be an int, got bool")
+        raise _TypeError("a weight must be an int, got bool")
     try:
         return _operator.index(value)
     except TypeError:
         if isinstance(value, float) and value.is_integer():
             return int(value)
-        raise TypeError(f"a weight must be an integer (LogicAL computes exactly), got {value!r}") from None
+        raise _TypeError(f"a weight must be an integer (LogicAL computes exactly), got {value!r}") from None
 
 
 def _is_networkx(data):
@@ -69,18 +70,18 @@ class _Base:
     def __init__(self, n=0, edges=(), weights=None, *, weight="weight"):
         if isinstance(n, _Base):
             if edges != () or weights is not None:
-                raise TypeError("a graph given as data takes no edges or weights")
+                raise _TypeError("a graph given as data takes no edges or weights")
             self._adopt(n)
             return
         if _is_index(n) or hasattr(n, "__index__") and not hasattr(n, "__iter__"):
             if isinstance(n, bool):
-                raise TypeError("n must be an int, got bool")
+                raise _TypeError("n must be an int, got bool")
             self._g = self._native_type(_operator.index(n), edges, weights)
             self._nodes = None
             self._index = None
             return
         if edges != () or weights is not None:
-            raise TypeError("a graph given as data (a networkx graph, an adjacency dict, an edge list) takes no "
+            raise _TypeError("a graph given as data (a networkx graph, an adjacency dict, an edge list) takes no "
                             "separate edges or weights")
         self._from_data(n, weight)
 
@@ -104,7 +105,7 @@ class _Base:
             try:
                 found = index.get(label)
             except TypeError:
-                raise TypeError(f"a vertex label must be hashable, got {type(label).__name__}") from None
+                raise _TypeError(f"a vertex label must be hashable, got {type(label).__name__}") from None
             if found is None:
                 found = index[label] = len(nodes)
                 nodes.append(label)
@@ -129,7 +130,7 @@ class _Base:
                     try:
                         pairs = [(v, 1) for v in neighbours]
                     except TypeError:
-                        raise TypeError(f"the neighbours of {label!r} must be an iterable or a dict") from None
+                        raise _TypeError(f"the neighbours of {label!r} must be an iterable or a dict") from None
                 for other, attributes in pairs:
                     v = vertex(other)
                     if isinstance(attributes, dict):
@@ -146,20 +147,20 @@ class _Base:
             try:
                 items = iter(data)
             except TypeError:
-                raise TypeError("a graph is built from n and an edge list, a networkx graph, an adjacency dict or an "
+                raise _TypeError("a graph is built from n and an edge list, a networkx graph, an adjacency dict or an "
                                 f"edge list, got {type(data).__name__}") from None
             for item in items:
                 try:
                     parts = tuple(item)
                 except TypeError:
-                    raise TypeError(f"an edge must be a (u, v) or (u, v, weight) tuple, got {item!r}") from None
+                    raise _TypeError(f"an edge must be a (u, v) or (u, v, weight) tuple, got {item!r}") from None
                 if len(parts) == 2:
                     u, v, w = parts[0], parts[1], 1
                 elif len(parts) == 3:
                     u, v, w = parts
                     w = _weight(w.get(weight, 1)) if isinstance(w, dict) else _weight(w)
                 else:
-                    raise ValueError(f"an edge must be (u, v) or (u, v, weight), got {item!r}")
+                    raise _ValueError(f"an edge must be (u, v) or (u, v, weight), got {item!r}")
                 edges.append((vertex(u), vertex(v), w))
         self._g = self._native_type(len(nodes), edges)
         if all(_is_index(label) and label == i for i, label in enumerate(nodes)):
@@ -173,15 +174,15 @@ class _Base:
         """The index of the vertex labelled `label`."""
         if self._index is None:
             if isinstance(label, bool) or not hasattr(label, "__index__"):
-                raise TypeError(f"{what} must be an int, got {type(label).__name__}")
+                raise _TypeError(f"{what} must be an int, got {type(label).__name__}")
             v = _operator.index(label)
             if not 0 <= v < self._g.vertex_count():
-                raise IndexError(f"{what} {v} is not in the graph (vertices 0 to {self._g.vertex_count() - 1})")
+                raise _IndexError(f"{what} {v} is not in the graph (vertices 0 to {self._g.vertex_count() - 1})")
             return v
         try:
             return self._index[label]
         except (KeyError, TypeError):
-            raise IndexError(f"{what} {label!r} is not in the graph") from None
+            raise _IndexError(f"{what} {label!r} is not in the graph") from None
 
     def _label(self, v):
         return v if self._nodes is None else self._nodes[v]
@@ -313,20 +314,20 @@ def _graph(G):
         return G
     if _is_networkx(G):
         return DiGraph(G) if G.is_directed() else Graph(G)
-    raise TypeError(f"expected a logical.graph Graph or DiGraph or a networkx graph, got {type(G).__name__}")
+    raise _TypeError(f"expected a logical.graph Graph or DiGraph or a networkx graph, got {type(G).__name__}")
 
 
 def _undirected(G, what):
     g = _graph(G)
     if g.directed:
-        raise TypeError(f"{what} is not defined for a directed graph: pass Graph(G) or G.to_undirected()")
+        raise _TypeError(f"{what} is not defined for a directed graph: pass Graph(G) or G.to_undirected()")
     return g
 
 
 def _directed(G, what):
     g = _graph(G)
     if not g.directed:
-        raise TypeError(f"{what} is defined for a directed graph: pass DiGraph(G)")
+        raise _TypeError(f"{what} is defined for a directed graph: pass DiGraph(G)")
     return g
 
 
@@ -400,7 +401,7 @@ def topological_sort(G):
     g = _directed(G, "topological_sort")
     order = _logical.graph_topological_order(g._g)
     if order is None:
-        raise ValueError("the graph has a cycle: no topological order")
+        raise _ValueError("the graph has a cycle: no topological order")
     return g._labels(order)
 
 
@@ -429,7 +430,7 @@ def bipartite_sets(G):
     """
     g, (bipartite, sides) = _bipartition(G)
     if not bipartite:
-        raise ValueError("the graph is not bipartite")
+        raise _ValueError("the graph is not bipartite")
     left, right = set(), set()
     for v, side in enumerate(sides):
         (right if side else left).add(g._label(v))
@@ -451,7 +452,7 @@ def _shortest(G, source, method):
     try:
         code = _METHODS[method]
     except (KeyError, TypeError):
-        raise ValueError(f"method must be 'dijkstra', 'bellman_ford' or 'unweighted', got {method!r}") from None
+        raise _ValueError(f"method must be 'dijkstra', 'bellman_ford' or 'unweighted', got {method!r}") from None
     g = _graph(G)
     distances, parents, cycle = _logical.graph_shortest_paths(g._g, g._vertex(source, "source"), code)
     if cycle is not None:
@@ -500,7 +501,7 @@ def shortest_path(G, source, target=None, method="dijkstra"):
         return {g._label(v): walk(v) for v, d in enumerate(distances) if d is not None}
     t = g._vertex(target, "target")
     if distances[t] is None:
-        raise ValueError(f"no path from {source!r} to {target!r}")
+        raise _ValueError(f"no path from {source!r} to {target!r}")
     return walk(t)
 
 
@@ -528,7 +529,7 @@ def minimum_spanning_tree(G, algorithm="kruskal"):
         algorithm: ``"kruskal"`` (ties by edge order) or ``"prim"``; both give the same total weight.
     """
     if algorithm not in ("kruskal", "prim"):
-        raise ValueError(f"algorithm must be 'kruskal' or 'prim', got {algorithm!r}")
+        raise _ValueError(f"algorithm must be 'kruskal' or 'prim', got {algorithm!r}")
     g = _undirected(G, "minimum_spanning_tree")
     chosen, _ = _logical.graph_minimum_spanning_forest(g._g, algorithm == "prim")
     edges = g.edges(weights=True)
@@ -539,7 +540,7 @@ def _flow(G, source, sink):
     g = _graph(G)
     s, t = g._vertex(source, "source"), g._vertex(sink, "sink")
     if s == t:
-        raise ValueError("source and sink must differ")
+        raise _ValueError("source and sink must differ")
     return g, _logical.graph_max_flow(g._g, s, t)
 
 
@@ -589,7 +590,7 @@ def max_bipartite_matching(adjacency, top_nodes=None):
     """
     if top_nodes is not None or isinstance(adjacency, _Base) or _is_networkx(adjacency):
         if top_nodes is None:
-            raise TypeError("a graph needs top_nodes, the vertices of one side")
+            raise _TypeError("a graph needs top_nodes, the vertices of one side")
         g = _undirected(adjacency, "max_bipartite_matching")
         top = {g._vertex(label) for label in top_nodes}
         n = len(g)
@@ -601,7 +602,7 @@ def max_bipartite_matching(adjacency, top_nodes=None):
             row = []
             for v in g._g.neighbors(u):
                 if v in top:
-                    raise ValueError("an edge joins two top nodes: the sides given do not split the graph")
+                    raise _ValueError("an edge joins two top nodes: the sides given do not split the graph")
                 row.append(right_index[v])
             rows.append(row)
         mates = _logical.graph_hopcroft_karp(len(left), len(right), rows)
@@ -631,9 +632,9 @@ def max_bipartite_matching(adjacency, top_nodes=None):
     for row in rows:
         for v in row:
             if isinstance(v, bool) or not hasattr(v, "__index__"):
-                raise TypeError(f"a right vertex must be an int, got {type(v).__name__}")
+                raise _TypeError(f"a right vertex must be an int, got {type(v).__name__}")
             if _operator.index(v) < 0:
-                raise IndexError(f"right vertex {v} is negative")
+                raise _IndexError(f"right vertex {v} is negative")
             right = max(right, _operator.index(v) + 1)
     mates = _logical.graph_hopcroft_karp(len(rows), right, rows)
     return {i: j for i, j in enumerate(mates) if j >= 0}
@@ -671,7 +672,7 @@ def greedy_color(G, strategy="largest_first"):
     order, dsatur = None, False
     if isinstance(strategy, str):
         if strategy not in _STRATEGIES:
-            raise ValueError(f"strategy must be one of {_STRATEGIES} or a sequence of the vertices, got {strategy!r}")
+            raise _ValueError(f"strategy must be one of {_STRATEGIES} or a sequence of the vertices, got {strategy!r}")
         if strategy == "largest_first":
             degrees = g._g.degrees()
             order = sorted(range(len(degrees)), key=lambda v: -degrees[v])
@@ -741,7 +742,7 @@ def eulerian_circuit(G):
     """
     walk = _euler(G, True)
     if walk is None:
-        raise ValueError("the graph has no Euler circuit")
+        raise _ValueError("the graph has no Euler circuit")
     return walk
 
 
@@ -753,7 +754,7 @@ def eulerian_path(G):
     """
     walk = _euler(G, False)
     if walk is None:
-        raise ValueError("the graph has no Euler path")
+        raise _ValueError("the graph has no Euler path")
     return walk
 
 

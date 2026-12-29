@@ -29,12 +29,13 @@ occurs check, a cyclic answer shows ``Atom("...")`` where its cycle closes. A sy
 import re as _re
 
 from logical import _logical
+from logical._errors import TypeError as _TypeError
 
 __all__ = ["Atom", "Var", "Term", "ParseError", "PrologError", "Program", "Query", "QueryResult", "unify", "Datalog",
            "Formula", "CNF", "to_prolog"]
 
 
-class ParseError(SyntaxError):
+class ParseError(_logical.error, SyntaxError):
     """A syntax error in a program, a goal, a term or a formula; ``lineno`` and ``offset`` (also ``line`` and
     ``column``) locate it, from 1."""
 
@@ -47,7 +48,7 @@ class ParseError(SyntaxError):
         return self.offset
 
 
-class PrologError(RuntimeError):
+class PrologError(_logical.error, RuntimeError):
     """A run-time error ended a query (an uncaught Prolog exception: an unbound variable in arithmetic, a type
     error…)."""
 
@@ -127,7 +128,7 @@ def to_prolog(value):
         if isinstance(item, _Text):
             out.append(item.text)
         elif isinstance(item, bool):
-            raise TypeError("a term cannot be a bool")
+            raise _TypeError("a term cannot be a bool")
         elif isinstance(item, int):
             out.append(str(item))
         elif isinstance(item, Var):
@@ -154,7 +155,7 @@ def to_prolog(value):
             parts.append(_Text(")"))
             stack.extend(reversed(parts))
         else:
-            raise TypeError(f"cannot write a {type(item).__name__} as a Prolog term")
+            raise _TypeError(f"cannot write a {type(item).__name__} as a Prolog term")
     return "".join(out)
 
 
@@ -167,7 +168,7 @@ class _Text:
 
 def _text(value, what):
     if not isinstance(value, str):
-        raise TypeError(f"{what} must be a str, got {type(value).__name__}")
+        raise _TypeError(f"{what} must be a str, got {type(value).__name__}")
     return value
 
 
@@ -423,7 +424,7 @@ class Formula:
 
     def __init__(self, native):
         if not isinstance(native, _logical.Formula):
-            raise TypeError("build a Formula with Formula.parse, Formula.var or Formula.constant")
+            raise _TypeError("build a Formula with Formula.parse, Formula.var or Formula.constant")
         self._f = native
 
     @classmethod
@@ -462,14 +463,14 @@ class Formula:
         """self → other."""
         out = self._combine(4, other)
         if out is NotImplemented:
-            raise TypeError("expected a Formula")
+            raise _TypeError("expected a Formula")
         return out
 
     def iff(self, other):
         """self ↔ other."""
         out = self._combine(5, other)
         if out is NotImplemented:
-            raise TypeError("expected a Formula")
+            raise _TypeError("expected a Formula")
         return out
 
     @property
@@ -504,7 +505,7 @@ class Formula:
     def equivalent(self, other):
         """Whether both agree under every assignment (variables merged by name)."""
         if not isinstance(other, Formula):
-            raise TypeError("expected a Formula")
+            raise _TypeError("expected a Formula")
         return self._f.equivalent(other._f)
 
     def nnf(self):

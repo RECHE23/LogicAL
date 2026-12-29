@@ -37,6 +37,40 @@ class TestError(unittest.TestCase):
         self.assertIs(logical.error, _logical.error)
         self.assertEqual(logical.error.__module__ + "." + logical.error.__name__, "logical.error")
 
+    def test_every_raise_is_an_error_and_its_builtin_type(self):
+        from logical import asp, graph, logic, sat, sets
+
+        cases = [
+            (ValueError, lambda: sat.solve([[0]])),                              # the Python layer
+            (TypeError, lambda: sat.solve([["a"]])),
+            (ValueError, lambda: _logical.sat_to_dimacs([[0]])),                 # the extension: raise()
+            (ValueError, lambda: _logical.sat_parse_dimacs("p cnf x")),          # a C++ exception
+            (IndexError, lambda: graph.Graph(2).degree(5)),
+            (SyntaxError, lambda: asp.answer_sets("p(1")),                       # a parse error
+            (SyntaxError, lambda: logic.Program("p(")),
+            (TypeError, lambda: sets.Relation(3, [("x", 0)])),
+        ]
+        for builtin, call in cases:
+            with self.subTest(builtin=builtin.__name__):
+                with self.assertRaises(builtin) as raised:
+                    call()
+                self.assertIsInstance(raised.exception, logical.error)
+
+    def test_error_classes_pickle(self):
+        import pickle
+
+        from logical import _errors
+
+        for name in _errors.__all__:
+            kind = getattr(_errors, name)
+            self.assertTrue(issubclass(kind, logical.error))
+            copy = pickle.loads(pickle.dumps(kind("message")))
+            self.assertIs(type(copy), kind)
+            self.assertEqual(str(copy), str(kind("message")))
+
+    def test_memory_error_passes_as_it_is(self):
+        self.assertFalse(issubclass(MemoryError, logical.error))
+
 
 class TestGetInclude(unittest.TestCase):
     def test_headers_are_there(self):

@@ -1,6 +1,8 @@
 from collections.abc import Hashable, Iterable, Iterator, Mapping, Sequence
 from typing import Any, Literal, overload
 
+from logical._logical import error
+
 __all__ = ["Graph", "DiGraph", "NegativeCycle", "bfs", "bfs_edges", "dfs_preorder_nodes", "connected_components",
            "number_connected_components", "is_connected", "weakly_connected_components",
            "strongly_connected_components", "topological_sort", "is_directed_acyclic_graph", "is_bipartite",
@@ -14,7 +16,7 @@ _Edge = tuple[int, int] | tuple[int, int, int]
 _Data = Any  # a networkx graph, an adjacency dict, an edge list of labels, or a Graph / DiGraph
 _GraphLike = Any  # a Graph, a DiGraph or a networkx graph
 
-class NegativeCycle(ValueError):
+class NegativeCycle(error, ValueError):
     cycle: list[Any] | None
     def __init__(self, message: str, cycle: list[Any] | None = None) -> None: ...
 

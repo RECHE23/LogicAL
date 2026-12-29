@@ -1,6 +1,8 @@
 from collections.abc import Iterable, Iterator
 from typing import Any, Literal, Protocol
 
+from logical._logical import error
+
 __all__ = ["Solver", "MaxSatSolver", "solve", "BudgetExhausted", "read_dimacs", "to_dimacs", "read_wcnf", "to_wcnf",
            "at_least_one", "at_most_one", "exactly_one", "at_most_k", "at_least_k", "exactly_k", "pigeonhole",
            "random_k_cnf", "check_proof", "MAX_VARIABLES"]
@@ -14,7 +16,7 @@ class _HasClauses(Protocol):
 _Formula = Iterable[Iterable[int]] | _HasClauses
 _Encoding = Literal["auto", "pairwise", "sequential"]
 
-class BudgetExhausted(Exception): ...
+class BudgetExhausted(error): ...
 
 class Solver:
     def __init__(self, bootstrap_with: _Formula | None = None, *, proof: bool = False,

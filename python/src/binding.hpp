@@ -24,6 +24,7 @@
 #include <pthread.h>
 #endif
 
+#include <array>
 #include <atomic>
 #include <algorithm>
 #include <chrono>
@@ -95,13 +96,43 @@ namespace logical_binding {
                                 "backslashreplace");
   }
 
-  //! Sets the Python error `type(message)`, the message decoded by message_text.
+  /*!
+   * The library's exceptions beside logical.error (norm Q6): for each built-in type the library raises, the class of
+   * logical/_errors.py that is both a logical.error and that type, registered by set_error_types when logical imports.
+   * Empty until then, when the built-in type is raised as it is.
+   */
+  struct error_type
+  {
+    PyObject*              builtin;
+    std::atomic<PyObject*> library {nullptr};
+  };
+
+  inline std::array<error_type, 6>& error_types() noexcept
+  {
+    static std::array<error_type, 6> types {{{PyExc_ValueError}, {PyExc_TypeError}, {PyExc_IndexError},
+      {PyExc_KeyError}, {PyExc_OverflowError}, {PyExc_RuntimeError}}};
+    return types;
+  }
+
+  //! The library's class for the built-in exception `type`, or `type` itself (MemoryError, a class of the library).
+  inline PyObject* library_type(PyObject* type) noexcept
+  {
+    for (const error_type& t : error_types()) {
+      if (t.builtin == type) {
+        PyObject* library {t.library.load(std::memory_order_acquire)};
+        return library != nullptr ? library : type;
+      }
+    }
+    return type;
+  }
+
+  //! Sets the Python error `type(message)`, the message decoded by message_text, `type` read through library_type.
   inline void set_error(PyObject  * type,
                         const char* message) noexcept
   {
     PyObject* text {message_text(message)};
     if (text != nullptr) {
-      PyErr_SetObject(type, text);
+      PyErr_SetObject(library_type(type), text);
       Py_DECREF(text);
     }
   }
@@ -110,6 +141,7 @@ namespace logical_binding {
    * Sets the Python error of the in-flight C++ exception: a python_error as itself, a cast_error as TypeError,
    * bad_alloc as MemoryError, invalid_argument and length_error (a size past a limit) as ValueError, out_of_range as
    * IndexError, overflow_error as OverflowError, an error already set as it stands, anything else as logical.error.
+   * Each built-in type but MemoryError is raised as the library's class of it (library_type), a logical.error too.
    * Called from a handler only.
    */
   inline void set_python_error()

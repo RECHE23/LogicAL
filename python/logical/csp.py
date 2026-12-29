@@ -26,6 +26,7 @@ failure budgets; it runs without the GIL and answers Ctrl-C and :meth:`Model.int
 import operator as _operator
 
 from logical import _logical
+from logical._errors import KeyError as _KeyError, TypeError as _TypeError, ValueError as _ValueError
 
 __all__ = ["Model", "IntVar", "LinearExpr", "Constraint", "Result", "solve", "solve_all", "propagate"]
 
@@ -36,11 +37,11 @@ _VALUE_HEURISTICS = {"min": 0, "max": 1, "split": 2, "random": 3}
 
 def _integer(value, what):
     if isinstance(value, bool):
-        raise TypeError(f"{what} must be an int, got bool")
+        raise _TypeError(f"{what} must be an int, got bool")
     try:
         return _operator.index(value)
     except TypeError:
-        raise TypeError(f"{what} must be an int, got {type(value).__name__}") from None
+        raise _TypeError(f"{what} must be an int, got {type(value).__name__}") from None
 
 
 class LinearExpr:
@@ -60,13 +61,13 @@ class LinearExpr:
         if isinstance(value, LinearExpr):
             return value._model, value._terms, value._constant
         if isinstance(value, Constraint):
-            raise TypeError("a constraint is not an expression")
+            raise _TypeError("a constraint is not an expression")
         return model, {}, _integer(value, "a constant")
 
     def _combine(self, other, sign):
         model, terms, constant = LinearExpr._of(other, self._model)
         if model is not None and self._model is not None and model is not self._model:
-            raise ValueError("the expressions belong to different models")
+            raise _ValueError("the expressions belong to different models")
         merged = dict(self._terms)
         for index, coef in terms.items():
             merged[index] = merged.get(index, 0) + sign * coef
@@ -92,7 +93,7 @@ class LinearExpr:
 
     def __mul__(self, k):
         if isinstance(k, LinearExpr):
-            raise TypeError("the product of two expressions is not linear: post Model.times(z, x, y)")
+            raise _TypeError("the product of two expressions is not linear: post Model.times(z, x, y)")
         k = _integer(k, "a coefficient")
         return LinearExpr(self._model, {i: c * k for i, c in self._terms.items()}, self._constant * k)
 
@@ -127,7 +128,7 @@ class LinearExpr:
     __hash__ = None
 
     def __bool__(self):
-        raise TypeError("an expression has no truth value")
+        raise _TypeError("an expression has no truth value")
 
     def _value(self, values):
         return self._constant + sum(c * values[i] for i, c in self._terms.items())
@@ -182,7 +183,7 @@ class Constraint:
             pair = sorted(terms.values()) == [-1, 1]
             if same or pair:
                 return same if self.relation == "==" else not same
-        raise TypeError("a constraint has no truth value: post it with Model.add")
+        raise _TypeError("a constraint has no truth value: post it with Model.add")
 
     def __repr__(self):
         return f"<Constraint {self.expr!r} {self.relation} 0>"
@@ -190,7 +191,7 @@ class Constraint:
 
 def _consistency(level):
     if level not in ("domain", "value"):
-        raise ValueError(f"consistency must be 'domain' or 'value', got {level!r}")
+        raise _ValueError(f"consistency must be 'domain' or 'value', got {level!r}")
     return level == "domain"
 
 
@@ -216,7 +217,7 @@ class Model:
         if name is None:
             name = f"{'_' if hidden else ''}x{index}"
         elif not isinstance(name, str):
-            raise TypeError(f"name must be a str, got {type(name).__name__}")
+            raise _TypeError(f"name must be a str, got {type(name).__name__}")
         var = IntVar(self, index, name, is_bool)
         if hidden:
             self._hidden.add(index)
@@ -234,12 +235,12 @@ class Model:
         values of an iterable."""
         if hi is None and not isinstance(lo, int) and hasattr(lo, "__iter__"):
             if isinstance(lo, (str, bytes)):
-                raise TypeError("values must be an iterable of ints")
+                raise _TypeError("values must be an iterable of ints")
             values = list(lo)
             index = self._native.int_values(values)
             return self._new(index, name, set(values) <= {0, 1})
         if hi is None:
-            raise TypeError("int_var takes (lo, hi) or (values)")
+            raise _TypeError("int_var takes (lo, hi) or (values)")
         lo, hi = _integer(lo, "lo"), _integer(hi, "hi")
         index = self._native.int_var(lo, hi)
         return self._new(index, name, 0 <= lo and hi <= 1)
@@ -248,7 +249,7 @@ class Model:
         """`count` new variables over ``lo … hi``, named ``prefix0``, ``prefix1``…"""
         count = _integer(count, "count")
         if count < 0:
-            raise ValueError(f"count must be non-negative, got {count}")
+            raise _ValueError(f"count must be non-negative, got {count}")
         return [self.int_var(lo, hi, f"{prefix}{i}") for i in range(count)]
 
     def bool_var(self, name=None):
@@ -271,24 +272,24 @@ class Model:
 
     def _var(self, x, what="a variable"):
         if not isinstance(x, IntVar):
-            raise TypeError(f"{what} must be an IntVar, got {type(x).__name__}")
+            raise _TypeError(f"{what} must be an IntVar, got {type(x).__name__}")
         if x._model is not self:
-            raise ValueError(f"{x!r} belongs to another model")
+            raise _ValueError(f"{x!r} belongs to another model")
         return x._index
 
     def _vars_of(self, xs, what="a variable"):
         if isinstance(xs, IntVar):
-            raise TypeError("expected a sequence of variables, got one variable")
+            raise _TypeError("expected a sequence of variables, got one variable")
         return [self._var(x, what) for x in xs]
 
     def _linear(self, c):
         if isinstance(c, bool):
-            raise TypeError("a constraint evaluated to a bool: compare variables or expressions, not plain values")
+            raise _TypeError("a constraint evaluated to a bool: compare variables or expressions, not plain values")
         if not isinstance(c, Constraint):
-            raise TypeError(f"expected a constraint (such as x + y <= 3), got {type(c).__name__}")
+            raise _TypeError(f"expected a constraint (such as x + y <= 3), got {type(c).__name__}")
         expr = c.expr
         if expr._model is not None and expr._model is not self:
-            raise ValueError("the constraint belongs to another model")
+            raise _ValueError("the constraint belongs to another model")
         items = list(expr._terms.items())
         return [i for i, _ in items], [k for _, k in items], expr._constant, _RELATIONS[c.relation]
 
@@ -358,7 +359,7 @@ class Model:
     def _objective(self, expr, maximize):
         if isinstance(expr, IntVar) or isinstance(expr, LinearExpr):
             if expr._model is not None and expr._model is not self:
-                raise ValueError("the objective belongs to another model")
+                raise _ValueError("the objective belongs to another model")
             items = list(expr._terms.items())
             self._native.objective([i for i, _ in items], [k for _, k in items], expr._constant, maximize)
         else:
@@ -408,10 +409,10 @@ class Result:
 
     def __getitem__(self, x):
         if self._raw is None:
-            raise KeyError("no solution")
+            raise _KeyError("no solution")
         if isinstance(x, LinearExpr):
             return x._value(self._raw)
-        raise TypeError(f"expected a variable or an expression, got {type(x).__name__}")
+        raise _TypeError(f"expected a variable or an expression, got {type(x).__name__}")
 
     def __bool__(self):
         return self._raw is not None
@@ -422,11 +423,11 @@ class Result:
 
 def _options(model, var_heuristic, value_heuristic, seed):
     if not isinstance(model, Model):
-        raise TypeError(f"expected a Model, got {type(model).__name__}")
+        raise _TypeError(f"expected a Model, got {type(model).__name__}")
     if var_heuristic not in _VAR_HEURISTICS:
-        raise ValueError(f"var_heuristic must be one of {sorted(_VAR_HEURISTICS)}, got {var_heuristic!r}")
+        raise _ValueError(f"var_heuristic must be one of {sorted(_VAR_HEURISTICS)}, got {var_heuristic!r}")
     if value_heuristic not in _VALUE_HEURISTICS:
-        raise ValueError(f"value_heuristic must be one of {sorted(_VALUE_HEURISTICS)}, got {value_heuristic!r}")
+        raise _ValueError(f"value_heuristic must be one of {sorted(_VALUE_HEURISTICS)}, got {value_heuristic!r}")
     seed = _integer(seed, "seed") & (2**64 - 1)
     return _VAR_HEURISTICS[var_heuristic], _VALUE_HEURISTICS[value_heuristic], seed
 
@@ -476,7 +477,7 @@ def solve_all(model, limit=None, *, var_heuristic="first_fail", value_heuristic=
     solution listed once, at most `limit` of them."""
     variables, values, seed = _options(model, var_heuristic, value_heuristic, seed)
     if limit is not None and _integer(limit, "limit") < 0:
-        raise ValueError(f"limit must be non-negative, got {limit}")
+        raise _ValueError(f"limit must be non-negative, got {limit}")
     enumeration = _logical.CspEnumeration(model._native, variables, values, seed, max_nodes, max_fails)
     return _solutions(model, enumeration, limit)
 
@@ -497,7 +498,7 @@ def propagate(model):
     """The domains after propagation at the root, before any decision (the objective ignored): a dict variable →
     its values, increasing; None when propagation alone proves the model unsatisfiable."""
     if not isinstance(model, Model):
-        raise TypeError(f"expected a Model, got {type(model).__name__}")
+        raise _TypeError(f"expected a Model, got {type(model).__name__}")
     domains = _logical.csp_propagate(model._native)
     if domains is None:
         return None

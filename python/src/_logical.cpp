@@ -4,6 +4,8 @@
 // are the public surface; this module is their engine.
 #include "binding.hpp"
 
+#include <array>
+#include <cstddef>
 #include <string>
 #include <string_view>
 
@@ -31,11 +33,41 @@ namespace {
   {
     return LOGICAL_BINDING_EXPAND(LOGICAL_VERSION);
   }
+
+  // The library's exception classes (logical/_errors.py), one per built-in type of logical_binding::error_types and
+  // in its order: raised from then on in place of the built-in types.
+  PyObject* set_error_types(PyObject* value_error,
+                            PyObject* type_error,
+                            PyObject* index_error,
+                            PyObject* key_error,
+                            PyObject* overflow_error,
+                            PyObject* runtime_error)
+  {
+    return logical_binding::translated([&] {
+                                         const std::array<PyObject*, 6> given {value_error, type_error, index_error, key_error, overflow_error, runtime_error};
+                                         auto&                          types {logical_binding::error_types()};
+                                         for (std::size_t i {0}; i < given.size(); ++i) {
+                                           if (PyType_Check(given[i]) == 0 || PyObject_IsSubclass(given[i], types[i].builtin) != 1 ||
+                                               PyObject_IsSubclass(given[i], sciforge_module_error()) != 1) {
+                                             PyErr_Clear();
+                                             logical_binding::raise(PyExc_TypeError, "set_error_types takes six classes, each logical.error and its built-in type");
+                                           }
+                                         }
+                                         for (std::size_t i {0}; i < given.size(); ++i) {
+                                           PyObject* old {types[i].library.exchange(Py_NewRef(given[i]), std::memory_order_acq_rel)};
+                                           Py_XDECREF(old);
+                                         }
+                                         Py_RETURN_NONE;
+                                       });
+  }
 } // namespace
 
 SCIFORGE_MODULE(_logical, "logical.error", m)
 {
   m.def<&version>("version", "version() -> str\n\nThe version of LogicAL this extension was built as.");
+  m.def<&set_error_types>("set_error_types",
+                          "set_error_types(ValueError, TypeError, IndexError, KeyError, OverflowError, RuntimeError)\n\n"
+                          "The library's exception classes, raised in place of the built-in ones.");
   logical_binding::register_sat(m);
   logical_binding::register_graph(m);
   logical_binding::register_sets(m);

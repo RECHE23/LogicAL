@@ -47,6 +47,35 @@ TEST(csp_aliasing_table_repeated_column)
   EXPECT_EQ(all.solutions.front().front(), 2);
 }
 
+TEST(csp_aliasing_table_column_fixes_a_repeated_variable)
+{
+  // Column 0 leaves x = 0 alone; the tuples left, (0, 1, 0) and (0, 0, 1), each support x = 0 in one later column but
+  // none agrees with itself on x: the later columns must filter the tuples on x's new domain, not only note its size
+  // (2026.12.6 answered satisfiable).
+  csp::model m;
+  const var  x {m.int_var(0, 1)};
+  m.table({x, x, x}, {{0, 1, 0}, {0, 0, 1}});
+  EXPECT(csp::solve(m).status == csp::status::unsatisfiable);
+  EXPECT(!csp::propagate(m).has_value());
+  // The same through an equality: x, y and z one variable.
+  csp::model e;
+  const var  a {e.int_var(0, 1)};
+  const var  b {e.int_var(0, 1)};
+  const var  c {e.int_var(0, 1)};
+  e.add(a == b);
+  e.add(b == c);
+  e.table({a, b, c}, {{0, 1, 0}, {0, 0, 1}});
+  EXPECT(csp::solve(e).status == csp::status::unsatisfiable);
+  EXPECT(csp::solve_all(e).solutions.empty());
+  // A consistent tuple among them stays the one solution.
+  csp::model ok;
+  const var  y               {ok.int_var(0, 1)};
+  ok.table({y, y, y}, {{0, 1, 0}, {0, 0, 1}, {0, 0, 0}});
+  const csp::enumeration all {csp::solve_all(ok)};
+  EXPECT_EQ(all.solutions.size(), 1);
+  EXPECT_EQ(all.solutions.front().front(), 0);
+}
+
 TEST(csp_aliasing_all_different)
 {
   csp::model m;

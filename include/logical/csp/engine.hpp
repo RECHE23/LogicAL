@@ -3841,6 +3841,9 @@ namespace logical::csp::detail {
       for (std::size_t k {0}; k < arity(p); ++k) {
         const std::uint32_t x   {var_at(p, k)};
         const auto          col {static_cast<std::uint32_t>(k)};
+        // Whether the tuples are filtered on x's current domain: not when an earlier column of the same variable (a
+        // repeated variable, or one made equal to another) has just removed values from it.
+        const bool          seen {store_.size(x) == store_.state(d.last_size_begin + k)};
         for (std::int64_t v {store_.min(x)}; v <= store_.max(x); v = store_.next(x, v)) {
           const std::uint32_t row       {table_row(d.cols[k], v)};
           bool                supported {false};
@@ -3865,7 +3868,9 @@ namespace logical::csp::detail {
             return false;
           }
         }
-        store_.set_state(d.last_size_begin + k, store_.size(x));
+        if (seen) { // the values this column removed had no live tuple: the tuples stay filtered on x's domain
+          store_.set_state(d.last_size_begin + k, store_.size(x));
+        }
       }
       return true;
     }

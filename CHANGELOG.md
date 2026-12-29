@@ -7,8 +7,9 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
-Users of 2026.12.6 should upgrade: it has three defects that this release fixes (under Fixed). `times` can make
-`csp::solve` report a worse optimum as optimal, or a satisfiable model as unsatisfiable. A thread refused by the
+Users of 2026.12.6 should upgrade: it has four defects that this release fixes (under Fixed). `times` can make
+`csp::solve` report a worse optimum as optimal, or a satisfiable model as unsatisfiable. `table` can accept a false
+solution when one variable fills several of its columns, or is made equal to another by `x == y`. A thread refused by the
 system after the first ends the process in `race`, `sat::portfolio`, `asp::minimise_race` and Python's
 `optimum(strategy="race")`. A `#const` defined from another `#const` is left unresolved, which gives wrong answer
 sets.
@@ -96,6 +97,12 @@ sets.
   rather than every 256 or so: 20.01 s for 20 there, with or without `--lns`.
 - `share/minizinc/solvers/logical.msc` still said version 2026.12.0: `make release-bump` now writes it and
   `make version-check` compares it with `pyproject.toml`.
+- CSP: `table` could accept a false solution when one variable fills several columns, or is made equal to another by
+  `x == y` (2026.12.6 too): `table({x, x, x}, {{0, 1, 0}, {0, 0, 1}})` with x in 0..1 was satisfiable. When a column
+  removed values from such a variable, the later columns of the same variable noted its new size without filtering
+  the tuples on it, so that the next propagation found nothing to do. They now filter them on the next pass.
+  `fuzz/csp.py` draws tables of up to six columns over one to three variables, with or without an equality between
+  two of them; it fails on the former code (audit L-39).
 - CSP: `times` (`z = x·y`) could learn a nogood that cut off solutions, so `solve` could report a worse optimum as
   optimal or a satisfiable model as unsatisfiable (2026.12.6 too). Its search for the lowest and highest supported
   factor skipped the holes of the factor's domain, while its explanation names only bounds: a hole left by search

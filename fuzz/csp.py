@@ -18,8 +18,9 @@ CP-SAT runs in a forked child: a crash of the oracle itself (an internal CHECK a
 also counted) is counted as `oracle_crash` and the case falls back to brute force, never reported as a disagreement.
 
 A quarter of the constraints alias their variables (one variable in several positions: element's index as its
-result, repeated table columns, all_different, linear terms, minimum/maximum, abs, times and count), and some models
-have no variable at all or an objective without a term.
+result, repeated table columns, all_different, linear terms, minimum/maximum, abs, times and count), some models
+have a table of up to six columns over one to three variables, with or without an equality between two of them, and
+some models have no variable at all or an objective without a term.
 
 Search heuristics, value orders, seeds, restarts and large neighbourhood search are drawn at random. The driver
 (fuzz/csp_driver.cpp, built beforehand) reads the models on standard input. A disagreement prints the seed, the case
@@ -150,6 +151,28 @@ def random_constraint(rng, n, bools):
     return ("count", cnt, rng.randint(-1, 3), xs)
 
 
+def wide_table(rng, doms, planted):
+    """A table of up to six columns over few variables, so that one variable fills several columns, its tuples drawn
+    from the variables' domains (most of them disagreeing on a repeated variable's columns), and one time in two an
+    equality `x == y` between two of its variables: the table must hold on the variables, not on its columns alone.
+    A planted assignment's tuple is added, so that the model stays satisfiable by it."""
+    n = len(doms)
+    # Mostly over the smallest domains, where a column fixes the variable that later columns repeat.
+    pool = sorted(range(n), key=lambda i: len(doms[i]))[:max(1, n // 2)] if rng.random() < 0.7 else list(range(n))
+    few = rng.sample(pool, rng.randint(1, min(len(pool), 3)))
+    xs = [rng.choice(few) for _ in range(rng.randint(2, 6))]
+    tuples = [[rng.choice(doms[x]) for x in xs] for _ in range(rng.randint(1, 10))]
+    cons = []
+    if len(few) >= 2 and rng.random() < 0.5:
+        x, y = rng.sample(few, 2)
+        if planted is None or planted[x] == planted[y]:
+            cons.append(("lin", "eq", 0, [(1, x), (-1, y)]))
+    if planted is not None:
+        tuples.insert(rng.randint(0, len(tuples)), [planted[x] for x in xs])
+    cons.append(("table", xs, tuples))
+    return cons
+
+
 def constant_model(rng):
     """No variable at all, or an objective without a term: only constants decide."""
     if rng.random() < 0.5:
@@ -184,6 +207,8 @@ def random_model(rng, objective_chance=0.3):
             c = random_constraint(rng, n, bools)
         if c is not None and (planted is None or holds(c, planted)):
             cons.append(c)
+    if rng.random() < 0.2:
+        cons.extend(wide_table(rng, doms, planted))
     obj = None
     if rng.random() < objective_chance:
         obj = (rng.choice(["minimize", "maximize"]), random_terms(rng, n, rng.randint(1, n)), rng.randint(-5, 5))

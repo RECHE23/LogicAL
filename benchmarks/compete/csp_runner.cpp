@@ -7,9 +7,16 @@
 // Options:
 //   -a, --all-solutions          Enumerate all solutions (satisfaction) or print improving solutions (optimisation)
 //   -t <ms>, --time-limit <ms>   Time limit in milliseconds (0 = unlimited)
-//   -f, --free-search            Ignore FlatZinc search annotations and use free conflict-driven search
+//   -f, --free-search            Free search (the Challenge's FREE class): the variables of the model's search
+//                                annotations go first, under the solver's own heuristics. Without -f, the search
+//                                follows the annotations as written (the FD class: their variable and value orders,
+//                                then the solver's own search on the variables they leave; with learning and
+//                                restarts, which only cut subtrees without a solution, but no neighbourhood dives).
+//   --ignore-search              Ignore the search annotations altogether
 //   -p <n>, --parallel <n>       Solve with a portfolio of n searches on n threads, sharing the best objective
-//                                (logical::csp::portfolio; default 1). Enumerating every solution stays sequential.
+//                                (logical::csp::portfolio; default 1): with search annotations, one member follows
+//                                them as written and the others search freely. Enumerating every solution stays
+//                                sequential.
 //   --instance <name>            Override instance name in stderr JSON
 //   --heuristic <name>           Variable selection: first_fail | dom_wdeg | input_order (default: dom_wdeg)
 //   --no-restarts                Disable Luby restarts
@@ -17,8 +24,8 @@
 //                                solution, up to a quarter of its failures: see logical::csp::solve_options::lns)
 //   --lns-fails <n>              Failures of one neighbourhood dive (default: 300)
 //   --seed <n>                   Seed of the random choices: neighbourhoods, random values (default: 0)
-//   --restart-scale <n>          Failures per unit of the Luby sequence (default: 1000 following the model's
-//                                search annotations, 100 in free search)
+//   --restart-scale <n>          Failures per unit of the Luby sequence (default: 1000 with the model's search
+//                                annotations, 100 without)
 #include "common.hpp"
 
 #include <logical/csp/csp.hpp>
@@ -90,6 +97,7 @@ int main(int    argc,
   std::string        instance;
   bool               all_solutions {false};
   bool               free_search   {false};
+  bool               ignore_search {false};
   std::uint64_t      time_limit_ms {0};
   std::size_t        threads       {1};
   csp::solve_options options       {};
@@ -107,6 +115,9 @@ int main(int    argc,
       }
       else if (arg == "-f" || arg == "--free-search") {
         free_search = true;
+      }
+      else if (arg == "--ignore-search") {
+        ignore_search = true;
       }
       else if ((arg == "-p" || arg == "--parallel") && i + 1 < argc) {
         threads = static_cast<std::size_t>(std::max<std::uint64_t>(compete::parse_u64(argv[++i]), 1U));
@@ -179,31 +190,38 @@ int main(int    argc,
     const auto             deadline     {t_start + std::chrono::milliseconds(time_limit_ms)};
     const std::string      text         {compete::read_file_text(fzn_path)};
     const csp::fzn_problem problem      {csp::parse_flatzinc(text)};
-    if (!free_search && !problem.search_groups.empty()) {
-      // The model's own search goes first: restarts are rarer (Luby unit of 1000 failures) so that it has room to
-      // work, as Gecode and Chuffed follow a fixed search without restarting; they still rescue a fixed search that
-      // goes astray. Free search restarts often (unit 100).
-      if (!scale_given) {
-        options.restart_scale = 1000;
-      }
+    // Free search: the annotations' variables first, under the solver's heuristics. Followed search: the
+    // annotations as written, without dives (they would fix variables out of the annotations' order). Either way,
+    // restarts are rarer with annotations (Luby unit of 1000 failures), so that their search has room to work; they
+    // still rescue a search that goes astray, and with learning they only cut subtrees without a solution, so a
+    // followed search finds the solutions it would find without them, in the same order.
+    const bool annotated {!ignore_search && !problem.search_groups.empty()};
+    if (annotated && !scale_given) {
+      options.restart_scale = 1000;
+    }
+    csp::solve_options followed {options};
+    if (annotated) {
       csp::branch_group primary;
       primary.variables = options.variables;
       primary.values    = options.values;
       for (const csp::branch_group& sg : problem.search_groups) {
         primary.vars.insert(primary.vars.end(), sg.vars.begin(), sg.vars.end());
       }
-      if (!primary.vars.empty()) {
-        options.branch_groups.push_back(std::move(primary));
-      }
+      options.branch_groups.push_back(std::move(primary));
+      followed.branch_groups = problem.search_groups;
+      followed.lns           = false;
     }
     if (!problem.decision_vars.empty()) {
-      options.branch_groups.push_back(csp::branch_group {
+      const csp::branch_group rest {
         .vars      = problem.decision_vars,
         .variables = options.variables,
         .values    = options.values,
-      });
+      };
+      options.branch_groups.push_back(rest);
+      followed.branch_groups.push_back(rest);
     }
-    const auto             t_solve_0    {std::chrono::steady_clock::now()};
+    const csp::solve_options& chosen       {annotated && !free_search ? followed : options}; // one search
+    const auto                t_solve_0    {std::chrono::steady_clock::now()};
     // With a time limit, a watchdog raises `timed_out` at the deadline. The search polls it at every node, so it
     // stops within a node of the deadline rather than at the end of a slice (a slice of 1024 nodes took up to 5 s on
     // aircraft-disassembly). Destroyed first (declared last), the watchdog stops waiting once the search is over.
@@ -258,7 +276,7 @@ int main(int    argc,
                        }};
 
     if (all_solutions && !problem.model.has_objective()) {
-      csp::searcher s     {problem.model, options, csp::search_goal::enumerate};
+      csp::searcher s     {problem.model, chosen, csp::search_goal::enumerate};
       std::uint64_t count {0};
       while (!s.finished()) {
         const csp::status st {s.next_solution(has_timeout ? slice_nodes : csp::unlimited, &timed_out)};
@@ -291,11 +309,12 @@ int main(int    argc,
       }
     }
     else if (threads > 1U) {
-      // A portfolio: member 0 runs with the options above, the others vary them (logical::csp::portfolio). Each
-      // better solution is printed as soon as a member finds it; the timeout raises the portfolio's stop flag.
+      // A portfolio: member 0 follows the annotations (when there are), the others search freely and vary their
+      // options (logical::csp::portfolio). Each better solution is printed as soon as a member finds it; the timeout
+      // raises the portfolio's stop flag.
       csp::portfolio_options popts;
       for (std::size_t k {0}; k < threads; ++k) {
-        popts.members.push_back(csp::portfolio::member_options(options, k));
+        popts.members.push_back(k == 0U && annotated ? followed : csp::portfolio::member_options(options, k));
       }
       csp::portfolio    p       {problem.model, popts};
       bool              printed {false}; // the best so far is printed
@@ -309,14 +328,14 @@ int main(int    argc,
       finish(r, printed);
     }
     else {
-      csp::searcher s                 {problem.model, options, csp::search_goal::solve};
+      csp::searcher s                 {problem.model, chosen, csp::search_goal::solve};
       std::uint64_t printed_solutions {0};
       if (!has_timeout && !all_solutions) {
         (void)s.run();
       }
       else {
         while (!s.finished()) {
-          (void)s.run(slice_nodes, &timed_out);
+          (void)s.run(slice_nodes, &timed_out, all_solutions);
           if (all_solutions && s.best().stats.solutions > printed_solutions) {
             write_stdout(csp::format_flatzinc_solution(problem, s.best().values));
             write_stdout("----------\n");

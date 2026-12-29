@@ -45,8 +45,8 @@ further: 30 SAT Competition 2022–2024 instances (`--sat-group competition`) an
 | Prolog: van Roy / SWI bench suite | 18 | SWI-Prolog 9.2.9 | 0.52x | 0 |
 | Prolog: 6 held-out programs of the same suite (chat_parser, browse, boyer, nand, fib, perfect) | 6 | SWI-Prolog 9.2.9 | 0.70x | 0 |
 | Datalog: transitive closure, same generation on SNAP; Soufflé examples | 10 | Soufflé 2.5 (interpreted and compiled) | 0.71x | 0 |
-| CSP: MiniZinc Challenge 2022–2025, 25 instances of 19 problems (2026-12-28) | 25 | Gecode 6.6, Chuffed 0.14, OR-Tools CP-SAT 9.15 | 1.20x (24 solved) | 0 |
-| CSP: 16 held-out MiniZinc Challenge instances (first 4 other problems of each year; 2026-12-28) | 16 | the same | 0.29x (6 solved; Gecode 4, Chuffed 6, CP-SAT 6) | 0 |
+| CSP: MiniZinc Challenge 2022–2025, 25 instances of 19 problems (2026-12-29) | 25 | Gecode 6.6, Chuffed 0.14, OR-Tools CP-SAT 9.15 | 1.27x (25 solved) | 0 |
+| CSP: 16 held-out MiniZinc Challenge instances (first 4 other problems of each year; 2026-12-29) | 16 | the same | 0.34x (6 solved; Gecode 4, Chuffed 6, CP-SAT 6) | 0 |
 
 Below 1 LogicAL is faster than the best competitor. What the numbers say:
 
@@ -103,29 +103,27 @@ Below 1 LogicAL is faster than the best competitor. What the numbers say:
   builtin (functor/arg, tabling, dynamic), it is 0.70x SWI, level on nand (1.07x) and faster on the five others.
 - **Datalog:** faster than compiled Soufflé on 8 of 10 programs (0.39–0.92x), level on one (1.0x), behind on one
   (family, 1.1x), and 1.4–3.5x faster than interpreted Soufflé.
-- **Constraints (MiniZinc Challenge):** through the FlatZinc front-end (`minizinc --solver logical`, i.e. `csp_runner`
-  with its default options), measured on 2026-12-28 at be40a10, with the large neighbourhood search that `csp_runner`
-  now runs by default (`--no-lns` turns it off); the competitors' times are those of 2026-12-07, on the same machine
-  with the same versions. Lazy clause generation with 1-UIP learning and activity-based search, compact-table,
-  Hall-set pruning in all_different, domain-consistent binary linear equalities and FlatZinc search annotations (since
-  2026-12-06): LogicAL proves 24 of 25 instances, Gecode 25, Chuffed 24, CP-SAT 23; 1.20x the best of the three per
-  instance (median of 3 runs; 1.11x on 2026-12-07). Against each solver alone, on the instances both solve (geomean):
-  0.33x Gecode, 0.52x Chuffed, 0.15x CP-SAT. It finds but does not prove the optimum of peacable_queens n7, and stays
-  behind the best on rotating workforce (25x Gecode; 17x on 2026-12-07, before the rarer restarts under search
-  annotations of 2026-12-08), mondoku 10-10-6 (14x Chuffed), hitori (12x) and portal (4.6x). Large neighbourhood
-  search gives dives 1/256 of the failures until one improves the solution: proofs it does not help barely change,
-  while pennies-opt n7 (8.3 s to 2.0 s) and kidney-exchange (4.1 s to 2.9 s) gain, and table-layout (0.13 s to 0.23 s)
-  loses, where dives improve on early solutions and take a quarter of the failures.
+- **Constraints (MiniZinc Challenge):** through the FlatZinc front-end (`csp_runner -f`: free search, the variables
+  of the model's search annotations first under LogicAL's own heuristics, as its figures have always been measured;
+  without `-f` it follows the annotations as written, as the Challenge's FD class requires), measured on 2026-12-29
+  with the MiniZinc library of 6349278 and its follow-up (a cardinality constraint with the sum of its counts,
+  `regular` as tables), all four solvers in the same run on the same machine. Lazy clause generation with 1-UIP
+  learning and activity-based search, compact-table, Hall-set pruning in all_different, domain-consistent binary
+  linear equalities and large neighbourhood search: LogicAL proves all 25 instances, Gecode 25, Chuffed 24, CP-SAT 23;
+  1.27x the best of the three per instance (median of 3 runs; 1.20x on 2026-12-28 over the 24 it then proved:
+  peacable_queens n7, proved now in 40 s, counts at 36x Gecode's 1.1 s). Against each solver alone, on the instances
+  both solve (geomean): 0.38x Gecode, 0.54x Chuffed, 0.17x CP-SAT. It stays behind the best on peacable_queens,
+  rotating workforce (18x Gecode, 1.3 s; 0.06 s, Gecode's 8 failures, when it follows the model's search, without
+  `-f`), mondoku 10-10-6 (14x Chuffed; 0.12 s without `-f`), hitori (11x) and portal (4.6x; 0.04 s without `-f`).
   On 16 held-out instances, picked by a fixed rule before that work, it proves 6 (Gecode 4, Chuffed 6, CP-SAT 6),
-  0.29x the best on the 5 that a competitor also proves (0.51x on 2026-12-07): black-hole 33 s to 4.1 s,
-  arithmetic-target 11.5 s to 3.8 s (Chuffed, the only other solver to prove it, takes 23 s); evm-super-compilation,
-  which no other solver proves within 60 s, in 33 s (27 s before). Of the 8 that none proves, it has the best
-  objective of the four on 7, now further ahead with large neighbourhood search: cable-tree-wiring 5.15 M (5.69 M
-  before; Chuffed 11.4 M), carpet-cutting 1270 (1450; Chuffed and CP-SAT 1530), cgt -181834 (-147768; CP-SAT 15428),
-  aircraft-disassembly, both accap instances and gametes, the only solution found. On the eighth, blocks-world, no
-  solver has a solution; LogicAL had one before the rarer restarts of 2026-12-08 and finds one with `--restart-scale
-  100`, which loses elsewhere (black-hole 4.5 s to 43 s). Full tables:
-  `benchmarks/compete/reports/2026-12-28-csp-lns.md` and `2026-12-28-csp-lns-heldout.md`.
+  0.34x the best on the 5 that a competitor also proves: EchoSched 0.34 s (CP-SAT 11 s), community-detection 0.22 s
+  (CP-SAT 0.90 s), arithmetic-target 8.3 s (Chuffed 23 s), black-hole 4.2 s (CP-SAT 4.8 s), but code-generator
+  0.50 s (Gecode 0.27 s); evm-super-compilation,
+  which no other solver proves within 60 s, in 20 s. Of the 8 that none proves, it has the best objective of the four
+  on 7: cable-tree-wiring 5.15 M (Chuffed 11.4 M), carpet-cutting 1270 (Chuffed and CP-SAT 1530), cgt -181834 (CP-SAT
+  15428), aircraft-disassembly 3.32 M (5.45 M), both accap instances and gametes, the only solution found. On the
+  eighth, blocks-world, no solver has a solution; the portfolio (`-p 4`) finds one. Full tables:
+  `benchmarks/compete/reports/2026-12-29-csp.md` and `2026-12-29-csp-heldout.md`.
   Since 2026-12-07, domains wider than 2^24 values are kept as an interval with holes (values up to ±2^52), so models
   with large costs or horizons load (aircraft-disassembly, cable-tree-wiring, community-detection, arithmetic-target
   were refused before), at no measurable cost on narrow domains (1.009x in a paired run).

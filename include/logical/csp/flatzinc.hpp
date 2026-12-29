@@ -1965,6 +1965,9 @@ namespace logical::csp {
         if (name == "indomain_split") {
           return value_selection::split;
         }
+        if (name == "indomain_reverse_split") {
+          return value_selection::reverse_split;
+        }
         if (name == "indomain_median") {
           return value_selection::median;
         }

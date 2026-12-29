@@ -2,7 +2,8 @@
 # Builds the MiniZinc Challenge image of LogicAL from the committed tree (HEAD), for linux/amd64 (the only platform of
 # the Challenge image), then checks it: the test model of the image under its FD, FREE and PAR parameter files (PAR
 # runs a portfolio, `-p 4`) must give a solution, and an optimisation run as the Challenge calls solvers must prove its
-# known optimum. Fails on any other outcome (=====UNKNOWN=====, an error, a wrong value).
+# known optimum, and a model of the library's decompositions must give all its solutions. Fails on any other outcome
+# (=====UNKNOWN=====, an error, a wrong value).
 #
 # Usage: tools/mznc/build.sh [tag]          (default tag: logical-mznc:latest)
 # Environment: MZNC_IMAGE (default minizinc/mznc2026:latest), GCC_IMAGE (default gcc:14); CHECK_ONLY=1 skips the build
@@ -38,4 +39,15 @@ printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -qx -- '==========' || fail "optimisation: optimum not proved"
 [ "$(printf '%s\n' "$out" | sed -n 's/^_objective = \([0-9-]*\);$/\1/p' | tail -1)" = 18 ] ||
   fail "optimisation: last objective is not 18"
+echo "== the library's decompositions on the image's MiniZinc: regular, reified, and global_cardinality_low_up"
+out=$(docker run --rm -i "$tag" sh -c 'cat > /tmp/r.mzn && minizinc -a /tmp/r.mzn' 2>/dev/null <<'MZN'
+include "globals.mzn";
+array[1..3] of var 1..3: x;
+var bool: b;
+constraint b <-> regular(x, 3, 3, [| 1, 2, 0 | 3, 0, 1 | 0, 3, 2 |], 1, {1, 3});
+constraint global_cardinality_low_up(x, [1], [0], [2]);
+solve satisfy;
+MZN
+) || fail "decompositions: minizinc exited with status $?"
+[ "$(printf '%s\n' "$out" | grep -cx -- '----------')" = 26 ] || fail "decompositions: not the 26 solutions"
 echo "all checks passed"

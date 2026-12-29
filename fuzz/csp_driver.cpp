@@ -257,6 +257,7 @@ namespace {
                             : values == "split"  ? csp::value_selection::split
                             : values == "random" ? csp::value_selection::random
                             : values == "median" ? csp::value_selection::median
+                            : values == "reverse_split" ? csp::value_selection::reverse_split
                                                  : csp::value_selection::min;
       p.options.seed      = static_cast<std::uint64_t>(read_int(in));
       const std::int64_t restarts {read_int(in)};

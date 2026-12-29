@@ -562,12 +562,13 @@ TEST(csp_flatzinc_search_annotations_and_domain_lin_eq)
       int_search([y], largest, indomain_random, complete),
       bool_search([b, true], dom_wdeg, indomain_min, complete),
       int_search([1, 2], first_fail, indomain_min, complete),
+      int_search([y, x], input_order, indomain_reverse_split, complete),
       restart_luby(100)
     ]) satisfy;
   )"};
   const csp::fzn_problem p   {csp::parse_flatzinc(fzn)};
   EXPECT_EQ(p.decision_vars.size(), 3U); // x, y, b (not d)
-  EXPECT_EQ(p.search_groups.size(), 5U); // constant-only group dropped
+  EXPECT_EQ(p.search_groups.size(), 6U); // constant-only group dropped
   EXPECT(p.search_groups[0].variables == csp::variable_selection::input_order);
   EXPECT(p.search_groups[0].values == csp::value_selection::max);
   EXPECT(p.search_groups[1].variables == csp::variable_selection::anti_first_fail);
@@ -578,6 +579,7 @@ TEST(csp_flatzinc_search_annotations_and_domain_lin_eq)
   EXPECT(p.search_groups[3].values == csp::value_selection::random);
   EXPECT(p.search_groups[4].variables == csp::variable_selection::dom_wdeg);
   EXPECT(p.search_groups[4].values == csp::value_selection::min);
+  EXPECT(p.search_groups[5].values == csp::value_selection::reverse_split);
   csp::solve_options opts;
   opts.branch_groups = p.search_groups;
   const csp::result r {csp::solve(p.model, opts)};

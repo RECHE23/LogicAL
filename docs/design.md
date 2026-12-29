@@ -84,8 +84,10 @@ Every algorithm is meant to run **during compilation** as well as at run time, f
   runs out, never loops forever; a grounding, whose partial result would be a wrong program, throws
   `std::length_error` past its size limit.
 - One part is run time only: parallelism. `logical::race` (`core/race.hpp`) runs several searches on as many threads,
-  the first answer raising the stop flag the others poll, and `sat::portfolio` (`sat/portfolio.hpp`) races
-  differently seeded solvers that share learnt clauses through `solver::share`. They use threads, locks,
+  the first answer raising the stop flag the others poll. On it, `sat::portfolio` (`sat/portfolio.hpp`) races
+  differently seeded solvers that share learnt clauses through `solver::share`, `asp::minimise_race`
+  (`asp/portfolio.hpp`) races the strategies of an optimisation, and `csp::portfolio` (`csp/portfolio.hpp`) runs
+  several searches of one model that share the best objective through `searcher::improve_on`. They use threads, locks,
   `std::function` and `std::unique_ptr`, so they stand beside the algorithms rather than in them: the solvers they
   drive stay `constexpr`, and sequential.
 - Results that must survive into the program are frozen with `logical::freeze<[] { … }>()` into a `std::array`.
@@ -103,6 +105,7 @@ statuses:
 | `sat::maxsat_solver`, `sat::pb_solver::minimise` | `max_conflicts`; `pb_minimise_options::turn_conflicts` is a turn's length, not a limit | `maxsat_status`: optimal, satisfiable, unsatisfiable, unknown |
 | `asp::answer_set_solver` | `max_conflicts` (a parameter) | `sat::status`, with `optimal()` after `minimise` |
 | `csp::solve` | `solve_options::max_nodes`, `max_fails` | `csp::status`: satisfiable, unsatisfiable, unknown, optimal |
+| `csp::portfolio` | each member's `max_nodes`, `max_fails` (per member, not for the whole) | `csp::status`, as `csp::solve` |
 | `logic::sld_engine` | `sld_options::max_inferences` | `sld_status`: running, exhausted, solution_limit, inference_limit, error, paused |
 
 In Python the same names: `max_conflicts` (`logical.sat` keeps `conflict_limit` as its alias), `max_nodes`,

@@ -129,6 +129,34 @@ TEST(csp_searcher_slices_match_one_call)
   EXPECT_THROWS((void)s.next_solution(), std::invalid_argument);
 }
 
+TEST(csp_searcher_each_solution)
+{
+  // With `each_solution`, a call returns after each better solution: one solution more per call until the proof,
+  // the same solutions and the same search as without it. A satisfaction search stops at its first solution anyway.
+  const csp::model  m     {golomb5()};
+  const csp::result whole {csp::solve(m)};
+  csp::searcher     s     {m};
+  std::uint64_t     calls {0};
+  while (!s.finished()) {
+    const csp::status st {s.run(csp::unlimited, nullptr, true)};
+    ++calls;
+    if (!s.finished()) {
+      EXPECT(st == csp::status::satisfiable);
+      EXPECT_EQ(s.best().stats.solutions, calls);
+    }
+  }
+  EXPECT_EQ(calls, whole.stats.solutions + 1U); // the last call proves the optimum
+  EXPECT(s.best().status == csp::status::optimal);
+  EXPECT(s.best().values == whole.values);
+  EXPECT_EQ(s.stats().nodes, whole.stats.nodes);
+  csp::model     sat;
+  const var      x {sat.int_var(0, 3)};
+  csp::searcher  t {sat};
+  EXPECT(t.run(csp::unlimited, nullptr, true) == csp::status::satisfiable);
+  EXPECT(t.finished());
+  EXPECT_EQ(t.best().value(x), 0);
+}
+
 TEST(csp_searcher_pauses_and_limits)
 {
   // A satisfaction search paused before any solution, then finished.

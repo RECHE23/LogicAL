@@ -326,7 +326,8 @@ subset and are excluded.
 ### 5. Constraints (CSP) — 25 MiniZinc Challenge (2022–2025) instances across 19 families
 
 Competitors: Gecode (`fzn-gecode -p 1`), Chuffed (`fzn-chuffed`), and OR-Tools CP-SAT (`fzn-cp-sat --threads=1`),
-bundled with MiniZinc 2.11 (`~/.local/opt/minizinc/bin/minizinc` or on `PATH`). Flattening (`minizinc -c`) is excluded
+all three without `-f`, and LogicAL with `csp_runner -f` (free search: the variables of the model's search annotations
+first, under its own heuristics, as its figures have always been measured), bundled with MiniZinc 2.11 (`~/.local/opt/minizinc/bin/minizinc` or on `PATH`). Flattening (`minizinc -c`) is excluded
 for every solver alike: each model is flattened once per solver library (`share/minizinc/logical/`, `gecode`, `chuffed`,
 `cp-sat`) with `--output-mode dzn --output-objective`, and each FlatZinc executable is timed directly on its `.fzn`.
 Optimisation solvers run with intermediate solution output so both time to proof of optimality and the best objective
@@ -341,7 +342,8 @@ through `mznc2025_probs.tar.gz`, SHA-256 verified in [`fetch.sh`](fetch.sh)). Th
 FlatZinc front-end and finite-domain limits (`bitset threshold = 2^24`, `value_limit = 2^52`) that Gecode solves well
 under 60 s.
 
-End-to-end MiniZinc integration works via `share/minizinc/solvers/logical.msc` and `share/minizinc/logical/`:
+End-to-end MiniZinc integration works via `share/minizinc/solvers/logical.msc` and `share/minizinc/logical/` (tested
+with MiniZinc 2.9.7, the Challenge image's, and 2.11; `tools/diff_flatzinc.py` compares it with Gecode):
 
 ```sh
 MZN_SOLVER_PATH="$PWD/share/minizinc/solvers" minizinc --solver logical model.mzn data.dzn
@@ -352,9 +354,14 @@ committed tree (the runner compiled statically in `gcc:14`, since the Challenge 
 into `minizinc/mznc2026:latest` with LogicAL as MiniZinc's default solver) and runs the Challenge's checks
 (`/minizinc/fd.mpc`, `free.mpc` and `par.mpc` on its test model) and an optimisation with `-i --output-mode dzn
 --output-objective`, as the Challenge calls solvers (no `-t`: the Challenge stops the process at 20 minutes and keeps
-the last solution printed; the runner flushes each one). The parallel classes pass `-p <n>` (in `stdFlags`): the
-runner then solves with `logical::csp::portfolio`, n searches sharing the best objective. `MZNC_IMAGE` selects next
-year's image once published.
+the last solution printed; the runner flushes each one). The runner's three modes match the Challenge's classes. FD
+(no `-f`) follows the search annotations as written, as the FD class requires: their variable and value orders, then
+its own search on the variables they leave, with learning and restarts (which only cut subtrees without a solution,
+so it finds the solutions a plain search in that order finds, in the same order) but without neighbourhood dives.
+FREE (`-f`) puts the annotations' variables first under its own heuristics. The parallel classes pass `-p <n>` (in
+`stdFlags`): the runner then solves with `logical::csp::portfolio`, n searches sharing the best objective, one of
+them following the annotations as written and the others searching freely. `MZNC_IMAGE` selects next year's image
+once published.
 
 ---
 
@@ -363,7 +370,8 @@ year's image once published.
 - **CSP search and domain limits:** LogicAL's `logical::csp` engine is a finite-domain CP solver with lazy clause
   generation (1-UIP learning, as Chuffed), `dom/wdeg` with Luby restarts, large neighbourhood search (on by default
   in the runner) and Régin/compact-table/bounds propagation, but no LP relaxation or presolve (CP-SAT) and one thread.
-  FlatZinc search annotations (`int_search`, `bool_search`, `seq_search`) are followed unless `-f`; floating-point
+  FlatZinc search annotations (`int_search`, `bool_search`, `seq_search`) are followed unless `-f`, which only puts
+  their variables first (`--ignore-search` ignores them); floating-point
   and set variables and unbounded integer variables are outside LogicAL's scope. Wide
   integer domains use bounds plus optional holes (instead of a bitset) once they exceed the `2^24` bitset threshold.
 - **SAT inprocessing:** LogicAL's `constexpr` CDCL solver implements watched literals, 1-UIP conflict analysis,

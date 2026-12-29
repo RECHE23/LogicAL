@@ -759,7 +759,9 @@ def run_csp_once(
     timeout_ms = max(1, int(timeout_s * 1000))
 
     if tool == "logical":
-        cmd = [binary, "-t", str(timeout_ms), "--instance", instance_id]
+        # Free search (-f): the variables of the model's search annotations first, under LogicAL's own heuristics,
+        # as LogicAL's figures have always been measured; without -f it follows them as written (the FD class).
+        cmd = [binary, "-f", "-t", str(timeout_ms), "--instance", instance_id]
         if is_opt:
             cmd.append("-a")
         cmd.append(str(fzn_path))

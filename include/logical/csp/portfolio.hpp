@@ -68,7 +68,7 @@ namespace logical::csp {
       std::uint64_t published  {0}; // the member's solutions already offered
       bool          answered   {false};
       while (true) {
-        const status           st   {s.run(slice_nodes, flag)};
+        const status           st   {s.run(slice_nodes, flag, true)};
         const result&          r    {s.best()};
         const std::scoped_lock lock {state.mutex};
         if (r.stats.solutions > published) {
@@ -115,8 +115,8 @@ namespace logical::csp {
    *
    *        Unless `portfolio_options::members` lists them, member 0 runs with `base` and member k > 0 with the seed
    *        `base.seed + k` and, by k modulo 4: the base's other options (0), ten times as many failures per restart
-   *        unit (1), random values (2), a tenth of them, at least 1 (3). After every `slice_nodes` decisions a member
-   *        publishes its best solution if it beats the portfolio's, then bounds its own search by the portfolio's
+   *        unit (1), random values (2), a tenth of them, at least 1 (3). After every `slice_nodes` decisions, and after
+   *        each better solution of its own, a member publishes its best solution if it beats the portfolio's, then bounds its own search by the portfolio's
    *        best. A satisfaction model ends at the first solution; an optimisation when a member exhausts its search
    *        (the best is then optimal, or there is no solution). With one member, no thread is started.
    */

@@ -66,11 +66,12 @@ namespace logical::csp {
   //! \brief Which branching the search makes on the chosen variable.
   enum class value_selection : std::uint8_t
   {
-    min,    //!< `x = min(x)`, then `x != min(x)`.
-    max,    //!< `x = max(x)`, then `x != max(x)`.
-    split,  //!< `x <= m`, then `x > m`, `m` the middle of the bounds (rounded down).
-    random, //!< `x = v`, then `x != v`, `v` drawn uniformly from the domain.
-    median, //!< `x = m`, then `x != m`, `m` the median value in the domain.
+    min,           //!< `x = min(x)`, then `x != min(x)`.
+    max,           //!< `x = max(x)`, then `x != max(x)`.
+    split,         //!< `x <= m`, then `x > m`, `m` the middle of the bounds (rounded down).
+    random,        //!< `x = v`, then `x != v`, `v` drawn uniformly from the domain.
+    median,        //!< `x = m`, then `x != m`, `m` the median value in the domain.
+    reverse_split, //!< `x > m`, then `x <= m`, `m` the middle of the bounds (rounded down).
   };
 
   //! \brief One ordered group of variables to branch on with its own variable and value heuristics.
@@ -147,11 +148,12 @@ namespace logical::csp {
 
     using ::logical::detail::luby;
 
-    //! \brief A decision: `x = value`, or `x <= value` when `split`.
+    //! \brief A decision: `x = value`, or `x <= value` when `split` (`x >= value` when `upper` too).
     struct decision
     {
       std::uint32_t var          {0};     //!< The variable.
       bool          split        {false}; //!< `x <= value` rather than `x = value`.
+      bool          upper        {false}; //!< With `split`: `x >= value` rather than `x <= value`.
       std::int64_t  value        {0};     //!< The value.
       std::size_t   mark         {0};     //!< The domain-store trail position before the decision.
       std::size_t   prop_mark    {0};     //!< The propagation-trail position before the decision.
@@ -351,7 +353,11 @@ namespace logical::csp {
           stats_.max_depth = frames_.size() > stats_.max_depth ? frames_.size() : stats_.max_depth;
           if (learning_) {
             engine_.set_level(static_cast<std::uint32_t>(frames_.size()));
-            engine_.decide(atom {.var = d.var, .op = d.split ? atom_op::le : atom_op::eq, .val = d.value});
+            atom_op op {atom_op::eq};
+            if (d.split) {
+              op = d.upper ? atom_op::ge : atom_op::le;
+            }
+            engine_.decide(atom {.var = d.var, .op = op, .val = d.value});
             const step r {resolve_conflicts(true)};
             if (r != step::paused) {
               return r;
@@ -416,7 +422,10 @@ namespace logical::csp {
       constexpr void apply(const decision& d,
                            bool            refute)
       {
-        if (d.split) {
+        if (d.split && d.upper) {
+          (void)(refute ? engine_.restrict_max(d.var, d.value - 1) : engine_.restrict_min(d.var, d.value));
+        }
+        else if (d.split) {
           (void)(refute ? engine_.restrict_min(d.var, d.value + 1) : engine_.restrict_max(d.var, d.value));
         }
         else {
@@ -794,7 +803,7 @@ namespace logical::csp {
                                                     value_selection    vals) const noexcept
       {
         return learning_ && vars == variable_selection::dom_wdeg && vals != value_selection::random
-               && vals != value_selection::split;
+               && vals != value_selection::split && vals != value_selection::reverse_split;
       }
 
       [[nodiscard]] constexpr std::uint32_t select(value_selection& val_sel,
@@ -837,6 +846,11 @@ namespace logical::csp {
           case value_selection::split:
             out.split = true;
             out.value = floor_div(d.min(x) + d.max(x), 2);
+            break;
+          case value_selection::reverse_split:
+            out.split = true;
+            out.upper = true;
+            out.value = floor_div(d.min(x) + d.max(x), 2) + 1;
             break;
           case value_selection::median:
             out.value = d.nth(x, (d.size(x) - 1U) / 2U); // the exact size: heuristic_size saturates
@@ -942,12 +956,18 @@ namespace logical::csp {
 
     /*!
      * \brief Searches for at most \p slice_nodes more decisions toward the answer of `solve`, with optional stop.
+     * \param slice_nodes   The decisions of this call at most.
+     * \param stop          The stop flag, polled at every decision.
+     * \param each_solution Also returns after each better solution of an optimisation, so that every one can be
+     *                      reported (the solutions a call finds otherwise leave only the last in `best()`).
      * \return `satisfiable` with a solution (for an optimisation, the best so far), `optimal`, `unsatisfiable`, or
-     *         `unknown`; the answer is final once `finished()`, otherwise the slice ended and `run` goes on.
+     *         `unknown`; the answer is final once `finished()`, otherwise the slice ended (or, with \p each_solution,
+     *         a better solution was found) and `run` goes on.
      * \throws std::invalid_argument if the searcher is for an enumeration.
      */
     constexpr status run(std::uint64_t slice_nodes          = unlimited,
-                         stop_flag     stop                 = nullptr)
+                         stop_flag     stop                 = nullptr,
+                         bool          each_solution        = false)
     {
       require(search_goal::solve, "logical::csp::searcher::run: the searcher is for an enumeration");
       while (!finished_) {
@@ -967,6 +987,9 @@ namespace logical::csp {
           }
           outside_ = false; // a solution beats every bound the search was given
           tighten(best_.objective);
+          if (each_solution) {
+            break;
+          }
           continue;
         }
         if (s == detail::step::exhausted) {

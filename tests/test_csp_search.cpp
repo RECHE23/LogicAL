@@ -71,7 +71,8 @@ TEST(csp_search_heuristics)
                           csp::variable_selection::dom_wdeg, csp::variable_selection::smallest,
                           csp::variable_selection::largest, csp::variable_selection::anti_first_fail}) {
     for (const auto vals : {csp::value_selection::min, csp::value_selection::max, csp::value_selection::split,
-                            csp::value_selection::random, csp::value_selection::median}) {
+                            csp::value_selection::random, csp::value_selection::median,
+                            csp::value_selection::reverse_split}) {
       for (const bool restarts : {false, true}) {
         csp::solve_options options;
         options.variables     = vars;
@@ -92,6 +93,30 @@ TEST(csp_search_heuristics)
       }
     }
   }
+}
+
+TEST(csp_search_reverse_split)
+{
+  // The upper half first: x >= 5, then x >= 8, then x >= 9 (x = 9) for a free x in 0..9; under x <= 6, x >= 4, then
+  // x >= 6; at negative bounds the middle rounds down (-3..0: x >= -1, then x >= 0). Every solution, in that order.
+  for (const std::int64_t cap : {9, 6}) {
+    csp::model m;
+    const var  x {m.int_var(0, 9)};
+    m.add(x <= cap);
+    csp::solve_options options;
+    options.values = csp::value_selection::reverse_split;
+    EXPECT_EQ(csp::solve(m, options).value(x), cap);
+    const auto all {csp::solve_all(m, options)};
+    EXPECT_EQ(all.solutions.size(), static_cast<std::size_t>(cap + 1));
+    for (std::size_t k {0}; k < all.solutions.size(); ++k) {
+      EXPECT_EQ(all.solutions[k][x.id], cap - static_cast<std::int64_t>(k));
+    }
+  }
+  csp::model         m;
+  const var          x {m.int_var(-3, 0)};
+  csp::solve_options options;
+  options.values = csp::value_selection::reverse_split;
+  EXPECT_EQ(csp::solve(m, options).value(x), 0);
 }
 
 TEST(csp_search_restarts_count)

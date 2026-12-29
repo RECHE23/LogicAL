@@ -5,7 +5,8 @@
  *
  *        Its one key idea: each search already polls a stop flag (`stop_flag`), so a race needs no cooperation beyond
  *        it — one shared flag, raised by the first answer, by a failure or by the caller's own flag. This header and
- *        the portfolios built on it (`sat/portfolio.hpp`, `asp/portfolio.hpp`) are the library's run-time-only part:
+ *        the portfolios built on it (`sat/portfolio.hpp`, `asp/portfolio.hpp`, `csp/portfolio.hpp`) are the library's
+ *        run-time-only part:
  *        threads cannot run in a constant expression. No umbrella header of `core` includes it.
  */
 #ifndef LOGICAL_CORE_RACE_HPP

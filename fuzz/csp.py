@@ -643,7 +643,7 @@ def check(model, mode, answer, rng_case):
 
 def random_search(rng):
     s = f"{rng.choice(['input_order', 'first_fail', 'dom_wdeg'])} " \
-        f"{rng.choice(['min', 'max', 'split', 'random', 'median'])} {rng.randint(0, 1000)} {rng.choice([0, 0, 1, 2])}"
+        f"{rng.choice(['min', 'max', 'split', 'random', 'median', 'reverse_split'])} {rng.randint(0, 1000)} {rng.choice([0, 0, 1, 2])}"
     return s
 
 

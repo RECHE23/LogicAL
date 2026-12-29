@@ -60,7 +60,8 @@ target_include_directories(logical INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_features(logical INTERFACE cxx_std_20)
-# The parallel SAT portfolio (logical/sat/portfolio.hpp) runs threads; everything else needs only the standard library.
+# The parallel parts (logical/core/race.hpp and the SAT, ASP and CSP portfolios on it) run threads; everything else
+# needs only the standard library.
 find_package(Threads REQUIRED)
 target_link_libraries(logical INTERFACE Threads::Threads)
 

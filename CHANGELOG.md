@@ -24,9 +24,15 @@ layer. A change that can break code is listed under **Breaking** and held for a 
   the variables outside the cover and the sum of them all (the number of variables), so that each count is bounded by
   what the others leave, as a native propagator's reasoning on the cardinalities does; with exact counts for some
   values (rotating-workforce-scheduling's daily shifts), the library's counts alone left the rest of the variables
-  free to take them. `regular` and `regular_nfa` become chains of ternary tables (state, symbol, next state), domain
-  consistent, where the library's decomposition (an element on a linearised index) only bounds the index. Checked
-  against Gecode on 400 random models (every solution counted). Lab, 60 s on the 41 MiniZinc instances: 31 finished
+  free to take them. `regular` (symbols `1..S` or any set, as MiniZinc 2.10 and later call it for symbols that do not
+  start at 1) and `regular_nfa` become chains of ternary tables (state, symbol, next state), domain consistent, where
+  the library's decomposition (an element on a linearised index) only bounds the index; reified `regular` uses the
+  same tables over a dead state, so that MiniZinc 2.9 (the Challenge image's), whose library aborts on it, accepts it
+  too. The files depend on no version-specific declaration and are tested with MiniZinc 2.9.7 and 2.11.
+  `tools/diff_flatzinc.py` counts every solution of ten cases against Gecode (a transition to state 0, symbols
+  outside the alphabet or from 0, a sequence indexed from 0, an automaton without transitions, an NFA state without a
+  move, `not` and `<->`, a cover with a repeated value), each of which fails once its file is broken on purpose, and
+  `tools/mznc/build.sh` checks a reified `regular` and a cardinality in the image. Lab, 60 s on the 41 MiniZinc instances: 31 finished
   instead of 29.5, 0.92x the time on the instances both finish; peacable_queens n7 proved (40.7 s), cable-tree-wiring
   5.15 M instead of 7.23 M. With the model's search followed as written (Gecode's 8 failures), rws e-90-s-2 takes
   0.07 s instead of 1.8 s; without the cardinality sum, no solution in 60 s either way.
@@ -66,6 +72,18 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ### Fixed
 
+- `csp_runner` without `-f` (the MiniZinc Challenge's FD class, whose entries must follow the model's search
+  strategy) only put the annotations' variables first, under dom/wdeg, the smallest value and saved phases: it now
+  follows the annotations as written (their variable and value orders, then its own search on the variables they
+  leave), with learning and restarts, which only cut subtrees without a solution, but without neighbourhood dives.
+  `-f` keeps the former behaviour, the better one when free (the FREE class); `--ignore-search` ignores the
+  annotations, as `-f` did. With `-p`, one member follows the annotations and the others search freely. `run.py`
+  calls LogicAL with `-f`, as its figures were measured. Lab, 60 s on the 41 MiniZinc instances: without `-f`, 29
+  finished (rws e-90-s-2 in 0.06 s, handball10 proved in 21 s, mondoku 10-10-6 in 0.12 s instead of 0.53 s, but
+  black-hole, evm and gametes lost and worse open optimisations without dives); `-p 4`, 31 finished, 0.79x the time
+  of one free search on the instances both finish.
+- FlatZinc `indomain_reverse_split` was read as `indomain_min`: it is `value_selection::reverse_split` (`x > m`, then
+  `x <= m`, `m` the middle of the bounds rounded down).
 - `csp_runner`, and so `minizinc --solver logical`, could answer seconds past its time limit: it looked at the
   clock between slices of 1024 nodes, and a slice took up to 5 s on `aircraft-disassembly` (67.6 s for 60). A
   watchdog now raises the search's stop flag at the deadline, and `tree_search` polls that flag at every node

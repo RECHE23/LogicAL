@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Differential test suite for LogicAL's FlatZinc front-end vs Gecode via MiniZinc.
 
-Runs 32 small MiniZinc models (satisfaction, all-solutions enumeration, UNSAT, and
+Runs 42 small MiniZinc models (satisfaction, all-solutions enumeration, UNSAT, and
 optimisation) through both `minizinc --solver logical` and `minizinc --solver gecode`,
 compares statuses / objectives / solution counts, and independently verifies every
 solution LogicAL produces by checking it back against the original MiniZinc model with
@@ -494,6 +494,111 @@ include "globals.mzn";
 int: n = 7;
 array [0..n-1] of var 0..n-1: s;
 constraint forall (i in 0..n-1) (s[i] = sum (j in 0..n-1) (bool2int(s[j] = i)));
+solve satisfy;
+""",
+    ),
+    # The decompositions of share/minizinc/logical (regular, regular_nfa, their sets of symbols and reified forms,
+    # global_cardinality_low_up): every solution, against Gecode. The reified cases keep the variables in the
+    # alphabet, outside which MiniZinc's library itself differs by version.
+    ModelCase(
+        name="regular_dead_state_all",
+        kind="all",
+        mzn=r"""
+include "globals.mzn";
+array [1..4] of var 0..4: x;  % 0 and 4 lie outside the alphabet 1..3
+constraint regular(x, 3, 3, [| 1, 2, 0 | 3, 0, 1 | 0, 3, 2 |], 1, {1, 3});
+solve satisfy;
+""",
+    ),
+    ModelCase(
+        name="regular_index_from_0_all",
+        kind="all",
+        mzn=r"""
+include "globals.mzn";
+array [0..4] of var 1..2: x;
+constraint regular(x, 2, 2, [| 1, 2 | 2, 1 |], 1, {2});
+solve satisfy;
+""",
+    ),
+    ModelCase(
+        name="regular_symbols_0_2_all",
+        kind="all",
+        mzn=r"""
+include "globals.mzn";
+array [1..4] of var -1..3: x;  % the symbols are 0..2
+constraint regular(x, 3, 0..2, array2d(1..3, 0..2, [1, 2, 0, 3, 0, 1, 0, 3, 2]), 1, {1, 3});
+solve satisfy;
+""",
+    ),
+    ModelCase(
+        name="regular_no_transition_unsat",
+        kind="unsat",
+        mzn=r"""
+include "globals.mzn";
+array [1..2] of var 1..2: x;
+constraint regular(x, 2, 2, [| 0, 0 | 0, 0 |], 1, {1, 2});
+solve satisfy;
+""",
+    ),
+    ModelCase(
+        name="regular_not_all",
+        kind="all",
+        mzn=r"""
+include "globals.mzn";
+array [1..4] of var 1..3: x;
+constraint not regular(x, 3, 3, [| 1, 2, 0 | 3, 0, 1 | 0, 3, 2 |], 1, {1, 3});
+solve satisfy;
+""",
+    ),
+    ModelCase(
+        name="regular_reif_all",
+        kind="all",
+        mzn=r"""
+include "globals.mzn";
+array [1..3] of var 1..3: x;
+var bool: b;
+constraint b <-> regular(x, 3, 3, [| 1, 2, 0 | 3, 0, 1 | 0, 3, 2 |], 1, {1, 3});
+solve satisfy;
+""",
+    ),
+    ModelCase(
+        name="regular_set_reif_all",
+        kind="all",
+        mzn=r"""
+include "globals.mzn";
+array [1..3] of var 0..2: x;
+var bool: b;
+constraint b <-> regular(x, 3, 0..2, array2d(1..3, 0..2, [1, 2, 0, 3, 0, 1, 0, 3, 2]), 1, {1, 3});
+solve satisfy;
+""",
+    ),
+    ModelCase(
+        name="regular_nfa_all",
+        kind="all",
+        mzn=r"""
+include "globals.mzn";
+array [1..4] of var 0..3: x;  % 0 and 3 lie outside the alphabet 1..2; state 2 has no move on 2
+constraint regular_nfa(x, 3, 2, [| {1, 2}, {3} | {3}, {} | {1}, {2, 3} |], 1, {3});
+solve satisfy;
+""",
+    ),
+    ModelCase(
+        name="gcc_low_up_all",
+        kind="all",
+        mzn=r"""
+include "globals.mzn";
+array [1..5] of var 0..3: x;
+constraint global_cardinality_low_up(x, [1, 2], [2, 1], [2, 1]);
+solve satisfy;
+""",
+    ),
+    ModelCase(
+        name="gcc_repeated_cover_all",
+        kind="all",
+        mzn=r"""
+include "globals.mzn";
+array [1..4] of var 0..2: x;
+constraint global_cardinality_low_up(x, [1, 2, 1], [1, 0, 0], [3, 2, 1]);
 solve satisfy;
 """,
     ),

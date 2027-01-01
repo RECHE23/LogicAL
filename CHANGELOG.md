@@ -9,13 +9,14 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## 2027.1.0 — 2027-01-02
 
-Users of 2026.12.6 should upgrade: it has five defects that this release fixes (under Fixed). Python's
+Users of 2026.12.6 should upgrade: it has six defects that this release fixes (under Fixed). Python's
 `csp.solve_all` can end before the last solution without a word, or list none of a satisfiable model. `times` can make
 `csp::solve` report a worse optimum as optimal, or a satisfiable model as unsatisfiable. `table` can accept a false
 solution when one variable fills several of its columns, or is made equal to another by `x == y`. A thread refused by the
 system after the first ends the process in `race`, `sat::portfolio`, `asp::minimise_race` and Python's
 `optimum(strategy="race")`. A `#const` defined from another `#const` is left unresolved, which gives wrong answer
-sets.
+sets. In 32-bit builds only, and so in the 32-bit Windows wheel, a CSP variable over 2^32 values, or a few more, can
+make a satisfiable model unsatisfiable, or crash.
 
 ### Breaking
 
@@ -82,6 +83,16 @@ sets.
 
 ### Fixed
 
+- **Wrong answer, in 32-bit builds only (the 32-bit Windows wheel): a CSP variable over 2^32 values, or a few more**,
+  such as `m.int_var(0, 2**32 - 1)` or `m.int_var(-2**31, 2**31 - 1)`; any width from a multiple of 2^32 to 2^24
+  more. The width was computed in a 32-bit `std::size_t` and wrapped to a small one, so that the domain kept too few
+  values: `x == 1000` was unsatisfiable, or the process read and wrote past an array and crashed. `table` and
+  `all_different` made the same mistake on values that far apart. The widths are now computed in 64 bits. 64-bit
+  builds were right, and are unchanged.
+- **FlatZinc: an array whose index set does not match its length is refused at any width.** In a 32-bit build, an index
+  set of 2^32 elements or more was counted modulo 2^32, so that `array [1..4294967298] of int: a = [5, 6];` was
+  accepted and `a[3]` read past the array. In every build, an empty array over the whole int64 range was accepted, and
+  reading it crashed. Only malformed files are concerned, and only in C++.
 - **Python `csp.solve_all` no longer ends before the last solution**: after 32 768 decisions without a new solution, the
   iterator stopped as if every solution had been listed, with no error (it could list none of a satisfiable model).
   Since 2026.12.1. `csp.solve` and the C++ library were right. Each solution found is handed over before the search

@@ -2587,12 +2587,12 @@ namespace logical::csp::detail {
           table_column&      col  {d.cols[k]};
           const std::int64_t lo   {col_vals.front()};
           const std::int64_t hi   {col_vals.back()};
-          const auto         span {static_cast<std::size_t>(hi - lo) + 1U};
+          const auto         span {static_cast<std::uint64_t>(hi - lo) + 1U}; // past a 32-bit std::size_t
           if (span <= (4U * col_vals.size()) + 64U) {
             col.dense = true;
             col.low   = lo;
             col.high  = hi;
-            col.dense_rows.assign(span, no_prop);
+            col.dense_rows.assign(static_cast<std::size_t>(span), no_prop);
             for (const std::int64_t v : col_vals) {
               col.dense_rows[static_cast<std::size_t>(v - lo)] = static_cast<std::uint32_t>(total_rows++);
             }
@@ -3671,9 +3671,9 @@ namespace logical::csp::detail {
         low  = std::min(low, cells_[adjacency_begin_[i]]);
         high = std::max(high, cells_[adjacency_begin_[i + 1U] - 1U]);
       }
-      const auto range {static_cast<std::size_t>(high - low) + 1U};
+      const auto range {static_cast<std::uint64_t>(high - low) + 1U}; // past a 32-bit std::size_t
       if (range <= (4U * cells_.size()) + 64U) {
-        slot_.assign(range, graph::no_vertex);
+        slot_.assign(static_cast<std::size_t>(range), graph::no_vertex);
         for (const std::int64_t v : cells_) {
           slot_[static_cast<std::size_t>(v - low)] = 0;
         }

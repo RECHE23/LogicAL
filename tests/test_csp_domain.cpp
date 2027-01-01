@@ -118,6 +118,26 @@ TEST(csp_domain_wide)
   EXPECT_EQ(d.size(enormous), static_cast<std::uint64_t>(csp::value_limit) + 1U);
 }
 
+TEST(csp_domain_width_past_32_bits)
+{
+  // A width past a 32-bit std::size_t is a wide domain, whatever it leaves modulo 2^32: 0, 1 or a few values were taken
+  // for a narrow one there, whose bitset held too few of them.
+  constexpr std::int64_t past {std::int64_t {1} << 32U};
+  for (const std::int64_t span : {past - 1, past, past + 9, 2 * past}) {
+    domain_store d;
+    const auto   x {d.add_interval(-5, span - 5)};
+    EXPECT(d.wide(x));
+    EXPECT_EQ(d.size(x), static_cast<std::uint64_t>(span) + 1U);
+    EXPECT(d.contains(x, 1000));
+    EXPECT(d.contains(x, span - 5));
+    EXPECT_EQ(d.next(x, -5), -4);
+    const auto y {d.add_values({0, 3, span})};
+    EXPECT(d.wide(y));
+    EXPECT_EQ(d.values(y), (values {0, 3, span}));
+    EXPECT_EQ(d.next(y, 3), span);
+  }
+}
+
 TEST(csp_domain_wide_interval_holes_and_trail)
 {
   domain_store d;

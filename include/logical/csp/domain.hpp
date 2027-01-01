@@ -114,10 +114,11 @@ namespace logical::csp {
                                            std::int64_t hi)
       {
         check_bounds(lo, hi);
-        const auto width {static_cast<std::size_t>(hi - lo) + 1U};
-        if (width <= static_cast<std::size_t>(max_domain_width)) {
-          const std::uint32_t x {allocate(lo, hi, domain_kind::bitset)};
-          var_dom&            d {doms_[x]};
+        const std::int64_t span {hi - lo}; // below 2^53, and past a 32-bit std::size_t
+        if (span < max_domain_width) {
+          const std::size_t   width {static_cast<std::size_t>(span) + 1U};
+          const std::uint32_t x     {allocate(lo, hi, domain_kind::bitset)};
+          var_dom&            d     {doms_[x]};
           for (std::size_t k {0}; k < width / word_bits; ++k) {
             words_[static_cast<std::size_t>(d.begin) + k] = ~std::uint64_t {0};
           }
@@ -128,7 +129,7 @@ namespace logical::csp {
           return x;
         }
         const std::uint32_t x {allocate(lo, hi, domain_kind::interval_holes)};
-        wide_data(doms_[x]).size = static_cast<std::uint64_t>(width);
+        wide_data(doms_[x]).size = static_cast<std::uint64_t>(span) + 1U;
         sync_wide_size(doms_[x]);
         return x;
       }
@@ -156,8 +157,7 @@ namespace logical::csp {
         const std::int64_t lo {sorted.front()};
         const std::int64_t hi {sorted.back()};
         check_bounds(lo, hi);
-        const auto width      {static_cast<std::size_t>(hi - lo) + 1U};
-        if (width <= static_cast<std::size_t>(max_domain_width)) {
+        if (hi - lo < max_domain_width) { // below 2^53, and past a 32-bit std::size_t
           const std::uint32_t x {allocate(lo, hi, domain_kind::bitset)};
           var_dom&            d {doms_[x]};
           for (const std::int64_t v : sorted) {

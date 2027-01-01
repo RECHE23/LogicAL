@@ -921,7 +921,15 @@ namespace logical::csp {
         expect(fzn_tok_kind::rbracket, "expected ']' in array declaration");
         expect_keyword("of");
 
-        const std::size_t expected_len {idx_hi >= idx_lo ? static_cast<std::size_t>(idx_hi - idx_lo + 1) : 0U};
+        // Counted in 64 bits, without a signed overflow: a 32-bit std::size_t wraps at 2^32 elements, and hi - lo + 1
+        // wraps to 0 over the whole int64 range.
+        const auto length_matches {[idx_lo, idx_hi](std::size_t length) {
+                                     if (idx_hi < idx_lo) {
+                                       return length == 0U;
+                                     }
+                                     return length != 0U && static_cast<std::uint64_t>(length) - 1U
+                                            == static_cast<std::uint64_t>(idx_hi) - static_cast<std::uint64_t>(idx_lo);
+                                   }};
 
         if (cur_.kind == fzn_tok_kind::ident && cur_.text == "var") {
           bump();
@@ -935,7 +943,7 @@ namespace logical::csp {
           const std::size_t            arr_line {cur_.line};
           const std::size_t            arr_col  {cur_.column};
           std::vector<fzn_output_elem> elems    {parse_var_array_literal(vt.is_bool)};
-          if (elems.size() != expected_len) {
+          if (!length_matches(elems.size())) {
             fzn_fail("array length does not match index set", arr_line, arr_col);
           }
           if (vt.has_domain) {
@@ -999,7 +1007,7 @@ namespace logical::csp {
             }
           }
           expect(fzn_tok_kind::rbracket, "expected ']' for set array literal");
-          if (set_ids.size() != expected_len) {
+          if (!length_matches(set_ids.size())) {
             fzn_fail("array length does not match index set", arr_line, arr_col);
           }
           sym.kind     = fzn_sym_kind::par_set_array;
@@ -1009,7 +1017,7 @@ namespace logical::csp {
         else {
           const bool                is_bool {type_kw == "bool"};
           std::vector<std::int64_t> vals    {parse_par_array_literal(is_bool)};
-          if (vals.size() != expected_len) {
+          if (!length_matches(vals.size())) {
             fzn_fail("array length does not match index set", arr_line, arr_col);
           }
           sym.kind     = is_bool ? fzn_sym_kind::par_bool_array : fzn_sym_kind::par_int_array;

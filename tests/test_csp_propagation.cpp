@@ -307,6 +307,30 @@ TEST(csp_propagate_all_different_domain_over_wide_domains)
   EXPECT(r.values[x.id] != r.values[y.id] && r.values[y.id] != r.values[z.id]);
 }
 
+TEST(csp_propagate_values_apart_by_more_than_32_bits)
+{
+  // Values 2^32 apart in the union of narrow domains, or in a column of a table: the arrays that number them span more
+  // than a 32-bit std::size_t holds, which must not wrap into a dense one.
+  constexpr std::int64_t past {std::int64_t {1} << 32U};
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 1)};
+    const var  y {m.int_var(past, past + 1)};
+    const var  z {m.int_var(0, 1)};
+    const var  w {m.int_var(0, 2)};
+    m.all_different({x, y, z, w}, csp::consistency::domain);
+    EXPECT_EQ(root(m), (domains {{0, 1}, {past, past + 1}, {0, 1}, {2}}));
+  }
+  {
+    csp::model m;
+    const var  x {m.int_var(0, 2 * past)};
+    const var  y {m.int_var(0, 3)};
+    m.table({x, y}, {{0, 1}, {past, 2}, {past + 1, 3}, {2 * past, 0}});
+    m.add(y >= 2);
+    EXPECT_EQ(root(m), (domains {{past, past + 1}, {2, 3}}));
+  }
+}
+
 TEST(csp_propagate_all_different_bounds)
 {
   {

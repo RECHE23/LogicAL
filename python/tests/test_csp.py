@@ -103,6 +103,25 @@ class TestModelling(unittest.TestCase):
         result = csp.solve(m)
         self.assertEqual((result[x], result[y]), (77_777, 2**40))
 
+    def test_domains_wider_than_32_bits(self):
+        # A 32-bit wheel (Windows) took a width of 2**32 or a little more for a narrow domain: `x == 1000` below was
+        # unsatisfiable, or the process crashed. The C++ tests run in 64 bits only; these run in every wheel.
+        for low, high in ((0, 2**32 - 1), (-(2**31), 2**31 - 1), (0, 2**32), (0, 2**32 + 9)):
+            m = Model()
+            x, y = m.int_var(low, high), m.int_var(0, 10)
+            m.add(x == 1000 * y + 7)
+            m.maximize(y)
+            result = csp.solve(m)
+            self.assertEqual((result.status, result[x], result[y]), ("optimal", 10007, 10))
+        big = 2**32
+        values = [0, 3, big, big + 1, 2 * big]
+        m = Model()
+        x, y, z = m.int_var(values), m.int_var(values), m.int_var(0, 1)
+        m.table([x, y], [(0, big), (big, 0), (big + 1, 2 * big), (3, 3)])
+        m.all_different([x, y, z])
+        got = sorted((s[x], s[y], s[z]) for s in csp.solve_all(m))
+        self.assertEqual(got, [(0, big, 1), (big, 0, 1), (big + 1, 2 * big, 0), (big + 1, 2 * big, 1)])
+
     def test_strict_and_reverse_comparisons(self):
         for build, holds in ((lambda x, y: x < y, lambda a, b: a < b), (lambda x, y: x > y, lambda a, b: a > b),
                              (lambda x, y: x >= y, lambda a, b: a >= b), (lambda x, y: 3 <= x, lambda a, b: a >= 3),

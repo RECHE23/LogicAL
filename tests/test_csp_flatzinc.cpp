@@ -502,6 +502,15 @@ TEST(csp_flatzinc_error_paths)
   expect_parse_error("array [1..1] of float: a = [1.0]; solve satisfy;", "unsupported array element type 'float'");
   expect_parse_error("array [1..2] of int: a = [1]; solve satisfy;", "array length does not match");
   expect_parse_error("array [1..2] of set of int: a = [1..2]; solve satisfy;", "array length does not match");
+  // The length is counted in 64 bits: a 32-bit std::size_t would wrap these to 2 and to 0.
+  expect_parse_error("array [1..4294967298] of int: a = [5, 6]; solve satisfy;", "array length does not match");
+  expect_parse_error("array [1..4294967298] of set of int: a = [1..2, 1..2]; solve satisfy;",
+                     "array length does not match");
+  expect_parse_error("var 0..9: y; array [1..4294967298] of var int: a = [y, y]; solve satisfy;",
+                     "array length does not match");
+  // Over the whole int64 range, hi - lo + 1 would wrap to 0 on every build.
+  expect_parse_error("array [-9223372036854775808..9223372036854775807] of int: a = []; solve satisfy;",
+                     "array length does not match");
   expect_parse_error("var 1..2: x; array [1..2] of var int: a = [x]; solve satisfy;", "array length does not match");
   expect_parse_error("int: x = 1; array [1..1] of int: a = [1]; int: y = a[0]; solve satisfy;", "array index out of bounds");
   expect_parse_error("array [1..1] of int: a = [1]; int: y = a[2]; solve satisfy;", "array index out of bounds");

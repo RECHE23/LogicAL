@@ -386,6 +386,15 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(len(first), 8)
         self.assertEqual(len(list(it)), 91)
 
+    def test_solve_all_keeps_the_variables_it_started_with(self):
+        # L-45: a variable declared after the enumeration began is not in its solutions, and raises nothing.
+        m = csp.Model()
+        x = m.int_var(0, 2)
+        solutions = csp.solve_all(m)
+        self.assertEqual(next(solutions), {x: 0})
+        m.int_var(0, 1)
+        self.assertEqual(list(solutions), [{x: 1}, {x: 2}])
+
     def test_solve_all_goes_on_past_any_number_of_nodes(self):
         # b = 0 is a pigeonhole (8 values for 9 variables) refuted in more than 32 768 nodes; b = 1 has one solution.
         m = Model()
@@ -580,6 +589,9 @@ class TestAgainstCPSAT(unittest.TestCase):
                 theirs.Maximize(sum(c * y for c, y in zip(coefs, ys)))
             solver = cp_model.CpSolver()
             solver.parameters.num_workers = 1
+            # Its own SIGINT handler would leave SIG_DFL behind it (ortools/util/sigint.cc), and a later Ctrl-C test
+            # would end the process instead of raising KeyboardInterrupt.
+            solver.parameters.catch_sigint_signal = False
             status = solver.Solve(theirs)
             r = csp.solve(ours)
             feasible = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)

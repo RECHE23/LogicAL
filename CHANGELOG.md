@@ -7,6 +7,11 @@ layer. A change that can break code is listed under **Breaking** and held for a 
 
 ## Unreleased
 
+### Fixed
+
+- Python's `csp.solve_all` raised `IndexError` at the next solution when a variable was declared in the model after
+  the enumeration began; its solutions now hold the variables the model had when `solve_all` was called (L-45).
+
 ## 2027.1.0 — 2027-01-02
 
 Users of 2026.12.6 should upgrade: it has six defects that this release fixes (under Fixed). Python's
